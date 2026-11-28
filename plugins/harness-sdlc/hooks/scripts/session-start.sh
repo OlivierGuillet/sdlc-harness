@@ -40,6 +40,7 @@ ctx="This project uses the SDLC harness (.harness marker present). Guardrail hoo
 Workflow:
 1. Specs with cc-sdd: /kiro-steering, /kiro-discovery, /kiro-spec-init, /kiro-spec-requirements, design, tasks, /kiro-validate-*. Specs live in docs/specs/<feature>/. Do NOT use /kiro-impl or /kiro-spec-batch.
 2. Acceptance criteria must be EARS (ears-spec skill); IDs are REQ-<feature>-<N>.<M>.
+   UI design, for a feature with a user interface: after its requirements are approved and before /kiro-spec-design, the screens are designed and kept (or linked) in docs/specs/<feature>/ui/, then referenced from design.md.
 3. Architecture or dependency change: write an ADR in docs/adr/ (adr skill). Also after /kiro-discovery and after each /kiro-spec-design: one ADR per choice made between real alternatives, before ending the turn. cc-sdd never writes ADRs itself.
 4. Execution with superpowers: brainstorming, writing-plans, test-driven-development (one failing test per REQ ID first), subagent-driven-development or executing-plans, requesting-code-review, verification-before-completion.
 Blocking rules: no code edit without superpowers enabled and an EARS spec in docs/specs; malformed EARS criteria are rejected; a turn cannot end with manifest changes and no ADR.

@@ -122,7 +122,7 @@ The harness chains three phases after setup: specification with cc-sdd (with UI 
 
 - You approve requirements, design and tasks one phase at a time.
 - The `lint-ears` hook rejects a `requirements.md` whose acceptance criteria are not EARS.
-- UI design sits between requirements and design: the acceptance criteria are the checklist of states to draw (empty, loading, error, disabled), and `design.md` then describes views that match agreed screens. When `design.md` already exists, check it against the screens before `/kiro-spec-tasks`. The visual language shared by all features is recorded once in `docs/steering/` with `/kiro-steering-custom`. This step is an instruction in the project `CLAUDE.md`; no hook enforces it.
+- UI design sits between requirements and design: the acceptance criteria are the checklist of states to draw (empty, loading, error, disabled), and `design.md` then describes views that match agreed screens. When `design.md` already exists, check it against the screens before `/kiro-spec-tasks`. The visual language shared by all features is recorded once in `docs/steering/` with `/kiro-steering-custom`. This step is an instruction in the global rules, the project `CLAUDE.md` and the SessionStart context; no hook enforces it.
 - Requirement IDs are not written in `requirements.md`. They are derived from cc-sdd's numbering: `### Requirement 2`, criterion `3.` of the `login` spec is `REQ-login-2.3`. `tasks.md` refers to it as `_Requirements: 2.3_`, and tests carry the full ID in their name. Never renumber a requirement or a criterion once a test cites it.
 
 ### 2. Architecture decisions
@@ -180,7 +180,7 @@ The "plugin directory" findings (license, icon) only concern a submission to Ant
 for t in tests/*.test.sh; do "$t" || echo "FAILED: $t"; done
 ```
 
-Plain bash, no framework. Each case runs against a temporary project directory whose name contains a space.
+Plain bash, no framework. Each case runs against a temporary project directory whose name contains a space. `workflow-docs.test.sh` checks that the README, the global rules and the project template describe the same workflow steps.
 
 ### Shipping a change
 

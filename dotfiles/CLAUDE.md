@@ -25,6 +25,7 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 |---|---|
 | Steering, discovery | cc-sdd: `/kiro-steering`, `/kiro-discovery` |
 | Requirements (EARS) | cc-sdd: `/kiro-spec-init`, `/kiro-spec-requirements`, plus the `harness-sdlc:ears-spec` skill |
+| UI design (features with a user interface) | a design tool such as Claude Design, after the requirements are approved; screens kept or linked in `docs/specs/<feature>/ui/` and referenced from `design.md` |
 | Design, task breakdown | cc-sdd: design and tasks skills, `/kiro-validate-*` |
 | Architecture decisions | `harness-sdlc:adr` skill, in `docs/adr/` |
 | Planning the implementation | superpowers `writing-plans`, fed by `docs/specs/<feature>/tasks.md` |
