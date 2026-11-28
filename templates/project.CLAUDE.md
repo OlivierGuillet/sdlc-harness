@@ -25,6 +25,7 @@ guardrail hooks are not loaded.
 | Steering (optional) | cc-sdd: `/kiro-steering`, `/kiro-steering-custom` |
 | Discovery | cc-sdd: `/kiro-discovery "idea"` |
 | Requirements (EARS) | cc-sdd: `/kiro-spec-init`, `/kiro-spec-requirements {feature}`, plus the `harness-sdlc:ears-spec` skill |
+| UI design (features with a user interface) | a design tool such as Claude Design, after the requirements are approved; screens kept in `docs/specs/<feature>/ui/` |
 | Design, task breakdown | cc-sdd: `/kiro-spec-design {feature}`, `/kiro-spec-tasks {feature}`, `/kiro-validate-*` |
 | Progress | cc-sdd: `/kiro-spec-status {feature}` |
 | Architecture decisions | `harness-sdlc:adr` skill, in `docs/adr/` |
@@ -49,6 +50,14 @@ the skills it points to.
 - When a task from `docs/specs/<feature>/tasks.md` is done and verified, tick
   its checkbox in that file. `/kiro-impl` used to do it, and
   `/kiro-spec-status` reads those checkboxes.
+- A feature with a user interface gets its screens designed after its
+  requirements are approved and before `/kiro-spec-design`. Use the acceptance
+  criteria as the checklist of states to draw (empty, loading, error, disabled).
+  Keep the screens, or a link to them, in `docs/specs/<feature>/ui/` and
+  reference them from `design.md`. If `design.md` already exists, check it
+  against the screens before `/kiro-spec-tasks`. The visual language shared by
+  all features (colours, type, spacing, components) is recorded once in
+  `docs/steering/` with `/kiro-steering-custom`.
 - Each acceptance criterion has the ID `REQ-<feature>-<N>.<M>` (requirement N,
   criterion M). Every ID gets at least one test that carries it in its name,
   written before the code.

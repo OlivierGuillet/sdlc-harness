@@ -74,6 +74,19 @@ requires_an_adr_after_discovery_and_design() {
     || fail "no rule asking for ADRs after discovery and design"
 }
 
+places_ui_design_between_requirements_and_design() {
+  local p; p="$(new_harness_project)"
+  "$INSTALL" "$p" >/dev/null || fail "installer exited $?"
+  local f="$p/CLAUDE.md"
+  local req ui des
+  req="$(grep -n '^| Requirements' "$f" | cut -d: -f1)"
+  ui="$(grep -n '^| UI design' "$f" | cut -d: -f1)"
+  des="$(grep -n '^| Design, task breakdown' "$f" | cut -d: -f1)"
+  [ -n "$ui" ] || fail "no UI design row in the workflow table"
+  [ "$req" -lt "$ui" ] && [ "$ui" -lt "$des" ] || fail "UI design row is not between requirements and design"
+  grep -v '^|' "$f" | grep -qF 'docs/specs/<feature>/ui/' || fail "no rule saying where the screens are kept"
+}
+
 fails_without_harness_marker() {
   local p; p="$(new_project)"
   echo "mine" > "$p/CLAUDE.md"
@@ -117,6 +130,7 @@ run_case backs_up_harness_file_edited_by_hand
 run_case keeps_every_backup_within_the_same_second
 run_case does_not_forbid_kiro_validate
 run_case requires_an_adr_after_discovery_and_design
+run_case places_ui_design_between_requirements_and_design
 run_case fails_without_harness_marker
 run_case git_ignores_the_backup
 run_case leaves_gitignore_alone_without_backup

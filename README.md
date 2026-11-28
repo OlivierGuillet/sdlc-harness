@@ -103,7 +103,7 @@ Commit `.harness`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json`, the cc-sd
 
 ## Daily workflow
 
-The harness chains three phases after setup: specification with cc-sdd, architecture decisions, execution with superpowers. Each step leaves a deliverable in the repository.
+The harness chains three phases after setup: specification with cc-sdd (with UI design in the middle for features that have screens), architecture decisions, execution with superpowers. Each step leaves a deliverable in the repository.
 
 ### 1. Specification (cc-sdd)
 
@@ -113,6 +113,7 @@ The harness chains three phases after setup: specification with cc-sdd, architec
 | Discovery (each new piece of work) | `/kiro-discovery "idea"` | `docs/steering/roadmap.md` and one `docs/specs/<feature>/brief.md` per spec |
 | Spec init | `/kiro-spec-init` | `docs/specs/<feature>/spec.json` and a `requirements.md` skeleton |
 | Requirements | `/kiro-spec-requirements <feature>` | `requirements.md` with EARS acceptance criteria |
+| UI design (features with a user interface) | a design tool such as Claude Design, once the requirements are approved | screens, or a link to them, in `docs/specs/<feature>/ui/`, referenced from `design.md` |
 | Gap analysis (optional, existing code) | `/kiro-validate-gap <feature>` | `research.md` |
 | Design | `/kiro-spec-design <feature>` | `design.md` and `research.md` |
 | Design review (optional) | `/kiro-validate-design <feature>` | a verdict in the conversation, no file |
@@ -121,6 +122,7 @@ The harness chains three phases after setup: specification with cc-sdd, architec
 
 - You approve requirements, design and tasks one phase at a time.
 - The `lint-ears` hook rejects a `requirements.md` whose acceptance criteria are not EARS.
+- UI design sits between requirements and design: the acceptance criteria are the checklist of states to draw (empty, loading, error, disabled), and `design.md` then describes views that match agreed screens. When `design.md` already exists, check it against the screens before `/kiro-spec-tasks`. The visual language shared by all features is recorded once in `docs/steering/` with `/kiro-steering-custom`. This step is an instruction in the project `CLAUDE.md`; no hook enforces it.
 - Requirement IDs are not written in `requirements.md`. They are derived from cc-sdd's numbering: `### Requirement 2`, criterion `3.` of the `login` spec is `REQ-login-2.3`. `tasks.md` refers to it as `_Requirements: 2.3_`, and tests carry the full ID in their name. Never renumber a requirement or a criterion once a test cites it.
 
 ### 2. Architecture decisions
