@@ -11,7 +11,7 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 
 - At the start of every task, invoke the `superpowers:using-superpowers` skill and follow the skills it points to. Do not skip a skill because the task "looks simple".
 - Execution always goes through superpowers:
-  - `brainstorming` before designing anything new;
+  - `brainstorming` only for work not covered by a cc-sdd spec (tooling, a refactoring, a small change, a design question the spec leaves open). A feature with approved `requirements.md` and `design.md` goes straight from `tasks.md` to `writing-plans`: cc-sdd's discovery, requirements and design already did that work, and a second design document would drift from the first;
   - `writing-plans`, then `subagent-driven-development` or `executing-plans`;
   - `test-driven-development` for every behaviour change: red, green, refactor;
   - `systematic-debugging` for any bug or failing test;

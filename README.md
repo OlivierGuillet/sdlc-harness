@@ -138,7 +138,7 @@ cc-sdd never writes ADRs. The first row is an instruction given by the project `
 
 | Step | Skill | Deliverables |
 |---|---|---|
-| Designing anything new | `brainstorming` | `docs/superpowers/specs/<date>-<topic>-design.md` |
+| Work not covered by a cc-sdd spec | `brainstorming` only for work not covered by a cc-sdd spec: tooling, a refactoring, a small change, a design question the spec leaves open | `docs/superpowers/specs/<date>-<topic>-design.md` |
 | Implementation plan | `writing-plans`, fed by `tasks.md` | `docs/superpowers/plans/<date>-<feature>.md` |
 | Implementation | `test-driven-development`, with `subagent-driven-development` or `executing-plans` | tests (at least one per requirement ID, written before the code), the code, the boxes ticked in `tasks.md` |
 | Bug or failing test | `systematic-debugging` | the root cause, a test that reproduces it, the fix |
@@ -146,6 +146,7 @@ cc-sdd never writes ADRs. The first row is an instruction given by the project `
 | Verification | `verification-before-completion` | the test and build output that proves the result |
 | Wrap-up | `finishing-a-development-branch` | the merged branch or a pull request |
 
+- A feature with approved `requirements.md` and `design.md` skips `brainstorming` and goes straight from `tasks.md` to `writing-plans`. cc-sdd's discovery, requirements and design already did that work, and a second design document would drift from `design.md`. superpowers tends to offer `brainstorming` anyway; point Claude at `docs/specs/<feature>/` and say the spec is there.
 - Two hooks guard this phase: no code edit while superpowers is not enabled, and none until `docs/specs/` holds a valid EARS criterion.
 - Do not use `/kiro-impl` or `/kiro-spec-batch`. cc-sdd installs them, but this phase replaces them.
 

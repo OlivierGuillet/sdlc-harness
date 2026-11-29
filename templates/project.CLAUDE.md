@@ -29,7 +29,7 @@ guardrail hooks are not loaded.
 | Design, task breakdown | cc-sdd: `/kiro-spec-design {feature}`, `/kiro-spec-tasks {feature}`, `/kiro-validate-*` |
 | Progress | cc-sdd: `/kiro-spec-status {feature}` |
 | Architecture decisions | `harness-sdlc:adr` skill, in `docs/adr/` |
-| Designing anything new | superpowers `brainstorming` |
+| Work not covered by a cc-sdd spec | superpowers `brainstorming` only for work not covered by a cc-sdd spec |
 | Planning the implementation | superpowers `writing-plans`, fed by `docs/specs/<feature>/tasks.md` |
 | Implementation | superpowers `test-driven-development`, with `subagent-driven-development` or `executing-plans` |
 | Bugs and failing tests | superpowers `systematic-debugging` |
@@ -58,6 +58,13 @@ the skills it points to.
   against the screens before `/kiro-spec-tasks`. The visual language shared by
   all features (colours, type, spacing, components) is recorded once in
   `docs/steering/` with `/kiro-steering-custom`.
+- Do not run `brainstorming` for a feature that has approved `requirements.md`
+  and `design.md`: go straight from `tasks.md` to `writing-plans`. cc-sdd's
+  discovery, requirements and design already did that work, and a second design
+  document in `docs/superpowers/specs/` would drift from `design.md`. Keep
+  `brainstorming` for tooling, a refactoring, a small change, or a design
+  question the spec leaves open; in that last case, write the answer back into
+  `design.md` (and an ADR when it is a choice between real alternatives).
 - Each acceptance criterion has the ID `REQ-<feature>-<N>.<M>` (requirement N,
   criterion M). Every ID gets at least one test that carries it in its name,
   written before the code.

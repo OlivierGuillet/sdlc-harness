@@ -55,6 +55,13 @@ workflow_places_ui_design_before_technical_design() {
     || fail "workflow does not place UI design between requirements and design"
 }
 
+workflow_limits_brainstorming_to_work_without_a_spec() {
+  local p; p="$(new_project)"
+  touch "$p/.harness"
+  context "$p" | grep -F 'brainstorming' | grep -qF 'not covered by a cc-sdd spec' \
+    || fail "workflow does not limit brainstorming to work not covered by a cc-sdd spec"
+}
+
 ADR_WARNING='no ADR records'
 
 warns_when_roadmap_exists_without_adr() {
@@ -91,6 +98,7 @@ silent_about_adrs_before_any_decision_document() {
 
 run_case workflow_names_discovery
 run_case workflow_places_ui_design_before_technical_design
+run_case workflow_limits_brainstorming_to_work_without_a_spec
 run_case workflow_requires_adr_after_discovery_and_design
 run_case warns_when_roadmap_exists_without_adr
 run_case warns_when_design_exists_without_adr
