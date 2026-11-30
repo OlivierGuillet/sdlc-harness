@@ -56,6 +56,8 @@ The plugin is installed globally, so its hooks run in every project. Each hook f
 | `session-start.sh` | SessionStart | Signal: injects the workflow and the list of specs and ADRs; warns when cc-sdd skills or the harness `CLAUDE.md` are missing, or when discovery or design documents exist without any ADR |
 | `require-superpowers.sh` | PreToolUse (Write/Edit) | **Blocks** code edits while `superpowers@claude-plugins-official` is not enabled |
 | `require-spec.sh` | PreToolUse (Write/Edit) | **Blocks** code edits (tests included) until `docs/specs/` holds a valid EARS criterion |
+| `require-subagent.sh` | PreToolUse (Write/Edit) | **Blocks** code edits from the main session: only subagents write code. Docs, specs, ADRs and build manifests stay editable by the main session |
+| `protect-main.sh` | PreToolUse (Bash) | **Blocks** `git commit` while the branch is `main` or `master`. Push and merge are not blocked: they stay for when you ask |
 | `lint-ears.sh` | PostToolUse (Write/Edit) | **Rejects** a `docs/specs/**.md` file whose acceptance criteria are not EARS |
 | `require-adr.sh` | Stop | **Blocks** the end of a turn when build manifests changed and no ADR was added or updated |
 
@@ -140,14 +142,15 @@ cc-sdd never writes ADRs. The first row is an instruction given by the project `
 |---|---|---|
 | Work not covered by a cc-sdd spec | `brainstorming` only for work not covered by a cc-sdd spec: tooling, a refactoring, a small change, a design question the spec leaves open | `docs/superpowers/specs/<date>-<topic>-design.md` |
 | Implementation plan | `writing-plans`, fed by `tasks.md` | `docs/superpowers/plans/<date>-<feature>.md` |
-| Implementation | `test-driven-development`, with `subagent-driven-development` or `executing-plans` | tests (at least one per requirement ID, written before the code), the code, the boxes ticked in `tasks.md` |
+| Implementation | `test-driven-development` inside `subagent-driven-development`: an implementer subagent and a reviewer subagent per task, committing on a feature branch | tests (at least one per requirement ID, written before the code), the code, the boxes ticked in `tasks.md` |
 | Bug or failing test | `systematic-debugging` | the root cause, a test that reproduces it, the fix |
-| Review | `requesting-code-review`, `receiving-code-review` | an independent reviewer's report and the fixes |
+| Review | `requesting-code-review` (fresh reviewer subagents, including one for the whole branch), `receiving-code-review` | an independent reviewer's report and the fixes |
 | Verification | `verification-before-completion` | the test and build output that proves the result |
 | Wrap-up | `finishing-a-development-branch` | the merged branch or a pull request |
 
 - A feature with approved `requirements.md` and `design.md` skips `brainstorming` and goes straight from `tasks.md` to `writing-plans`. cc-sdd's discovery, requirements and design already did that work, and a second design document would drift from `design.md`. superpowers tends to offer `brainstorming` anyway; point Claude at `docs/specs/<feature>/` and say the spec is there.
-- Two hooks guard this phase: no code edit while superpowers is not enabled, and none until `docs/specs/` holds a valid EARS criterion.
+- Four hooks guard this phase: no code edit while superpowers is not enabled, none until `docs/specs/` holds a valid EARS criterion, none from the main session, and no commit on `main` or `master`.
+- The main session plans and dispatches; it does not write code. It still edits docs, specs and ADRs. In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when you ask.
 - Do not use `/kiro-impl` or `/kiro-spec-batch`. cc-sdd installs them, but this phase replaces them.
 
 ## Moving to a claude.ai marketplace later

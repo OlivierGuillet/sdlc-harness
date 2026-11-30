@@ -31,9 +31,9 @@ guardrail hooks are not loaded.
 | Architecture decisions | `harness-sdlc:adr` skill, in `docs/adr/` |
 | Work not covered by a cc-sdd spec | superpowers `brainstorming` only for work not covered by a cc-sdd spec |
 | Planning the implementation | superpowers `writing-plans`, fed by `docs/specs/<feature>/tasks.md` |
-| Implementation | superpowers `test-driven-development`, with `subagent-driven-development` or `executing-plans` |
+| Implementation | superpowers `test-driven-development` inside `subagent-driven-development` (implementer subagents commit on the feature branch) |
 | Bugs and failing tests | superpowers `systematic-debugging` |
-| Review | superpowers `requesting-code-review`, `receiving-code-review` |
+| Review | reviews dispatched to fresh subagents (superpowers `requesting-code-review`), then `receiving-code-review` |
 | Completion | superpowers `verification-before-completion`, then `finishing-a-development-branch` |
 
 At the start of every task, invoke `superpowers:using-superpowers` and follow
@@ -42,6 +42,11 @@ the skills it points to.
 ## Rules
 
 - Never use `/kiro-impl` or `/kiro-spec-batch`: implementation belongs to superpowers.
+- The main session plans and dispatches; it does not write code (a hook
+  refuses it). Docs, specs and ADRs stay editable by the main session.
+- In a `.harness` project, commits on a feature branch are allowed without
+  asking (subagents commit each task); never commit on `main` or `master`; push
+  and merge only when the user asks.
 - Do not use `kiro-review`, `kiro-debug` or `kiro-verify-completion`. cc-sdd
   installs them, but review, debugging and verification go through the
   superpowers skills listed above.

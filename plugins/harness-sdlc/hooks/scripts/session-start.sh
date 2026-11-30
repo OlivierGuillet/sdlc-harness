@@ -42,9 +42,9 @@ Workflow:
 2. Acceptance criteria must be EARS (ears-spec skill); IDs are REQ-<feature>-<N>.<M>.
    UI design, for a feature with a user interface: after its requirements are approved and before /kiro-spec-design, the screens are designed and kept (or linked) in docs/specs/<feature>/ui/, then referenced from design.md.
 3. Architecture or dependency change: write an ADR in docs/adr/ (adr skill). Also after /kiro-discovery and after each /kiro-spec-design: one ADR per choice made between real alternatives, before ending the turn. cc-sdd never writes ADRs itself.
-4. Execution with superpowers: writing-plans (fed by docs/specs/<feature>/tasks.md), test-driven-development (one failing test per REQ ID first), subagent-driven-development or executing-plans, requesting-code-review, verification-before-completion.
+4. Execution with superpowers: writing-plans (fed by docs/specs/<feature>/tasks.md), test-driven-development (one failing test per REQ ID first), subagent-driven-development (implementer and reviewer subagents; the main session does not write code), requesting-code-review, verification-before-completion.
    Use brainstorming only for work not covered by a cc-sdd spec (tooling, refactoring, a small change, a design question the spec leaves open). A feature with approved requirements.md and design.md goes straight from tasks.md to writing-plans.
-Blocking rules: no code edit without superpowers enabled and an EARS spec in docs/specs; malformed EARS criteria are rejected; a turn cannot end with manifest changes and no ADR.
+Blocking rules: no code edit without superpowers enabled and an EARS spec in docs/specs; code edits from the main session are refused; commits on main or master are refused; malformed EARS criteria are rejected; a turn cannot end with manifest changes and no ADR.
 Current specs: ${specs}
 Current ADRs: ${adrs}${warnings:+
 Warnings:${warnings}}"

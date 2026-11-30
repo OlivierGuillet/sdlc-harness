@@ -12,7 +12,7 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 - At the start of every task, invoke the `superpowers:using-superpowers` skill and follow the skills it points to. Do not skip a skill because the task "looks simple".
 - Execution always goes through superpowers:
   - `brainstorming` only for work not covered by a cc-sdd spec (tooling, a refactoring, a small change, a design question the spec leaves open). A feature with approved `requirements.md` and `design.md` goes straight from `tasks.md` to `writing-plans`: cc-sdd's discovery, requirements and design already did that work, and a second design document would drift from the first;
-  - `writing-plans`, then `subagent-driven-development` or `executing-plans`;
+  - `writing-plans`, then `subagent-driven-development`: an implementer subagent per task, a reviewer subagent per task, and a fresh subagent for the whole-branch review. Never implement or review in the main session;
   - `test-driven-development` for every behaviour change: red, green, refactor;
   - `systematic-debugging` for any bug or failing test;
   - `requesting-code-review` / `receiving-code-review` before merging;
@@ -47,5 +47,5 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 
 ## General
 
-- Never commit or push unless I ask. Never write secrets, tokens or machine-specific absolute paths into versioned files.
+- Never commit or push unless I ask. In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when I ask. Never write secrets, tokens or machine-specific absolute paths into versioned files.
 - Ask before writing outside the current project directory.

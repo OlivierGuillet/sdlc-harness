@@ -62,6 +62,22 @@ workflow_limits_brainstorming_to_work_without_a_spec() {
     || fail "workflow does not limit brainstorming to work not covered by a cc-sdd spec"
 }
 
+workflow_names_subagent_execution() {
+  local p; p="$(new_project)"
+  touch "$p/.harness"
+  local ctx; ctx="$(context "$p")"
+  printf '%s' "$ctx" | grep -qF 'subagent-driven-development' || fail "workflow does not name subagent-driven-development"
+  ! printf '%s' "$ctx" | grep -qF 'executing-plans' || fail "workflow still mentions executing-plans"
+}
+
+blocking_rules_list_main_session_and_main_branch() {
+  local p; p="$(new_project)"
+  touch "$p/.harness"
+  local ctx; ctx="$(context "$p")"
+  printf '%s' "$ctx" | grep -qF 'main session' || fail "blocking rules do not mention the main session"
+  printf '%s' "$ctx" | grep -qF 'main or master' || fail "blocking rules do not mention main or master"
+}
+
 ADR_WARNING='no ADR records'
 
 warns_when_roadmap_exists_without_adr() {
@@ -99,6 +115,8 @@ silent_about_adrs_before_any_decision_document() {
 run_case workflow_names_discovery
 run_case workflow_places_ui_design_before_technical_design
 run_case workflow_limits_brainstorming_to_work_without_a_spec
+run_case workflow_names_subagent_execution
+run_case blocking_rules_list_main_session_and_main_branch
 run_case workflow_requires_adr_after_discovery_and_design
 run_case warns_when_roadmap_exists_without_adr
 run_case warns_when_design_exists_without_adr
