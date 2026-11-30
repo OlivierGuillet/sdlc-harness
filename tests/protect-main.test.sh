@@ -63,6 +63,31 @@ denies_git_c_on_main() {
   assert_denied "$out"
 }
 
+denies_heredoc_commit_message_on_main() {
+  local p out; p="$(new_harness_project)"; git_init "$p" main
+  out="$(run_hook "$p" "$p" "$(printf 'git add -A && git commit -m "$(cat <<'"'"'EOF'"'"'\nfix: it'"'"'s done\nEOF\n)"')")" || fail "hook exited $?"
+  assert_denied "$out"
+}
+
+allows_heredoc_commit_message_on_feature_branch() {
+  local p out; p="$(new_harness_project)"; git_init "$p" main
+  git -C "$p" switch -q -c feat/x
+  out="$(run_hook "$p" "$p" "$(printf 'git add -A && git commit -m "$(cat <<'"'"'EOF'"'"'\nfix: it'"'"'s done\nEOF\n)"')")" || fail "hook exited $?"
+  assert_silent "$out"
+}
+
+denies_commit_message_with_semicolon_on_main() {
+  local p out; p="$(new_harness_project)"; git_init "$p" main
+  out="$(run_hook "$p" "$p" 'git commit -m "fix: handle a; b"')" || fail "hook exited $?"
+  assert_denied "$out"
+}
+
+denies_multiline_commit_message_on_main() {
+  local p out; p="$(new_harness_project)"; git_init "$p" main
+  out="$(run_hook "$p" "$p" "$(printf 'git commit -m "multi\nline"')")" || fail "hook exited $?"
+  assert_denied "$out"
+}
+
 ignores_git_commit_inside_a_string() {
   local p out; p="$(new_harness_project)"; git_init "$p" main
   out="$(run_hook "$p" "$p" 'echo "git commit on main"')" || fail "hook exited $?"
@@ -85,7 +110,7 @@ allows_outside_a_git_repo() {
 
 allows_unbalanced_quotes() {
   local p out; p="$(new_harness_project)"; git_init "$p" main
-  out="$(run_hook "$p" "$p" 'git commit -m "oops')" || fail "hook exited $?"
+  out="$(run_hook "$p" "$p" 'git -c "a commit -m x')" || fail "hook exited $?"
   assert_silent "$out"
 }
 
@@ -101,6 +126,10 @@ run_case allows_commit_on_feature_branch
 run_case denies_cd_then_commit_on_main
 run_case allows_git_c_on_feature_branch
 run_case denies_git_c_on_main
+run_case denies_heredoc_commit_message_on_main
+run_case allows_heredoc_commit_message_on_feature_branch
+run_case denies_commit_message_with_semicolon_on_main
+run_case denies_multiline_commit_message_on_main
 run_case ignores_git_commit_inside_a_string
 run_case allows_other_git_commands_on_main
 run_case allows_outside_a_git_repo

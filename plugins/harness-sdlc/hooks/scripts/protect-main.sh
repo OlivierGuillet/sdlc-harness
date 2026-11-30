@@ -19,8 +19,12 @@ resolve() { # resolve <path> [base]: absolute path, relative ones taken from bas
 }
 
 check_segment() { # check_segment <segment>: sets $dir on cd, denies on a commit on main/master
-  local words=() w split
-  split="$(printf '%s\n' "$1" | xargs -n1 printf '%s\n' 2>/dev/null)" || return 0
+  # Tokenise only the prefix up to the subcommand when it is a commit: quotes
+  # after it (heredoc, ; or newline inside the message) may be unbalanced.
+  local text="$1" words=() w split
+  local prefix_re="^[[:space:]]*git([[:space:]]+(-C[[:space:]]+(\"[^\"]*\"|'[^']*'|[^[:space:]]+)|-c[[:space:]]+[^[:space:]]+|--?[^[:space:]]+))*[[:space:]]+commit([[:space:]]|\$)"
+  if [[ "$text" =~ $prefix_re ]]; then text="${BASH_REMATCH[0]}"; fi
+  split="$(printf '%s\n' "$text" | xargs -n1 printf '%s\n' 2>/dev/null)" || return 0
   while IFS= read -r w; do words+=("$w"); done <<EOF2
 $split
 EOF2
