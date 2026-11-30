@@ -31,6 +31,32 @@ allows_main_session_doc_edit() {
   [ -z "$out" ] || fail "unexpected output: $out"
 }
 
+denies_main_session_worktree_code_edit() {
+  local p out d; p="$(new_harness_project)"
+  for d in ".claude/worktrees/x" ".worktrees/x"; do
+    out="$(run_hook "$p" "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$p/$d/App/Foo.swift\"}}")" || fail "hook exited $?"
+    [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" = "deny" ] || fail "not denied in $d: $out"
+  done
+}
+
+allows_subagent_worktree_code_edit() {
+  local p out; p="$(new_harness_project)"
+  out="$(run_hook "$p" "{\"tool_name\":\"Edit\",\"agent_id\":\"a1\",\"tool_input\":{\"file_path\":\"$p/.claude/worktrees/x/App/Foo.swift\"}}")" || fail "hook exited $?"
+  [ -z "$out" ] || fail "unexpected output: $out"
+}
+
+allows_main_session_worktree_doc_edit() {
+  local p out; p="$(new_harness_project)"
+  out="$(run_hook "$p" "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p/.claude/worktrees/x/docs/adr/0001-x.md\"}}")" || fail "hook exited $?"
+  [ -z "$out" ] || fail "unexpected output: $out"
+}
+
+allows_main_session_claude_settings_edit() {
+  local p out; p="$(new_harness_project)"
+  out="$(run_hook "$p" "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$p/.claude/settings.json\"}}")" || fail "hook exited $?"
+  [ -z "$out" ] || fail "unexpected output: $out"
+}
+
 silent_without_harness() {
   local p; p="$(new_project)"
   local out
@@ -41,5 +67,9 @@ silent_without_harness() {
 run_case denies_main_session_code_edit
 run_case allows_subagent_code_edit
 run_case allows_main_session_doc_edit
+run_case denies_main_session_worktree_code_edit
+run_case allows_subagent_worktree_code_edit
+run_case allows_main_session_worktree_doc_edit
+run_case allows_main_session_claude_settings_edit
 run_case silent_without_harness
 finish

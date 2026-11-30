@@ -38,6 +38,13 @@ target_rel_path() {
     "$ROOT"/*) p="${p#"$ROOT"/}" ;;
     /*) ;; # outside the project: keep absolute
   esac
+  # A worktree inside the project (Claude Code: .claude/worktrees/<name>/,
+  # superpowers: .worktrees/<name>/) holds a full checkout: classify the path
+  # as if it were relative to that checkout.
+  case "$p" in
+    .claude/worktrees/*/*) p="${p#.claude/worktrees/*/}" ;;
+    .worktrees/*/*) p="${p#.worktrees/*/}" ;;
+  esac
   printf '%s' "$p"
 }
 

@@ -3,6 +3,13 @@
 # master. The command is never evaluated: it is split into segments and words
 # only, and every uncertainty (no repo, detached HEAD, unbalanced quotes)
 # allows the command.
+#
+# Known fail-open forms (this is a safety net, not an airtight barrier):
+#   - subshells ( ... ) and `bash -c "..."`
+#   - `env git commit` and a leading VAR=value before git
+#   - --git-dir=... and other options that move the repository
+#   - git reached through a pipe, or through an alias
+#   - cd targets that cannot be resolved here (~, -, variables)
 . "$(dirname "$0")/lib.sh"
 
 cmd="$(input_field '.tool_input.command')"
@@ -52,7 +59,7 @@ EOF2
   branch="$(git -C "$gdir" symbolic-ref --short -q HEAD 2>/dev/null)" || return 0
   case "$branch" in
     main|master)
-      deny_tool "harness: no commits on ${branch} in a harness project. Create a feature branch (git switch -c feat/<name>) or work in a worktree (superpowers:using-git-worktrees); ${branch} only receives merges the owner asks for."
+      deny_tool "harness: no commits on ${branch} in a harness project. Create a feature branch or switch to one in a separate command first (git switch -c feat/<name>), then commit; the branch is read before the command runs, so switch and commit in one command is refused. Or work in a worktree (superpowers:using-git-worktrees); ${branch} only receives merges the owner asks for."
       ;;
   esac
 }

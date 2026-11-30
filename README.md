@@ -151,6 +151,7 @@ cc-sdd never writes ADRs. The first row is an instruction given by the project `
 - A feature with approved `requirements.md` and `design.md` skips `brainstorming` and goes straight from `tasks.md` to `writing-plans`. cc-sdd's discovery, requirements and design already did that work, and a second design document would drift from `design.md`. superpowers tends to offer `brainstorming` anyway; point Claude at `docs/specs/<feature>/` and say the spec is there.
 - Four hooks guard this phase: no code edit while superpowers is not enabled, none until `docs/specs/` holds a valid EARS criterion, none from the main session, and no commit on `main` or `master`.
 - The main session plans and dispatches; it does not write code. It still edits docs, specs and ADRs. In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when you ask.
+- Specs, steering and ADRs written by the main session are committed on a feature branch (or a `docs/<topic>` branch), not on `main`. A merge into `main` that conflicts is finished with `git merge --continue` (a plain `git commit` on `main` is refused); squash merges are not used.
 - Do not use `/kiro-impl` or `/kiro-spec-batch`. cc-sdd installs them, but this phase replaces them.
 
 ## Moving to a claude.ai marketplace later

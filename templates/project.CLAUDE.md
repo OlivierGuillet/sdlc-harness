@@ -47,6 +47,10 @@ the skills it points to.
 - In a `.harness` project, commits on a feature branch are allowed without
   asking (subagents commit each task); never commit on `main` or `master`; push
   and merge only when the user asks.
+- Specs, steering and ADRs written by the main session are committed on a
+  feature branch (or a `docs/<topic>` branch), not on `main`. A merge into
+  `main` that conflicts is finished with `git merge --continue` (a plain
+  `git commit` on `main` is refused); squash merges are not used.
 - Do not use `kiro-review`, `kiro-debug` or `kiro-verify-completion`. cc-sdd
   installs them, but review, debugging and verification go through the
   superpowers skills listed above.

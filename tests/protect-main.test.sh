@@ -114,6 +114,14 @@ allows_unbalanced_quotes() {
   assert_silent "$out"
 }
 
+denies_switch_and_commit_in_one_command() {
+  local p out; p="$(new_harness_project)"; git_init "$p" main
+  out="$(run_hook "$p" "$p" 'git switch -c feat/x && git commit -m x')" || fail "hook exited $?"
+  assert_denied "$out"
+  printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -qF 'separate command' \
+    || fail "reason does not say separate command"
+}
+
 silent_without_harness() {
   local p out; p="$(new_project)"; git_init "$p" main
   out="$(run_hook "$p" "$p" 'git commit -m x')" || fail "hook exited $?"
@@ -130,6 +138,7 @@ run_case denies_heredoc_commit_message_on_main
 run_case allows_heredoc_commit_message_on_feature_branch
 run_case denies_commit_message_with_semicolon_on_main
 run_case denies_multiline_commit_message_on_main
+run_case denies_switch_and_commit_in_one_command
 run_case ignores_git_commit_inside_a_string
 run_case allows_other_git_commands_on_main
 run_case allows_outside_a_git_repo
