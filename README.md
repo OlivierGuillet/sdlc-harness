@@ -67,9 +67,26 @@ Remove `.harness` to turn the guardrails off for a project. Skills stay availabl
 
 ## Add the harness to a project
 
-Every recipe ends with `templates/install-claude-md.sh`. `npx cc-sdd` writes a `CLAUDE.md` that only describes cc-sdd and sends implementation to `/kiro-impl`. The script replaces it with `templates/project.CLAUDE.md`, which keeps the cc-sdd spec phases and hands implementation, debugging, review and verification to superpowers. An existing `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, so nothing is lost, but the installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`. The script only runs in a directory that contains `.harness`, and it adds its backups to the project's `.gitignore`. Run the script again whenever cc-sdd is reinstalled or updated: the SessionStart hook warns when the file is no longer the harness one.
+Follow **one** recipe, the one that matches your project:
 
-Always start Claude Code from the directory that contains `.harness`. Started from a parent directory, Claude Code finds neither `.claude/skills/` (so `/kiro-discovery` is an unknown command) nor the project settings, and the hooks stay silent.
+| Project | How | Specific to it |
+|---|---|---|
+| [iOS](#ios) | `templates/ios-setup.sh` does everything | `xcodebuild` and `swift` permissions, Xcode's agent skills |
+| [Web](#web) | `templates/web-setup.sh` does everything | npm permissions |
+| [Android](#android) | commands to run by hand | Gradle permissions, Android plugins |
+| [Any project](#any-project) | commands to run by hand | nothing: for Python, Go and everything else |
+
+They all lead to the same base: the `.harness` marker, `docs/specs/` and `docs/adr/`, the cc-sdd skills and the harness `CLAUDE.md`.
+
+Then always start Claude Code from the directory that contains `.harness`. Started from a parent directory, Claude Code finds neither `.claude/skills/` (so `/kiro-discovery` is an unknown command) nor the project settings, and the hooks stay silent.
+
+### The project `CLAUDE.md`
+
+`npx cc-sdd` writes a `CLAUDE.md` that only describes cc-sdd and sends implementation to `/kiro-impl`. `templates/install-claude-md.sh` replaces it with `templates/project.CLAUDE.md`, which keeps the cc-sdd spec phases and hands implementation, debugging, review and verification to superpowers.
+
+- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again whenever cc-sdd is reinstalled or updated: the SessionStart hook warns when the file is no longer the harness one.
+- **Your existing file:** a `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, and the backups are added to the project's `.gitignore`. The installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`.
+- **Where it runs:** only in a directory that contains `.harness`.
 
 ### iOS
 
