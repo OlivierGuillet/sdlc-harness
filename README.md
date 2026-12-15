@@ -94,13 +94,30 @@ The template declares the `android-skills` (`android/skills`) and `android-cli-p
 
 ### Web
 
-Create the app first, since most generators want an empty directory, then add the harness. Example with Vite, React and TypeScript:
+The harness does not impose a stack: `web-setup.sh` works with any framework, or none. Pick the case that matches your project.
+
+**Stack not chosen yet.** Start from an empty directory:
 
 ```bash
-npm create vite@latest my-app -- --template react-ts --no-interactive
-cd my-app && npm install
+mkdir my-app && cd my-app
 git init -b main
 ~/sdlc-harness/templates/web-setup.sh .
+```
+
+Discovery and design settle the stack, an ADR records the choice, and generating the app becomes the first task of the plan. The directory is no longer empty by then: generate the app in a temporary directory and copy the result in, merging `.gitignore`. Never let a generator remove existing files (`--overwrite` in Vite): that would delete the specs and ADRs.
+
+**Stack already chosen.** Create the app first with the generator of your framework (Next.js, Nuxt, SvelteKit, Astro, Vite, …), since most generators want an empty directory, then add the harness:
+
+```bash
+<your generator> my-app
+cd my-app
+git init -b main                              # skip it if the generator created the repository
+~/sdlc-harness/templates/web-setup.sh .
+```
+
+In both cases, finish with the first commit and a feature branch:
+
+```bash
 git add -A && git commit -m "Set up web project with SDLC harness"
 git switch -c feature/my-feature
 ```
@@ -109,9 +126,8 @@ Make this first commit yourself in a terminal: the `protect-main` hook refuses i
 
 The script merges `templates/web.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, offers to install cc-sdd and installs the harness `CLAUDE.md`. If the cc-sdd install fails, the rest of the setup still runs and the script exits with an error that gives the command to retry. Use that command after a failure: running the script again does not retry a partly installed cc-sdd. Otherwise running it again is safe. An existing `CLAUDE.md` or `.claude/settings.json` is backed up before it changes, and `harness-sdlc` and superpowers are enabled even if the project had disabled them.
 
-- **Stack not chosen yet:** run the script in an empty directory. Discovery and design settle the stack, and generating the app becomes the first task of the plan. The directory is no longer empty by then: generate the app in a temporary directory and copy the result in, merging `.gitignore`. Never let a generator remove existing files (`--overwrite` in Vite): that would delete the specs and ADRs.
 - **Permissions:** `npm test` and the `test`, `build`, `lint` and `typecheck` npm scripts run without a prompt. With pnpm, yarn or bun, add the matching rules to `.claude/settings.json`.
-- **Tests:** TDD needs a test runner. If the generator does not install one, add it with the first feature (for example Vitest, plus Playwright for end-to-end tests).
+- **Tests:** TDD needs a test runner. If the generator does not install one, add one that fits the stack with the first feature.
 - **ADRs:** `require-adr` watches `package.json`, so any uncommitted change to it, even a new script, needs a new or updated ADR. Lock files are not watched.
 
 ### Any project
