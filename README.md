@@ -16,7 +16,7 @@ plugins/harness-sdlc/               the plugin (never at the repo root, see "cla
 dotfiles/CLAUDE.md                  global rules (linked to ~/.claude/CLAUDE.md)
 dotfiles/settings.json              global settings template (marketplace + enabled plugins)
 dotfiles/install.sh                 links both files into ~/.claude
-templates/                          per-project settings for iOS and Android, project CLAUDE.md
+templates/                          per-project settings (iOS, Android, web), setup scripts, project CLAUDE.md
 tests/                              bash tests for the setup scripts and hooks
 ```
 
@@ -61,7 +61,7 @@ The plugin is installed globally, so its hooks run in every project. Each hook f
 | `lint-ears.sh` | PostToolUse (Write/Edit) | **Rejects** a `docs/specs/**.md` file whose acceptance criteria are not EARS |
 | `require-adr.sh` | Stop | **Blocks** the end of a turn when build manifests changed and no ADR was added or updated |
 
-"Code" means source files (`.swift`, `.kt`, `.java`, `.ts`, `.py`, …) outside `docs/`, `.claude/` and `.kiro/`. Manifests such as `Package.swift` or `build.gradle.kts` are not blocked by `require-spec`; `require-adr` covers them instead.
+"Code" means source files (`.swift`, `.kt`, `.java`, `.ts`, `.py`, …), web pages and styles included, even HTML bundled in a native app (`.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`, `.vue`, `.svelte`), outside `docs/`, `.claude/` and `.kiro/`. Manifests such as `Package.swift` or `build.gradle.kts` are not blocked by `require-spec`; `require-adr` covers them instead.
 
 Remove `.harness` to turn the guardrails off for a project. Skills stay available everywhere.
 
@@ -91,6 +91,28 @@ npx cc-sdd@latest --claude-skills --kiro-dir docs
 ```
 
 The template declares the `android-skills` (`android/skills`) and `android-cli-plugin` (`android/android-cli-plugin`) marketplaces and enables `android-skills@android-skills` and `android-cli@android-cli-plugin`. Claude Code offers to install them when you trust the folder; otherwise run `claude plugin install <plugin>@<marketplace> --scope project`.
+
+### Web
+
+Create the app first, since most generators want an empty directory, then add the harness. Example with Vite, React and TypeScript:
+
+```bash
+npm create vite@latest my-app -- --template react-ts --no-interactive
+cd my-app && npm install
+git init -b main
+~/sdlc-harness/templates/web-setup.sh .
+git add -A && git commit -m "Set up web project with SDLC harness"
+git switch -c feature/my-feature
+```
+
+Make this first commit yourself in a terminal: the `protect-main` hook refuses it to Claude.
+
+The script merges `templates/web.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, offers to install cc-sdd and installs the harness `CLAUDE.md`. If the cc-sdd install fails, the rest of the setup still runs and the script exits with an error that gives the command to retry. Use that command after a failure: running the script again does not retry a partly installed cc-sdd. Otherwise running it again is safe. An existing `CLAUDE.md` or `.claude/settings.json` is backed up before it changes, and `harness-sdlc` and superpowers are enabled even if the project had disabled them.
+
+- **Stack not chosen yet:** run the script in an empty directory. Discovery and design settle the stack, and generating the app becomes the first task of the plan. The directory is no longer empty by then: generate the app in a temporary directory and copy the result in, merging `.gitignore`. Never let a generator remove existing files (`--overwrite` in Vite): that would delete the specs and ADRs.
+- **Permissions:** `npm test` and the `test`, `build`, `lint` and `typecheck` npm scripts run without a prompt. With pnpm, yarn or bun, add the matching rules to `.claude/settings.json`.
+- **Tests:** TDD needs a test runner. If the generator does not install one, add it with the first feature (for example Vitest, plus Playwright for end-to-end tests).
+- **ADRs:** `require-adr` watches `package.json`, so any uncommitted change to it, even a new script, needs a new or updated ADR. Lock files are not watched.
 
 ### Any project
 

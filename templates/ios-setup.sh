@@ -34,24 +34,10 @@ PROJECT="$(cd "$PROJECT" && pwd -P)"
 echo "project: $PROJECT"
 
 # 1. Project settings
-mkdir -p "$PROJECT/.claude"
-settings="$PROJECT/.claude/settings.json"
-if [ -f "$settings" ]; then
-  cp "$settings" "$settings.bak-$(date +%Y%m%d-%H%M%S)"
-  jq -s '.[0] as $a | .[1] as $b | ($a * $b) | .permissions.allow = (($a.permissions.allow // []) + ($b.permissions.allow // []) | unique)' \
-    "$settings" "$HERE/ios.settings.json" > "$settings.tmp"
-  mv "$settings.tmp" "$settings"
-  echo "merged : .claude/settings.json (backup kept)"
-  git_ignore "$PROJECT" '.claude/settings.json.bak-*'
-else
-  cp "$HERE/ios.settings.json" "$settings"
-  echo "created: .claude/settings.json"
-fi
+merge_settings "$PROJECT" "$HERE/ios.settings.json"
 
 # 2. Marker and docs folders
-touch "$PROJECT/.harness"
-mkdir -p "$PROJECT/docs/specs" "$PROJECT/docs/adr"
-echo "created: .harness, docs/specs/, docs/adr/"
+create_marker_and_docs "$PROJECT"
 
 # 3. Xcode agent skills
 if xcrun --find agent >/dev/null 2>&1 || xcrun agent --help >/dev/null 2>&1; then
@@ -65,26 +51,15 @@ fi
 
 # 4. cc-sdd
 cc_sdd_failed=0
-if [ "$CC_SDD" -eq 1 ] && [ ! -d "$PROJECT/.claude/skills/kiro-spec-init" ]; then
-  printf 'Install cc-sdd skills now (npx cc-sdd@latest --claude-skills --kiro-dir docs)? [y/N] '
-  read -r answer || answer=""
-  case "$answer" in
-    y|Y|yes)
-      if ! (cd "$PROJECT" && npx cc-sdd@latest --claude-skills --kiro-dir docs); then
-        cc_sdd_failed=1
-        echo "warning: cc-sdd install failed; continuing with the rest of the setup" >&2
-      fi
-      ;;
-    *) echo "skipped: run 'npx cc-sdd@latest --claude-skills --kiro-dir docs' in the project later" ;;
-  esac
+if [ "$CC_SDD" -eq 1 ]; then
+  offer_cc_sdd "$PROJECT" || cc_sdd_failed=1
 fi
 
 # 5. Project CLAUDE.md (after cc-sdd, which writes its own)
 "$HERE/install-claude-md.sh" "$PROJECT"
 
 if [ "$cc_sdd_failed" -eq 1 ]; then
-  echo "error: cc-sdd was not installed. Fix the cause, then run in the project:" >&2
-  echo "  npx cc-sdd@latest --claude-skills --kiro-dir docs && \"$HERE/install-claude-md.sh\" ." >&2
+  explain_cc_sdd_failure "$HERE"
   exit 1
 fi
 

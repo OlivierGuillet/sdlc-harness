@@ -52,7 +52,35 @@ git_ignores_the_settings_backup() {
   [ "$(grep -cxF '.claude/settings.json.bak-*' "$p/.gitignore")" = "1" ] || fail "expected the pattern exactly once in .gitignore"
 }
 
+keeps_every_settings_backup() {
+  local p; p="$(new_project)"
+  local stub="$TMP_ROOT/stub-bin-backup"
+  mkdir -p "$stub" "$p/.claude"
+  printf '#!/bin/sh\nexit 1\n' > "$stub/xcrun"
+  printf '#!/bin/sh\necho 20260101-000000\n' > "$stub/date"
+  chmod +x "$stub/xcrun" "$stub/date"
+  echo '{"env":{"N":"1"}}' > "$p/.claude/settings.json"
+  PATH="$stub:$PATH" "$SETUP" "$p" --no-cc-sdd </dev/null >/dev/null 2>&1 || fail "setup exited $?"
+  echo '{"env":{"N":"2"}}' > "$p/.claude/settings.json"
+  PATH="$stub:$PATH" "$SETUP" "$p" --no-cc-sdd </dev/null >/dev/null 2>&1 || fail "second setup exited $?"
+  grep -q '"1"' "$p"/.claude/settings.json.bak-* || fail "the first backup was overwritten"
+  grep -q '"2"' "$p"/.claude/settings.json.bak-* || fail "the second backup is missing"
+}
+
+installs_ios_permissions_and_xcode_skills() {
+  local p; p="$(new_project)"
+  local stub="$TMP_ROOT/stub-bin-xcode"
+  mkdir -p "$stub"
+  printf '#!/bin/sh\necho "$@" >> "%s/xcrun-args"\n' "$stub" > "$stub/xcrun"
+  chmod +x "$stub/xcrun"
+  PATH="$stub:$PATH" "$SETUP" "$p" --no-cc-sdd </dev/null >/dev/null 2>&1 || fail "setup exited $?"
+  jq -e '.permissions.allow | index("Bash(xcodebuild test:*)")' "$p/.claude/settings.json" >/dev/null || fail "iOS permissions are missing"
+  grep -qF "agent skills export --output-dir $(cd "$p" && pwd -P)/.claude/skills" "$stub/xcrun-args" || fail "Xcode skills were not exported"
+}
+
 run_case installs_harness_claude_md
+run_case installs_ios_permissions_and_xcode_skills
+run_case keeps_every_settings_backup
 run_case installs_claude_md_even_when_cc_sdd_fails
 run_case git_ignores_the_settings_backup
 run_case replaces_claude_md_written_by_cc_sdd

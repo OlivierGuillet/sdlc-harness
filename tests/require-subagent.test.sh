@@ -57,6 +57,20 @@ allows_main_session_claude_settings_edit() {
   [ -z "$out" ] || fail "unexpected output: $out"
 }
 
+denies_main_session_web_file_edits() {
+  local p out f; p="$(new_harness_project)"
+  for f in index.html src/app.css src/app.scss src/app.sass src/app.less src/Page.astro vitest.config.mts src/x.cts; do
+    out="$(run_hook "$p" "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$p/$f\"}}")" || fail "hook exited $?"
+    [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" = "deny" ] || fail "not denied for $f: $out"
+  done
+}
+
+allows_main_session_html_mockup_in_docs() {
+  local p out; p="$(new_harness_project)"
+  out="$(run_hook "$p" "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p/docs/specs/login/ui/login.html\"}}")" || fail "hook exited $?"
+  [ -z "$out" ] || fail "unexpected output: $out"
+}
+
 silent_without_harness() {
   local p; p="$(new_project)"
   local out
@@ -71,5 +85,7 @@ run_case denies_main_session_worktree_code_edit
 run_case allows_subagent_worktree_code_edit
 run_case allows_main_session_worktree_doc_edit
 run_case allows_main_session_claude_settings_edit
+run_case denies_main_session_web_file_edits
+run_case allows_main_session_html_mockup_in_docs
 run_case silent_without_harness
 finish

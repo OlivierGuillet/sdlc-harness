@@ -60,7 +60,7 @@ is_code_file() {
     Package.swift|Podfile|Cartfile|build.gradle|build.gradle.kts|settings.gradle|settings.gradle.kts) return 1 ;;
   esac
   case "$base" in
-    *.swift|*.m|*.mm|*.h|*.c|*.cc|*.cpp|*.hpp|*.kt|*.kts|*.java|*.js|*.jsx|*.ts|*.tsx|*.mjs|*.cjs|*.py|*.rb|*.go|*.rs|*.dart|*.cs|*.php|*.scala|*.vue|*.svelte) return 0 ;;
+    *.swift|*.m|*.mm|*.h|*.c|*.cc|*.cpp|*.hpp|*.kt|*.kts|*.java|*.js|*.jsx|*.ts|*.tsx|*.mjs|*.cjs|*.mts|*.cts|*.py|*.rb|*.go|*.rs|*.dart|*.cs|*.php|*.scala|*.vue|*.svelte|*.astro|*.html|*.css|*.scss|*.sass|*.less) return 0 ;;
   esac
   return 1
 }
