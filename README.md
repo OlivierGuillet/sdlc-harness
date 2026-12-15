@@ -76,6 +76,8 @@ Follow **one** recipe, the one that matches your project:
 | [Android](#android) | commands to run by hand | Gradle permissions, Android plugins |
 | [Any project](#any-project) | commands to run by hand | nothing: for Python, Go and everything else |
 
+The recipes assume the harness is cloned in `~/sdlc-harness`. If your clone is elsewhere, adapt the path in the commands, or create a link once: `ln -s /path/to/your/clone ~/sdlc-harness`.
+
 They all lead to the same base: the `.harness` marker, `docs/specs/` and `docs/adr/`, the cc-sdd skills and the harness `CLAUDE.md`.
 
 Then always start Claude Code from the directory that contains `.harness`. Started from a parent directory, Claude Code finds neither `.claude/skills/` (so `/kiro-discovery` is an unknown command) nor the project settings, and the hooks stay silent.
