@@ -27,6 +27,8 @@ Each criterion must match one of (keywords in English, any case):
   While <state>, the <system> shall <response>
   If <condition>, then the <system> shall <response>
   Where <feature>, the <system> shall <response>
+A removed criterion keeps its number and is struck through as a whole:
+  ~~<old sentence>~~ (removed)
 Rewrite these lines now (see the ears-spec skill).
 MSG
 exit 2

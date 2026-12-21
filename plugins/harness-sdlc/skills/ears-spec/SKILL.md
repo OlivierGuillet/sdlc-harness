@@ -49,7 +49,8 @@ REQ-<feature>-<requirement number>.<criterion number>
 (`_Requirements: 2.3_`).
 
 Never renumber existing requirements or criteria once tests reference them:
-append new ones at the end and mark removed ones `~~struck through~~ (removed)`.
+append new ones at the end and mark removed ones `~~struck through~~ (removed)`:
+the whole sentence struck through, followed by `(removed)`, which the lint requires.
 
 If a spec line must carry an explicit ID (spec written outside cc-sdd), use
 `- [REQ-<feature>-<n>.<m>] <EARS sentence>`; the lint checks those lines too.

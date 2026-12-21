@@ -78,6 +78,12 @@ spec_criteria() {
 # True when a sentence follows an EARS pattern (English keywords, any case).
 is_ears() {
   local s
+  # A criterion struck through as a whole and marked "(removed)" is a removed
+  # one, kept so that the numbering never changes (ears-spec skill). The struck
+  # span holds no "~~", so text between two struck parts is still checked.
+  printf '%s' "$1" \
+    | grep -Eq '^[*_]*~~([^~]|~[^~])+~~[*_]*[[:space:]]*[*_]*\([Rr]emoved\)[*_]*[[:space:]]*\.?[[:space:]]*$' \
+    && return 0
   s="$(printf '%s' "$1" | sed -E 's/^[*_`]+//; s/~~.*~~//')"
   printf '%s' "$s" | grep -Eiq '^(when|while|if|where|the)[[:space:],].*[[:space:]]shall([[:space:]]|$|[,.;:])'
 }
