@@ -42,6 +42,14 @@ accepts_a_criterion_with_a_struck_word() {
   lint "1. When the user taps Login, the app shall show the ~~home~~ dashboard screen." || fail "rejected"
 }
 
+accepts_a_struck_first_word() {
+  lint "1. ~~When~~ If the network is down, then the app shall retry." || fail "rejected"
+}
+
+accepts_two_struck_words() {
+  lint "1. When the user taps ~~Send~~ Share, the app shall open the ~~mail~~ share sheet." || fail "rejected"
+}
+
 checks_explicit_req_lines_too() {
   if lint "- [REQ-login-1.1] Login works." >/dev/null; then fail "a non-EARS REQ line was accepted"; fi
   lint "- [REQ-login-1.2] ~~The app shall remember the password.~~ (removed)" || fail "a removed REQ line was rejected"
@@ -65,5 +73,7 @@ run_case rejects_a_struck_word_that_leaves_no_ears_sentence
 run_case rejects_text_between_two_struck_parts
 run_case rejects_a_struck_line_without_removed
 run_case accepts_a_criterion_with_a_struck_word
+run_case accepts_a_struck_first_word
+run_case accepts_two_struck_words
 run_case checks_explicit_req_lines_too
 finish

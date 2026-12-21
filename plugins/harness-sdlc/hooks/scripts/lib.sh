@@ -84,7 +84,9 @@ is_ears() {
   printf '%s' "$1" \
     | grep -Eq '^[*_]*~~([^~]|~[^~])+~~[*_]*[[:space:]]*[*_]*\([Rr]emoved\)[*_]*[[:space:]]*\.?[[:space:]]*$' \
     && return 0
-  s="$(printf '%s' "$1" | sed -E 's/^[*_`]+//; s/~~.*~~//')"
+  # Drop each struck span on its own (never the text between two of them), then
+  # the spaces and markup a struck first word leaves at the start.
+  s="$(printf '%s' "$1" | sed -E 's/~~([^~]|~[^~])*~~//g; s/^[[:space:]*_`]+//')"
   printf '%s' "$s" | grep -Eiq '^(when|while|if|where|the)[[:space:],].*[[:space:]]shall([[:space:]]|$|[,.;:])'
 }
 
