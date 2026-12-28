@@ -4,19 +4,17 @@
 #   templates/install-claude-md.sh [project-dir]
 #
 # - copies templates/project.CLAUDE.md to <project>/CLAUDE.md
-# - an existing CLAUDE.md that differs from the template (cc-sdd's, a
-#   hand-written one, or a harness one edited by hand) is first moved to
+# - an existing CLAUDE.md that differs from the template (a hand-written
+#   one, or a harness one edited by hand) is first moved to
 #   CLAUDE.md.bak-<timestamp>; nothing is ever overwritten without a backup
 # - does nothing when the file is already identical to the template
 # - refuses to run in a directory without the .harness marker
 # - adds CLAUDE.md.bak-* to the project's .gitignore when it leaves a backup
-#
-# Run it again after `npx cc-sdd`, which rewrites CLAUDE.md with its own workflow.
 
 set -euo pipefail
 
 case "${1:-}" in
-  -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
 esac
 
 PROJECT="${1:-.}"

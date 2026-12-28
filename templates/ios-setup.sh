@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Add the SDLC harness to an iOS project.
 #
-#   templates/ios-setup.sh [project-dir] [--replace-skills] [--no-cc-sdd]
+#   templates/ios-setup.sh [project-dir] [--replace-skills]
 #
 # - merges templates/ios.settings.json into <project>/.claude/settings.json
 #   (existing file backed up as settings.json.bak-<timestamp>, which is added
@@ -9,20 +9,20 @@
 # - creates the .harness marker, docs/specs/ and docs/adr/
 # - exports Xcode's agent skills into <project>/.claude/skills
 #   (xcrun agent skills export)
-# - offers to install cc-sdd skills (npx cc-sdd@latest --claude-skills --kiro-dir docs)
-# - installs the harness CLAUDE.md (templates/install-claude-md.sh), replacing
-#   the one cc-sdd writes (backed up as CLAUDE.md.bak-<timestamp>)
+# - installs the harness CLAUDE.md (templates/install-claude-md.sh); an existing
+#   one that differs is backed up as CLAUDE.md.bak-<timestamp>
+#
+# --no-cc-sdd is still accepted and does nothing (nothing to install).
 
 set -euo pipefail
 
 PROJECT="."
 REPLACE=""
-CC_SDD=1
 for arg in "$@"; do
   case "$arg" in
     --replace-skills) REPLACE="--replace-existing" ;;
-    --no-cc-sdd) CC_SDD=0 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --no-cc-sdd) echo "note: --no-cc-sdd is no longer needed (cc-sdd is not installed by the harness)" ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) PROJECT="$arg" ;;
   esac
 done
@@ -49,19 +49,8 @@ else
   echo "warning: 'xcrun agent' not available (requires Xcode 27); skipped skills export" >&2
 fi
 
-# 4. cc-sdd
-cc_sdd_failed=0
-if [ "$CC_SDD" -eq 1 ]; then
-  offer_cc_sdd "$PROJECT" || cc_sdd_failed=1
-fi
-
-# 5. Project CLAUDE.md (after cc-sdd, which writes its own)
+# 4. Project CLAUDE.md
 "$HERE/install-claude-md.sh" "$PROJECT"
-
-if [ "$cc_sdd_failed" -eq 1 ]; then
-  explain_cc_sdd_failure "$HERE"
-  exit 1
-fi
 
 echo "done. Commit .harness, CLAUDE.md, .gitignore, .claude/settings.json, .claude/skills/ and docs/ with the project."
 echo "Start Claude Code from $PROJECT so the project skills and hooks are loaded."
