@@ -226,8 +226,6 @@ counts_a_marked_req_line_in_requirements_section() {
 run_case counts_only_real_criteria_in_design_md
 run_case counts_a_marked_req_line_in_requirements_section
 
-isolate_git() { export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; }
-
 pre_push_project() { # a harness git repository with a .githooks/pre-push file
   local p; p="$(new_harness_project)"; git_repo "$p"
   mkdir "$p/.githooks"; touch "$p/.githooks/pre-push"

@@ -70,7 +70,7 @@ fingerprint() { # fingerprint <git dir> <path of the checkout in the repository,
 content=""
 if git_dir="$(git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" \
   && prefix="$(git -C "$checkout" rev-parse --show-prefix 2>/dev/null)" \
-  && state_dir="$git_dir/harness${prefix:+/${prefix%/}}" \
+  && state_dir="$(harness_state_dir "$checkout")" \
   && mkdir -p "$state_dir" 2>/dev/null \
   && scratch="$(mktemp -d "$state_dir/check-fast.tmp.XXXXXX" 2>/dev/null)"; then
   # Only a hook killed with SIGKILL leaves its scratch directory behind.

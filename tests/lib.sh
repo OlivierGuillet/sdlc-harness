@@ -54,6 +54,9 @@ FAKE
   chmod +x "$1/scripts/check.sh"
 }
 
+# isolate_git: the current case ignores the global and system git configuration
+isolate_git() { export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; }
+
 git_repo() { # git_repo <dir>: repository on main with one empty commit
   git init -q -b main "$1"
   git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init

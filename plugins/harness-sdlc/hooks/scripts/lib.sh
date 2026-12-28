@@ -188,6 +188,16 @@ checkout_root() { # checkout_root <dir>
   printf '%s' "$proot"
 }
 
+# Directory of the files the hooks keep for a project or checkout:
+# <git dir>/harness, or <git dir>/harness/<path> when it is the subdirectory
+# <path> of its repository. Prints nothing and returns 1 outside a repository.
+harness_state_dir() { # harness_state_dir <dir>
+  local git_dir prefix
+  git_dir="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  prefix="$(git -C "$1" rev-parse --show-prefix 2>/dev/null)" || return 1
+  printf '%s' "$git_dir/harness${prefix:+/${prefix%/}}"
+}
+
 # Status 0 when <checkout>/scripts/check.sh is a regular, executable file.
 check_script() { # check_script <checkout>
   [ -f "$1/scripts/check.sh" ] && [ -x "$1/scripts/check.sh" ]
