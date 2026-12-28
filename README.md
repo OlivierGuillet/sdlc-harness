@@ -86,7 +86,7 @@ Then always start Claude Code from the directory that contains `.harness`. Start
 
 `templates/install-claude-md.sh` installs `templates/project.CLAUDE.md` as the project's `CLAUDE.md`. It describes the workflow below (brainstorming writes the spec, `writing-plans` writes the plan, superpowers does the rest), the document paths and the ADR timing, so that every session in the project follows them.
 
-- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: the SessionStart hook warns when `CLAUDE.md` is missing or was not written by the harness.
+- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: nothing detects an outdated copy. The SessionStart hook warns only when `CLAUDE.md` is missing or was not written by the harness.
 - **Your existing file:** a `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, and the backups are added to the project's `.gitignore`. The installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`. The harness `CLAUDE.md` (not Claude Code itself) tells Claude to load the relevant `docs/steering/` files in every session.
 - **Where it runs:** only in a directory that contains `.harness`.
 

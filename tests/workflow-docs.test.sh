@@ -94,7 +94,7 @@ feature_branch_commits_README() { feature_branch_commits README.md; }
 feature_branch_commits_global_rules() { feature_branch_commits dotfiles/CLAUDE.md; }
 feature_branch_commits_project_template() { feature_branch_commits templates/project.CLAUDE.md; }
 
-# The skills and plugin metadata no longer depend on cc-sdd.
+# The skills and plugin metadata do not name cc-sdd.
 ears_skill_has_no_cc_sdd() {
   ! grep -qiE 'cc-sdd|kiro|legacy|requirements\.md' "$REPO/plugins/harness-sdlc/skills/ears-spec/SKILL.md" || fail "ears-spec skill still names cc-sdd, kiro, legacy or requirements.md"
 }

@@ -59,14 +59,17 @@ leaves_invalid_settings_untouched() {
 }
 
 rejects_an_unknown_option() {
-  local flag p out status
+  local flag order p out status
   for flag in --no-cc-sdd --typo; do
-    p="$(new_project)"
-    status=0
-    out="$("$SETUP" "$p" "$flag" </dev/null 2>&1)" || status=$?
-    [ "$status" = "1" ] || fail "$flag: exit status $status, expected 1"
-    printf '%s' "$out" | grep -qF "error: unknown option: $flag" || fail "$flag: no error message: $out"
-    [ -z "$(ls -A "$p")" ] || fail "$flag: the project directory is not empty"
+    for order in after before; do
+      p="$(new_project)"
+      status=0
+      if [ "$order" = after ]; then set -- "$p" "$flag"; else set -- "$flag" "$p"; fi
+      out="$("$SETUP" "$@" </dev/null 2>&1)" || status=$?
+      [ "$status" = "1" ] || fail "$flag $order the directory: exit status $status, expected 1"
+      printf '%s' "$out" | grep -qF "error: unknown option: $flag" || fail "$flag $order the directory: no error message: $out"
+      [ -z "$(ls -A "$p")" ] || fail "$flag $order the directory: the project directory is not empty"
+    done
   done
 }
 

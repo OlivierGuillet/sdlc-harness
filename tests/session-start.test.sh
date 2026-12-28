@@ -51,8 +51,6 @@ workflow_has_no_cc_sdd_commands() {
   local p; p="$(new_project)"
   touch "$p/.harness"
   local ctx; ctx="$(context "$p")"
-  ! printf '%s' "$ctx" | grep -qF '/kiro-' || fail "workflow mentions /kiro- commands"
-  ! printf '%s' "$ctx" | grep -qF 'npx cc-sdd' || fail "workflow mentions npx cc-sdd"
   ! printf '%s' "$ctx" | grep -qiE 'cc-sdd|kiro|legacy|requirements\.md|tasks\.md' || fail "context mentions a removed name: $(printf '%s' "$ctx" | grep -iE 'cc-sdd|kiro|legacy|requirements\.md|tasks\.md')"
 }
 
@@ -62,9 +60,6 @@ workflow_requires_adr_at_end_of_brainstorming() {
   context "$p" | grep -Eq 'end of brainstorming.*ADR' \
     || fail "workflow does not ask for ADRs at the end of brainstorming"
 }
-
-
-
 
 silent_about_the_current_template() {
   local p ctx; p="$(new_project)"
