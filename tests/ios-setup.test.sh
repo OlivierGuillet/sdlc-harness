@@ -20,10 +20,10 @@ never_runs_npx() {
   local stub="$TMP_ROOT/stub-bin-npx"
   mkdir -p "$stub"
   printf '#!/bin/sh\nexit 1\n' > "$stub/xcrun"
-  printf '#!/bin/sh\necho "$@" > npx-args\n' > "$stub/npx"
+  printf '#!/bin/sh\necho "$@" > "%s"\n' "$stub/npx-args" > "$stub/npx"
   chmod +x "$stub/xcrun" "$stub/npx"
   echo y | PATH="$stub:$PATH" "$SETUP" "$p" >/dev/null 2>&1 || fail "setup exited $?"
-  [ ! -e "$p/npx-args" ] || fail "npx was run"
+  [ ! -e "$stub/npx-args" ] || fail "npx was run"
 }
 
 accepts_legacy_no_cc_sdd_flag() {

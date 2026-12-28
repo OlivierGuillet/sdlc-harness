@@ -59,8 +59,8 @@ keeps_every_backup_within_the_same_second() {
   echo "two" > "$p/CLAUDE.md"
   "$INSTALL" "$p" >/dev/null || fail "second run exited $?"
   [ "$(backups "$p")" = "2" ] || fail "expected 2 backups, got $(backups "$p")"
-  cat "$p"/CLAUDE.md.bak-* | grep -qx "one" || fail "first backup was overwritten"
-  cat "$p"/CLAUDE.md.bak-* | grep -qx "two" || fail "second backup is missing"
+  grep -qx "one" "$p"/CLAUDE.md.bak-* || fail "first backup was overwritten"
+  grep -qx "two" "$p"/CLAUDE.md.bak-* || fail "second backup is missing"
 }
 
 requires_an_adr_at_end_of_brainstorming() {

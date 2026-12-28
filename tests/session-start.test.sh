@@ -70,9 +70,26 @@ workflow_routes_legacy_tasks_to_writing_plans() {
 }
 
 no_warning_about_missing_cc_sdd() {
-  local p; p="$(new_project)"
+  local p ctx; p="$(new_project)"
   touch "$p/.harness"
-  ! context "$p" | grep -qF 'cc-sdd skills are not installed' || fail "unexpected cc-sdd warning"
+  ctx="$(context "$p")"
+  [ -n "$ctx" ] || fail "hook produced no context"
+  ! printf '%s' "$ctx" | grep -qF 'cc-sdd skills are not installed' || fail "unexpected cc-sdd warning"
+}
+
+warns_when_marked_claude_md_is_outdated() {
+  local p ctx; p="$(new_project)"
+  touch "$p/.harness"; printf '%s\n# Project\nRun /kiro-spec-init first.\n' "$MARKER" > "$p/CLAUDE.md"
+  ctx="$(context "$p")"
+  printf '%s' "$ctx" | grep 'install-claude-md.sh' | grep -qi 'older harness version' || fail "no outdated warning: $ctx"
+}
+
+silent_about_the_current_template() {
+  local p ctx; p="$(new_project)"
+  touch "$p/.harness"; cp "$REPO/templates/project.CLAUDE.md" "$p/CLAUDE.md"
+  ctx="$(context "$p")"
+  [ -n "$ctx" ] || fail "hook produced no context"
+  ! printf '%s' "$ctx" | grep -qF 'install-claude-md.sh' || fail "the current template was reported outdated"
 }
 
 counts_criteria_from_design_md() {
@@ -184,6 +201,41 @@ run_case silent_about_adrs_when_one_exists
 run_case silent_about_adrs_before_any_decision_document
 run_case warns_when_claude_md_lacks_marker
 run_case warns_when_claude_md_missing
+run_case warns_when_marked_claude_md_is_outdated
+run_case silent_about_the_current_template
 run_case silent_about_claude_md_when_marker_present
 run_case silent_without_harness_marker
+counts_only_real_criteria_in_design_md() {
+  local p; p="$(new_project)"
+  touch "$p/.harness"; mkdir -p "$p/docs/specs/login"
+  cat > "$p/docs/specs/login/design.md" <<'MD'
+## Requirements
+
+#### Acceptance Criteria
+
+1. When a, the system shall b.
+
+## Design
+
+The screen satisfies [REQ-login-1.1].
+| [REQ-login-1.1] | note |
+- [REQ-login-1.1] A list item in the design.
+
+```markdown
+#### Acceptance Criteria
+1. When fenced, the system shall not count.
+```
+MD
+  context "$p" | grep -qF 'login (1 criteria)' || fail "wrong count: $(context "$p" | grep 'Current specs')"
+}
+
+counts_a_marked_req_line_in_requirements_section() {
+  local p; p="$(new_project)"
+  touch "$p/.harness"; mkdir -p "$p/docs/specs/login"
+  printf '## Requirements\n\n- [REQ-login-1.1] The system shall work.\n' > "$p/docs/specs/login/design.md"
+  context "$p" | grep -qF 'login (1 criteria)' || fail "marked line not counted"
+}
+
+run_case counts_only_real_criteria_in_design_md
+run_case counts_a_marked_req_line_in_requirements_section
 finish

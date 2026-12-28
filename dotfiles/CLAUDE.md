@@ -38,7 +38,7 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 
 ## Projects set up with cc-sdd
 
-Some projects were set up with cc-sdd before the harness dropped it. Their files keep working without migration: a feature folder with a `requirements.md` is legacy and its criteria are read from `requirements.md`. A legacy feature with an approved `tasks.md` goes from `tasks.md` to `writing-plans` and still gets its ADRs (one per choice between real alternatives in its `design.md`) before `writing-plans`, if they are missing. The `kiro-*` skills in such a project are not used.
+Some projects were set up with cc-sdd before the harness dropped it. Their files keep working without migration: a feature folder with a `requirements.md` is legacy and its criteria are read from `requirements.md`. A folder with a `requirements.md` keeps its criteria there: new ones are appended to it, never moved to `design.md`. A legacy feature with an approved `tasks.md` goes from `tasks.md` to `writing-plans`; any missing ADRs (one per choice between real alternatives in its `design.md`) are written before `writing-plans`. The `kiro-*` skills in such a project are not used.
 
 ## Harness guardrails
 

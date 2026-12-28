@@ -40,5 +40,5 @@ create_marker_and_docs "$PROJECT"
 # 3. Project CLAUDE.md
 "$HERE/install-claude-md.sh" "$PROJECT"
 
-echo "done. Commit .harness, CLAUDE.md, .gitignore, .claude/settings.json, .claude/skills/ and docs/ with the project."
+echo "done. Commit .harness, CLAUDE.md, .gitignore, .claude/settings.json and docs/ with the project."
 echo "Start Claude Code from $PROJECT so the project skills and hooks are loaded."

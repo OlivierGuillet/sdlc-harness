@@ -38,6 +38,7 @@ At the start of every task, invoke `superpowers:using-superpowers` and follow th
 - When `docs/steering/` exists, load the files that are relevant to the task (product, tech, structure, or any custom steering file) before brainstorming or planning.
 - Requirements, then design, then the plan are each approved by the user before the next one starts. The requirements section of `design.md` is approved before the rest of the design is written.
 - Spec format: `design.md` holds the intent, goals, approaches and design, plus a `## Requirements` section made of `### Requirement <N>: <title>` blocks, each with an `#### Acceptance Criteria` list of numbered EARS criteria. A criterion that is removed is kept struck through, followed by `(removed)`: numbers never change once tests reference them.
+- The first code edit of a project needs at least one EARS criterion somewhere in `docs/specs/`, so a new project starts with a feature spec, not with tooling.
 - Each acceptance criterion has the ID `REQ-<feature>-<N>.<M>` (requirement N, criterion M). Every ID gets at least one test that carries it in its name, written before the code.
 - The main session plans and dispatches; it does not write code (a hook refuses it). Docs, specs and ADRs stay editable by the main session.
 - In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when the user asks.

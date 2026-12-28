@@ -10,7 +10,7 @@ run_setup() { # run_setup <project dir>
 
 stub_npx() { # stub_npx: prints a bin dir whose npx logs its arguments
   local stub; stub="$(mktemp -d "$TMP_ROOT/stub.XXXXXX")"
-  printf '#!/bin/sh\necho "$@" > npx-args\n' > "$stub/npx"
+  printf '#!/bin/sh\necho "$@" > "%s"\n' "$stub/npx-args" > "$stub/npx"
   chmod +x "$stub/npx"
   printf '%s' "$stub"
 }
@@ -67,7 +67,7 @@ rejects_an_unknown_option() {
 never_runs_npx() {
   local p stub; stub="$(stub_npx)"; p="$(new_project)"
   echo y | PATH="$stub:$PATH" "$SETUP" "$p" >/dev/null 2>&1 || fail "setup exited $?"
-  [ ! -e "$p/npx-args" ] || fail "npx was run"
+  [ ! -e "$stub/npx-args" ] || fail "npx was run"
 }
 
 accepts_legacy_no_cc_sdd_flag() {

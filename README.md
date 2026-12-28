@@ -86,8 +86,8 @@ Then always start Claude Code from the directory that contains `.harness`. Start
 
 `templates/install-claude-md.sh` installs `templates/project.CLAUDE.md` as the project's `CLAUDE.md`. It describes the workflow below (brainstorming writes the spec, `writing-plans` writes the plan, superpowers does the rest), the document paths and the ADR timing, so that every session in the project follows them.
 
-- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: the SessionStart hook warns when the file is no longer the harness one.
-- **Your existing file:** a `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, and the backups are added to the project's `.gitignore`. The installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`. Claude Code loads the relevant `docs/steering/` files in every session.
+- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: the SessionStart hook warns when `CLAUDE.md` is missing, was not written by the harness, or carries the harness marker but comes from an older harness version (it still mentions `/kiro-spec`).
+- **Your existing file:** a `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, and the backups are added to the project's `.gitignore`. The installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`. The harness `CLAUDE.md` (not Claude Code itself) tells Claude to load the relevant `docs/steering/` files in every session.
 - **Where it runs:** only in a directory that contains `.harness`.
 
 ### iOS
@@ -160,7 +160,7 @@ Commit `.harness`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json` and `docs/
 
 ## Daily workflow
 
-After setup, start Claude Code from the directory that contains `.harness` and describe the feature you want. Superpowers `brainstorming` starts and writes `docs/specs/<feature>/design.md`. The harness chains three phases: specification and design with brainstorming (with UI design in the middle for features that have screens), architecture decisions at the end of brainstorming, then execution with superpowers. Each step leaves a deliverable in the repository.
+After setup, start Claude Code from the directory that contains `.harness` and describe the feature you want. Superpowers `brainstorming` starts and writes `docs/specs/<feature>/design.md`. The harness chains three phases: specification and design with brainstorming (with UI design in the middle for features that have screens), architecture decisions at the end of brainstorming, then execution with superpowers. Each step leaves a deliverable in the repository. The first code edit of a project needs at least one EARS criterion somewhere in `docs/specs/`, so a new project starts with a feature spec, not with tooling.
 
 Documents never go under `docs/superpowers/`: the harness overrides superpowers' default locations, so that document paths do not depend on the tool that wrote them. Specs and plans live in `docs/specs/<feature>/`, ADRs in `docs/adr/`. `<feature>` is a short kebab-case slug chosen when the folder is created; it never changes afterwards, because test names carry it.
 
@@ -175,7 +175,7 @@ Documents never go under `docs/superpowers/`: the harness overrides superpowers'
 - You approve the requirements section, then the design, then the plan, one at a time.
 - `design.md` holds the requirements as `### Requirement <N>: <title>` blocks, each with an `#### Acceptance Criteria` list of numbered EARS criteria. The `lint-ears` hook rejects a `design.md` whose criteria are not EARS.
 - UI design sits between requirements and design: the acceptance criteria are the checklist of states to draw (empty, loading, error, disabled), and `design.md` then describes views that match agreed screens. When `design.md` already exists, check it against the screens before `writing-plans`. The visual language shared by all features (colours, type, spacing, components) is recorded once in `docs/steering/`. This step is an instruction in the global rules, the project `CLAUDE.md` and the SessionStart context; no hook enforces it.
-- When `docs/steering/` exists, Claude loads the files that are relevant to the task.
+- When `docs/steering/` exists, the harness `CLAUDE.md` makes Claude load the files that are relevant to the task.
 - Requirement IDs are derived from the numbering: `### Requirement 2`, criterion `3.` of the `login` spec is `REQ-login-2.3`. Tests carry the full ID in their name. Never renumber a requirement or a criterion once a test cites it; a removed criterion stays, struck through and followed by `(removed)`.
 - Work that is not a user-facing feature (tooling, a refactoring) follows the same paths, `docs/specs/<topic>/design.md` and `plan.md`; its design may have no Requirements section.
 
@@ -208,7 +208,8 @@ At the end of brainstorming, write the ADRs before ending the turn and before `w
 Projects set up with cc-sdd before the harness dropped it keep working without migration:
 
 - A feature folder with a `requirements.md` is legacy: its criteria are read from `requirements.md`, and `lint-ears` and `require-spec` still accept it.
-- A legacy feature with an approved `tasks.md` goes straight from `tasks.md` to `writing-plans`, which writes `plan.md`, with no new brainstorming. Its ADRs (one per choice between real alternatives in its `design.md`) are written before `writing-plans`, if they are missing. A legacy feature without `tasks.md` is finished by brainstorming in place.
+- A legacy feature with an approved `tasks.md` goes straight from `tasks.md` to `writing-plans`, which writes `plan.md`, with no new brainstorming. Its ADRs (one per choice between real alternatives in its `design.md`) are written before `writing-plans`, if they are missing. A folder with a `requirements.md` keeps its criteria there: new ones are appended to it, never moved to `design.md`. A legacy feature without `tasks.md` is finished by brainstorming in place.
+- If brainstorming is offered for a legacy feature that already has a `tasks.md`, point Claude at `docs/specs/<feature>/` and ask it to go straight to `writing-plans`.
 - Rerun `~/sdlc-harness/templates/install-claude-md.sh .` in the project to get the new `CLAUDE.md`. The installed `kiro-*` skills are not used and can be deleted. `docs/steering/` stays as reading material.
 - Setup commands that still pass `--no-cc-sdd` keep working: the flag is accepted and does nothing.
 
