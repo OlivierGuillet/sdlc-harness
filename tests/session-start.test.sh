@@ -225,4 +225,52 @@ counts_a_marked_req_line_in_requirements_section() {
 
 run_case counts_only_real_criteria_in_design_md
 run_case counts_a_marked_req_line_in_requirements_section
+
+isolate_git() { export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; }
+
+pre_push_project() { # a harness git repository with a .githooks/pre-push file
+  local p; p="$(new_harness_project)"; git_repo "$p"
+  mkdir "$p/.githooks"; touch "$p/.githooks/pre-push"
+  printf '%s' "$p"
+}
+
+REQ_quality_hooks_4_9_warns_when_the_hooks_path_is_not_set() {
+  isolate_git
+  local p; p="$(pre_push_project)"
+  context "$p" | grep -qF 'git config core.hooksPath .githooks' || fail "no warning"
+}
+
+REQ_quality_hooks_4_9_is_silent_when_the_hooks_path_is_set() {
+  isolate_git
+  local p; p="$(pre_push_project)"
+  git -C "$p" config core.hooksPath .githooks
+  ! context "$p" | grep -qF 'core.hooksPath' || fail "unexpected warning"
+}
+
+REQ_quality_hooks_4_9_is_silent_without_a_pre_push_file() {
+  isolate_git
+  local p; p="$(new_harness_project)"; git_repo "$p"
+  ! context "$p" | grep -qF 'core.hooksPath' || fail "unexpected warning"
+}
+
+REQ_quality_hooks_4_9_is_silent_outside_a_git_repository() {
+  isolate_git
+  local p; p="$(new_harness_project)"
+  mkdir "$p/.githooks"; touch "$p/.githooks/pre-push"
+  ! context "$p" | grep -qF 'core.hooksPath' || fail "unexpected warning"
+}
+
+REQ_quality_hooks_4_9_names_the_check_script_when_it_exists() {
+  isolate_git
+  local p; p="$(new_harness_project)"
+  ! context "$p" | grep -qF 'scripts/check.sh fast' || fail "check script named without one"
+  fake_check "$p"
+  context "$p" | grep -qF 'scripts/check.sh fast' || fail "check script not named"
+}
+
+run_case REQ_quality_hooks_4_9_warns_when_the_hooks_path_is_not_set
+run_case REQ_quality_hooks_4_9_is_silent_when_the_hooks_path_is_set
+run_case REQ_quality_hooks_4_9_is_silent_without_a_pre_push_file
+run_case REQ_quality_hooks_4_9_is_silent_outside_a_git_repository
+run_case REQ_quality_hooks_4_9_names_the_check_script_when_it_exists
 finish

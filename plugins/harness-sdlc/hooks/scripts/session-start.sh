@@ -34,6 +34,17 @@ fi
 - Design documents exist but docs/adr/ has no ADR records: once the design is approved, read the docs/specs/*/design.md files, then propose one ADR per choice made between real alternatives (adr skill)."
 grep -qF -- '<!-- harness-sdlc:project-claude-md -->' "$ROOT/CLAUDE.md" 2>/dev/null || warnings="${warnings}
 - CLAUDE.md is missing or was not written by the harness: tell the user to run \`templates/install-claude-md.sh\` from their sdlc-harness clone on this project."
+if [ -f "$ROOT/.githooks/pre-push" ] && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  hooks_path="$(git -C "$ROOT" config --get core.hooksPath 2>/dev/null || true)"
+  [ "$hooks_path" = ".githooks" ] || warnings="${warnings}
+- .githooks/pre-push is not active in this clone: tell the user to run \`git config core.hooksPath .githooks\`."
+fi
+
+quality=""
+if check_script "$ROOT"; then
+  quality="
+Quality: this project has scripts/check.sh. Edited files are formatted automatically, and \`scripts/check.sh fast\` (lint and unit tests) runs at the end of each turn and blocks it when it fails. Run \`scripts/check.sh fast\` yourself instead of calling the tools one by one."
+fi
 
 ctx="This project uses the SDLC harness (.harness marker present). Guardrail hooks are active.
 Workflow:
@@ -42,7 +53,7 @@ Workflow:
 3. Architecture or dependency change: write an ADR in docs/adr/ (adr skill). Also at the end of brainstorming: one ADR per choice made between real alternatives, before writing-plans and before ending the turn.
 4. Planning: writing-plans writes docs/specs/<feature>/plan.md.
 5. Execution with superpowers: test-driven-development (one failing test per REQ ID first), subagent-driven-development (implementer and reviewer subagents; the main session does not write code), requesting-code-review, verification-before-completion.
-Blocking rules: no code edit without superpowers enabled and an EARS spec in docs/specs; code edits from the main session are refused; commits on main or master are refused; malformed EARS criteria are rejected; a turn cannot end with manifest changes and no ADR.
+Blocking rules: no code edit without superpowers enabled and an EARS spec in docs/specs; code edits from the main session are refused; commits on main or master are refused; malformed EARS criteria are rejected; a turn cannot end with manifest changes and no ADR.${quality}
 Current specs: ${specs}
 Current ADRs: ${adrs}${warnings:+
 Warnings:${warnings}}"
