@@ -46,6 +46,26 @@ REQ_quality_hooks_2_2_uses_the_worktree_of_the_file() {
   [ "$(cat "$CHECK_LOG")" = "format|x.txt|$(real "$w")" ] || fail "log: $(cat "$CHECK_LOG" 2>&1)"
 }
 
+nested_check() { # nested_check <project>: a vendored repository with a check script of its own
+  mkdir -p "$1/vendor/lib"; git_repo "$1/vendor/lib"; fake_check "$1/vendor/lib"; echo x > "$1/vendor/lib/a.txt"
+}
+
+REQ_quality_hooks_2_2_never_runs_the_script_of_a_nested_repository() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p; p="$(new_harness_project)"; git_repo "$p"; nested_check "$p"
+  run_hook "$p" "$p/vendor/lib/a.txt"           # the project has no check script
+  assert_nothing_happened
+  fake_check "$p"; run_hook "$p" "$p/vendor/lib/a.txt"
+  [ "$(cat "$CHECK_LOG")" = "format|vendor/lib/a.txt|$(real "$p")" ] || fail "log: $(cat "$CHECK_LOG" 2>&1)"
+}
+
+REQ_quality_hooks_2_2_uses_the_project_root_outside_git() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p; p="$(new_harness_project)"; fake_check "$p"; nested_check "$p"
+  run_hook "$p" "$p/vendor/lib/a.txt"
+  [ "$(cat "$CHECK_LOG")" = "format|vendor/lib/a.txt|$(real "$p")" ] || fail "log: $(cat "$CHECK_LOG" 2>&1)"
+}
+
 REQ_quality_hooks_2_3_is_silent_when_format_succeeds() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
   local p; p="$(new_harness_project)"; fake_check "$p"; echo x > "$p/a.kt"
@@ -115,6 +135,8 @@ run_case REQ_quality_hooks_2_1_runs_format_from_the_checkout_root
 run_case REQ_quality_hooks_2_1_follows_a_symlinked_project_path
 run_case REQ_quality_hooks_2_1_hooks_json_declares_the_format_hook
 run_case REQ_quality_hooks_2_2_uses_the_worktree_of_the_file
+run_case REQ_quality_hooks_2_2_never_runs_the_script_of_a_nested_repository
+run_case REQ_quality_hooks_2_2_uses_the_project_root_outside_git
 run_case REQ_quality_hooks_2_3_is_silent_when_format_succeeds
 run_case REQ_quality_hooks_2_4_reports_a_failure_with_status_2
 run_case REQ_quality_hooks_2_4_keeps_a_short_output_whole

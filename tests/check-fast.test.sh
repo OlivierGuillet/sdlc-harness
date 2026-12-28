@@ -287,6 +287,23 @@ REQ_quality_hooks_3_6_checks_the_worktree_of_the_session() {
   [ -f "$(state_dir "$w")/check-fast.state" ] || fail "no state in the git directory of the worktree"
 }
 
+REQ_quality_hooks_3_6_never_checks_a_nested_repository() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p; p="$(new_harness_project)"; git_repo "$p"
+  mkdir -p "$p/vendor/lib"; git_repo "$p/vendor/lib"; fake_check "$p/vendor/lib"
+  run_hook "$p" "$p/vendor/lib"; assert_silent; assert_calls 0 "the project has no check script"
+  fake_check "$p"; run_hook "$p" "$p/vendor/lib"
+  [ "$(cat "$CHECK_LOG")" = "fast||$(real "$p")" ] || fail "log: $(cat "$CHECK_LOG" 2>&1)"
+}
+
+REQ_quality_hooks_3_6_finds_the_worktree_from_a_project_in_a_subdirectory() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local m w; m="$(new_project)"; git_repo "$m"; mkdir "$m/app"; touch "$m/app/.harness"
+  w="$m/app/.worktrees/w1"; git -C "$m" worktree add -q "$w" -b w1; fake_check "$w"
+  run_hook "$m/app" "$w"
+  [ "$(cat "$CHECK_LOG")" = "fast||$(real "$w")" ] || fail "log: $(cat "$CHECK_LOG" 2>&1)"
+}
+
 REQ_quality_hooks_3_7_runs_every_turn_outside_git() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
   local p; p="$(new_harness_project)"; fake_check "$p"
@@ -466,6 +483,8 @@ run_case REQ_quality_hooks_3_5_leaves_the_index_alone
 run_case REQ_quality_hooks_3_5_keeps_state_and_log_out_of_git_status
 run_case REQ_quality_hooks_3_5_survives_the_leftovers_of_a_killed_run
 run_case REQ_quality_hooks_3_6_checks_the_worktree_of_the_session
+run_case REQ_quality_hooks_3_6_never_checks_a_nested_repository
+run_case REQ_quality_hooks_3_6_finds_the_worktree_from_a_project_in_a_subdirectory
 run_case REQ_quality_hooks_3_7_runs_every_turn_outside_git
 run_case REQ_quality_hooks_3_7_does_not_block_twice_in_a_row_outside_git
 run_case REQ_quality_hooks_3_7_runs_every_turn_when_the_content_cannot_be_read

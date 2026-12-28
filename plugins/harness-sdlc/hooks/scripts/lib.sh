@@ -160,16 +160,32 @@ real_dir() { # real_dir <dir>
   (cd "$1" 2>/dev/null && pwd -P) || return 1
 }
 
-# Physical root of the checkout that holds <dir>: its git top level when that
-# equals the physical project root or lies inside it, otherwise the project root.
+# Physical git directory shared by a repository and all its worktrees; prints
+# nothing and returns 1 outside a repository.
+git_common_dir() { # git_common_dir <dir>
+  local common
+  common="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 1
+  case "$common" in /*) ;; *) common="$1/$common" ;; esac # relative to <dir>
+  real_dir "$common"
+}
+
+# Physical root of the checkout that holds <dir>: the project root, or the git
+# worktree of the project's own repository that lies inside it. Another
+# repository nested in the project (vendored code, a submodule) is not a
+# checkout: the project root stands for it.
 checkout_root() { # checkout_root <dir>
-  local proot top
+  local proot top common
   proot="$(real_dir "$ROOT")" || return 1
   top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || top=""
   case "$top" in
-    "$proot"|"$proot"/*) printf '%s' "$top" ;;
-    *) printf '%s' "$proot" ;;
+    "$proot"/*)
+      if common="$(git_common_dir "$proot")" && [ "$common" = "$(git_common_dir "$top")" ]; then
+        printf '%s' "$top"
+        return 0
+      fi
+      ;;
   esac
+  printf '%s' "$proot"
 }
 
 # Status 0 when <checkout>/scripts/check.sh is a regular, executable file.
