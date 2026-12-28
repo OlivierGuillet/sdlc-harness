@@ -56,6 +56,22 @@ feature_branch_commits_README() { feature_branch_commits README.md; }
 feature_branch_commits_global_rules() { feature_branch_commits dotfiles/CLAUDE.md; }
 feature_branch_commits_project_template() { feature_branch_commits templates/project.CLAUDE.md; }
 
+# The skills and plugin metadata no longer depend on cc-sdd.
+ears_skill_has_no_cc_sdd() {
+  ! grep -qiE 'cc-sdd|kiro' "$REPO/plugins/harness-sdlc/skills/ears-spec/SKILL.md" || fail "ears-spec skill still names cc-sdd or kiro"
+}
+ears_skill_names_design_md() {
+  grep -qF 'docs/specs/<feature>/design.md' "$REPO/plugins/harness-sdlc/skills/ears-spec/SKILL.md" || fail "ears-spec skill does not name design.md"
+}
+adr_skill_triggers_at_end_of_brainstorming() {
+  grep -qF 'end of brainstorming' "$REPO/plugins/harness-sdlc/skills/adr/SKILL.md" || fail "adr skill has no end-of-brainstorming trigger"
+}
+plugin_json_has_no_cc_sdd() {
+  local j="$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json"
+  ! grep -qF 'cc-sdd' "$j" || fail "plugin.json still names cc-sdd"
+  [ "$(jq -r .version "$j")" = "0.4.0" ] || fail "plugin.json version is not 0.4.0"
+}
+
 run_case readme_limits_brainstorming
 run_case global_rules_limit_brainstorming
 run_case project_template_limits_brainstorming
@@ -71,4 +87,8 @@ run_case requires_subagents_project_template
 run_case feature_branch_commits_README
 run_case feature_branch_commits_global_rules
 run_case feature_branch_commits_project_template
+run_case ears_skill_has_no_cc_sdd
+run_case ears_skill_names_design_md
+run_case adr_skill_triggers_at_end_of_brainstorming
+run_case plugin_json_has_no_cc_sdd
 finish

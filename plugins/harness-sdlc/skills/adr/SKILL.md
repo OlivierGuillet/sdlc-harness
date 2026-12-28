@@ -18,6 +18,10 @@ ADRs live in `docs/adr/NNNN-kebab-case-title.md`, one decision per file, using
   concurrency model is introduced.
 - A design choice is made between real alternatives that a future reader would
   question.
+- At the end of brainstorming, once `design.md` is approved and before
+  `writing-plans`, for each choice made between real alternatives (framework or
+  library adopted or rejected, persistence, networking, concurrency model,
+  module boundaries, minimum OS).
 
 In projects with a `.harness` marker, the `require-adr` Stop hook blocks the end
 of a turn when a manifest (`Package.swift`, `project.xcproj` (Xcode 27+), `project.pbxproj` (legacy), `Podfile`, `Cartfile`,
@@ -32,7 +36,7 @@ that introduced the dependency (add a dated line under "More information").
 2. Copy [template.md](template.md) to `docs/adr/NNNN-title.md`.
 3. Fill in context, drivers, at least two considered options, the decision and
    its consequences (good and bad). Link the related spec:
-   `docs/specs/<feature>/requirements.md` and requirement IDs (`REQ-<feature>-N.M`).
+   `docs/specs/<feature>/design.md` and requirement IDs (`REQ-<feature>-N.M`).
 4. Status starts as `Proposed`; set `Accepted` once the user agrees.
 5. Superseding: never edit an accepted decision's outcome. Write a new ADR, set
    the old one to `Superseded by NNNN`, and the new one `Supersedes NNNN`.

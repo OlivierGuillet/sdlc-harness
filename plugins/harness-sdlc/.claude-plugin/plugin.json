@@ -1,12 +1,11 @@
 {
   "name": "harness-sdlc",
-  "version": "0.3.2",
-  "description": "SDLC guardrails: EARS requirements (cc-sdd companion), Architecture Decision Records, and hooks that enforce them in projects containing a .harness marker file.",
+  "version": "0.4.0",
+  "description": "SDLC guardrails: EARS requirements, Architecture Decision Records, and hooks that enforce them in projects containing a .harness marker file.",
   "keywords": [
     "sdlc",
     "ears",
     "adr",
-    "cc-sdd",
     "superpowers",
     "tdd"
   ],

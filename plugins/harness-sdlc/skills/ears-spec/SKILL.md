@@ -1,18 +1,32 @@
 ---
 name: ears-spec
-description: Companion to cc-sdd for EARS requirements. Use when writing, reviewing or fixing docs/specs/<feature>/requirements.md, when the harness lint-ears hook reports a malformed acceptance criterion, or when turning acceptance criteria into tests (requirement ID to test mapping).
+description: EARS requirements for the harness. Use when writing, reviewing or fixing the requirements of a feature in docs/specs/<feature>/design.md (or a legacy requirements.md), when the harness lint-ears hook reports a malformed acceptance criterion, or when turning acceptance criteria into tests (requirement ID to test mapping).
 when_to_use: '"write requirements", "EARS", "acceptance criteria", "lint-ears failed", "which tests cover this requirement", before writing the first failing test of a feature.'
 ---
 
-# EARS requirements (cc-sdd companion)
+# EARS requirements
 
-cc-sdd owns the authoring of specs (`/kiro-spec-init`, `/kiro-spec-requirements`,
-`/kiro-validate-*`). This skill does **not** replace it. It adds three rules the
+Requirements are written during superpowers `brainstorming`, in the `## Requirements`
+section of `docs/specs/<feature>/design.md`. This skill adds three rules the
 harness enforces so that every requirement is mechanically checkable and
 transposable into tests.
 
-Specs live in `docs/specs/<feature>/requirements.md` (cc-sdd installed with
-`npx cc-sdd@latest --claude-skills --kiro-dir docs`).
+The structure the hooks and the coverage check read:
+
+```markdown
+## Requirements
+
+### Requirement 1: <title>
+
+#### Acceptance Criteria
+
+1. When <trigger>, the <system> shall <response>.
+2. The <system> shall <response>.
+```
+
+A project set up earlier may keep a legacy `docs/specs/<feature>/requirements.md`
+with the same structure. When a feature folder has one, its criteria come from
+that file only; otherwise from `design.md`.
 
 ## Rule 1: every acceptance criterion is a valid EARS sentence
 
@@ -37,22 +51,21 @@ silence the lint by moving the text out of the Acceptance Criteria list.
 
 ## Rule 2: every criterion has a stable ID
 
-IDs are derived from cc-sdd's numbering, so nothing extra has to be written in
-the spec:
+IDs are derived from the requirement and criterion numbers, so nothing extra
+has to be written in the spec:
 
 ```
 REQ-<feature>-<requirement number>.<criterion number>
 ```
 
-`docs/specs/login/requirements.md`, `### Requirement 2`, criterion `3.` gives
-`REQ-login-2.3`. This is the same `N.M` notation cc-sdd uses in `tasks.md`
-(`_Requirements: 2.3_`).
+`docs/specs/login/design.md`, `### Requirement 2`, criterion `3.` gives
+`REQ-login-2.3`.
 
 Never renumber existing requirements or criteria once tests reference them:
 append new ones at the end and mark removed ones `~~struck through~~ (removed)`:
 the whole sentence struck through, followed by `(removed)`, which the lint requires.
 
-If a spec line must carry an explicit ID (spec written outside cc-sdd), use
+If a spec line must carry an explicit ID (spec written without numbered requirements), use
 `- [REQ-<feature>-<n>.<m>] <EARS sentence>`; the lint checks those lines too.
 
 ## Rule 3: every ID is covered by at least one test
@@ -77,11 +90,12 @@ Unwanted-behaviour (`If`) criteria always need a negative-path test.
 
 ## Coverage check
 
-To list criteria without a test, compute the IDs from the spec and grep the test
-sources:
+To list criteria without a test, compute the IDs from the spec (`requirements.md`
+if the folder has one, else `design.md`) and grep the test sources:
 
 ```bash
-f=login; awk -v f="$f" '/^### Requirement [0-9]+/{match($0,/[0-9]+/);r=substr($0,RSTART,RLENGTH)} /^#### Acceptance Criteria/{a=1;next} /^#/{a=0} a&&/^[0-9]+\./{split($0,p,".");print "REQ-" f "-" r "." p[1]}' docs/specs/$f/requirements.md \
+f=login; d=docs/specs/$f; [ -f $d/requirements.md ] && s=$d/requirements.md || s=$d/design.md
+awk -v f="$f" '/^### Requirement [0-9]+/{match($0,/[0-9]+/);r=substr($0,RSTART,RLENGTH)} /^#### Acceptance Criteria/{a=1;next} /^#/{a=0} a&&/^[0-9]+\./{split($0,p,".");print "REQ-" f "-" r "." p[1]}' "$s" \
   | while read id; do grep -rqF -e "$id" -e "${id//[.-]/_}" Tests tests src 2>/dev/null || echo "uncovered: $id"; done
 ```
 
