@@ -58,6 +58,39 @@ checks_explicit_req_lines_too() {
 run_case accepts_ears_criteria
 run_case rejects_a_non_ears_criterion
 run_case accepts_a_removed_criterion
+accepts_a_removed_criterion_with_a_reason() {
+  local out
+  out="$(lint "1. ~~The app shall remember the password.~~ (removed 2026-12-24: a skill has one cap, ADR 0015)" \
+              "2. ~~The app shall log out.~~ (removed 2026-12-24: one cap (ADR 0015), not two)" \
+              "3. ~~The app shall vibrate.~~ (removed: not needed)" \
+              "4. **~~The app shall beep.~~** *(Removed 2026-12-24)*." \
+              "- [REQ-login-1.5] ~~The app shall blink.~~ (removed 2026-12-24: x)")" \
+    || fail "a removed criterion with a reason was rejected: $out"
+}
+
+rejects_a_malformed_removal() {
+  local line
+  for line in "1. ~~Login works.~~ (removed 2026-12-24: x) The app works (now)" \
+              "1. ~~Login works.~~ (removed) The app works (now)" \
+              "1. ~~Login works.~~ (removedx)" \
+              "1. ~~Login works.~~ (removed 2026-12-24: x" \
+              "1. ~~The app~~ works (removed: x)" \
+              "1. Login works. (removed 2026-12-24: x)" \
+              "1. ~~a~~ Login works ~~b~~ (removed: x)"; do
+    if lint "$line" >/dev/null; then fail "accepted: $line"; fi
+  done
+}
+
+shows_both_removal_forms_in_the_message() {
+  local out
+  out="$(lint "1. Login works.")" || true
+  printf '%s' "$out" | grep -qF '~~<old sentence>~~ (removed)' || fail "bare form missing: $out"
+  printf '%s' "$out" | grep -qF '~~<old sentence>~~ (removed <reason>)' || fail "reason form missing: $out"
+}
+
+run_case accepts_a_removed_criterion_with_a_reason
+run_case rejects_a_malformed_removal
+run_case shows_both_removal_forms_in_the_message
 rejects_text_between_two_struck_parts() {
   local line
   for line in "1. ~~The app~~ Login works ~~badly~~" "1. ~~a~~ Login works ~~b~~ (removed)" "1. ~~a~~~~b~~ (removed)"; do

@@ -125,7 +125,7 @@ adr_skill_triggers_at_end_of_brainstorming() {
 plugin_json_has_no_cc_sdd() {
   local j="$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json"
   ! grep -qF 'cc-sdd' "$j" || fail "plugin.json still names cc-sdd"
-  [ "$(jq -r .version "$j")" = "0.4.0" ] || fail "plugin.json version is not 0.4.0"
+  [ "$(jq -r .version "$j")" = "0.4.1" ] || fail "plugin.json version is not 0.4.1"
 }
 
 run_case readme_limits_brainstorming

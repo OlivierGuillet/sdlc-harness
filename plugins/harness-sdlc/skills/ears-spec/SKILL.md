@@ -64,6 +64,8 @@ REQ-<feature>-<requirement number>.<criterion number>
 Never renumber existing requirements or criteria once tests reference them:
 append new ones at the end and mark removed ones `~~struck through~~ (removed)`:
 the whole sentence struck through, followed by `(removed)`, which the lint requires.
+`(removed)` may carry a reason, with a date if useful:
+`~~<old sentence>~~ (removed 2026-12-24: <reason>)`.
 
 If a spec line must carry an explicit ID (spec written without numbered requirements), use
 `- [REQ-<feature>-<n>.<m>] <EARS sentence>`; the lint checks those lines too.

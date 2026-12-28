@@ -26,6 +26,7 @@ Each criterion must match one of (keywords in English, any case):
   Where <feature>, the <system> shall <response>
 A removed criterion keeps its number and is struck through as a whole:
   ~~<old sentence>~~ (removed)
+  ~~<old sentence>~~ (removed <reason>)
 Rewrite these lines now (see the ears-spec skill).
 MSG
 exit 2
