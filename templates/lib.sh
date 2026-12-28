@@ -31,7 +31,8 @@ backup_path() {
 }
 
 # merge_settings <project-dir> <template>: deep-merges the template over the
-# project's .claude/settings.json. The permission lists are added together. An
+# project's .claude/settings.json. The permission lists are added together, and
+# the harness marketplace source is replaced as a whole by the template's. An
 # existing file is backed up before it changes, and left alone when it is
 # invalid JSON (error) or already holds everything.
 merge_settings() {
@@ -51,7 +52,10 @@ merge_settings() {
     return 1
   fi
   if ! merged="$(jq -s '.[0] as $a | .[1] as $b | ($a.permissions.allow // []) as $mine
-      | ($a * $b) | .permissions.allow = ($mine + (($b.permissions.allow // []) - $mine))' \
+      | ($a * $b) | .permissions.allow = ($mine + (($b.permissions.allow // []) - $mine))
+      | if $b.extraKnownMarketplaces.harness.source then
+          .extraKnownMarketplaces.harness.source = $b.extraKnownMarketplaces.harness.source
+        else . end' \
       "$settings" "$template")"; then
     echo "error: cannot merge into $settings; it was left untouched" >&2
     return 1

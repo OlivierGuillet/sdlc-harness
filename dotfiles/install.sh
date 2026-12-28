@@ -7,10 +7,10 @@
 # - ~/.claude/settings.json -> dotfiles/settings.generated.json (symlink)
 #
 # settings.generated.json is git-ignored. It is built from dotfiles/settings.json
-# (versioned, portable) by replacing ${HARNESS_ROOT} with this clone's path and
-# deep-merging it over your existing settings, so personal keys (model, theme,
-# permissions, plugins enabled with /plugin...) are kept. Keys from the versioned
-# template win.
+# (versioned, portable) by deep-merging it over your existing settings, so
+# personal keys (model, theme, permissions, plugins enabled with /plugin...) are
+# kept. Keys from the versioned template win. The harness marketplace points to
+# the GitHub repository; a folder source left by an older install is replaced.
 #
 # Existing files are backed up to ~/.claude/backups/harness-<timestamp>/.
 # ~/.claude.json is never read nor written.
@@ -58,7 +58,7 @@ backup() { # backup <target> <expected symlink source>
 }
 
 # 1. Build settings.generated.json
-template="$(sed "s|\${HARNESS_ROOT}|$HARNESS_ROOT|g" "$DOTFILES/settings.json")"
+template="$(cat "$DOTFILES/settings.json")"
 base='{}'
 if [ -f "$CLAUDE_DIR/settings.json" ]; then
   # Follows the symlink if it already points to a previous generated file.
@@ -66,7 +66,12 @@ if [ -f "$CLAUDE_DIR/settings.json" ]; then
 elif [ -f "$GENERATED" ]; then
   base="$(cat "$GENERATED")"
 fi
-merged="$(jq -n --argjson a "$base" --argjson b "$template" '$a * $b')"
+# The marketplace source is replaced as a whole: a deep merge would keep the
+# "path" of an older directory source beside the new "repo".
+merged="$(jq -n --argjson a "$base" --argjson b "$template" '$a * $b
+  | if $b.extraKnownMarketplaces.harness.source then
+      .extraKnownMarketplaces.harness.source = $b.extraKnownMarketplaces.harness.source
+    else . end')"
 
 backup "$CLAUDE_DIR/settings.json" "$GENERATED"
 backup "$CLAUDE_DIR/CLAUDE.md" "$DOTFILES/CLAUDE.md"
@@ -93,6 +98,12 @@ if git -C "$HARNESS_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
   echo "git hooks    : core.hooksPath=.githooks"
 fi
 echo
-echo "Next: claude plugin marketplace add \"$HARNESS_ROOT\""
-echo "      claude plugin install harness-sdlc@harness"
-echo "      claude plugin install superpowers@claude-plugins-official"
+echo "Restart Claude Code, then:"
+echo "  claude plugin marketplace update harness"
+echo "  claude plugin update harness-sdlc@harness"
+echo
+echo "If \`claude plugin marketplace list\` still shows a folder for harness:"
+echo "  claude plugin marketplace remove harness"
+echo "  claude plugin marketplace add OlivierGuillet/sdlc-harness"
+echo "  claude plugin install harness-sdlc@harness"
+echo "  claude plugin install superpowers@claude-plugins-official"

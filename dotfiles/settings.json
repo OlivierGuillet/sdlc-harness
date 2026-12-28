@@ -2,10 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "extraKnownMarketplaces": {
     "harness": {
-      "source": {
-        "source": "directory",
-        "path": "${HARNESS_ROOT}"
-      }
+      "source": { "source": "github", "repo": "OlivierGuillet/sdlc-harness" }
     }
   },
   "enabledPlugins": {

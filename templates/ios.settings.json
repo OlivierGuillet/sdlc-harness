@@ -1,5 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "extraKnownMarketplaces": {
+    "harness": {
+      "source": { "source": "github", "repo": "OlivierGuillet/sdlc-harness" }
+    }
+  },
   "enabledPlugins": {
     "harness-sdlc@harness": true,
     "superpowers@claude-plugins-official": true
@@ -11,7 +16,9 @@
       "Bash(xcodebuild test:*)",
       "Bash(swift build:*)",
       "Bash(swift test:*)",
-      "Bash(xcrun simctl list:*)"
+      "Bash(xcrun simctl list:*)",
+      "Bash(scripts/check.sh:*)",
+      "Bash(./scripts/check.sh:*)"
     ]
   }
 }
