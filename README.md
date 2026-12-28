@@ -4,7 +4,7 @@ Personal SDLC harness for Claude Code, shipped as a plugin marketplace plus dotf
 
 - **Specs and plans** with [superpowers](https://github.com/obra/superpowers) `brainstorming` and `writing-plans`: EARS requirements and design in `docs/specs/<feature>/design.md`, the plan in `docs/specs/<feature>/plan.md`.
 - **Execution** with superpowers: TDD, subagent-driven development, code review, verification.
-- **Guardrails** with the `harness-sdlc` plugin: EARS and ADR skills, plus hooks that enforce them in opted-in projects. When a project has a `scripts/check.sh`, hooks also run its formatter, lint and tests.
+- **Guardrails** with the `harness-sdlc` plugin: EARS and ADR skills, plus hooks that enforce them in opted-in projects. When a project has an executable `scripts/check.sh`, hooks also run its formatter, lint and tests.
 
 ```
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
@@ -78,15 +78,15 @@ The plugin is installed globally, so its hooks run in every project. Each hook f
 
 | Hook | Event | Effect |
 |---|---|---|
-| `session-start.sh` | SessionStart | Signal: injects the workflow and the list of specs and ADRs; tells Claude to use `scripts/check.sh fast` when the project has it; warns when the harness `CLAUDE.md` is missing, when design documents exist without any ADR, or when `.githooks/pre-push` is not active in this clone |
+| `session-start.sh` | SessionStart | Signal: injects the workflow and the list of specs and ADRs; tells Claude to use `scripts/check.sh fast` when the project has an executable `scripts/check.sh`; warns when the harness `CLAUDE.md` is missing, when design documents exist without any ADR, or when `.githooks/pre-push` is not active in this clone |
 | `require-superpowers.sh` | PreToolUse (Write/Edit) | **Blocks** code edits while `superpowers@claude-plugins-official` is not enabled |
 | `require-spec.sh` | PreToolUse (Write/Edit) | **Blocks** code edits (tests included) until `docs/specs/` holds a valid EARS criterion |
 | `require-subagent.sh` | PreToolUse (Write/Edit) | **Blocks** code edits from the main session: only subagents write code. Docs, specs, ADRs and build manifests stay editable by the main session |
 | `protect-main.sh` | PreToolUse (Bash) | **Blocks** `git commit` while the branch is `main` or `master`. It does not look at pushes and merges, which Claude does only when you ask; direct pushes to `main` are refused by the [pre-push hook](#the-pre-push-hook) |
 | `lint-ears.sh` | PostToolUse (Write/Edit) | **Rejects** a `docs/specs/<feature>/design.md` whose acceptance criteria are not EARS |
-| `format-file.sh` | PostToolUse (Write/Edit) | Formats the edited file with `scripts/check.sh format` and reports a formatter error to Claude. Only in a project that has `scripts/check.sh` |
+| `format-file.sh` | PostToolUse (Write/Edit) | Formats the edited file with `scripts/check.sh format` and reports a formatter error to Claude. Only in a project that has an executable `scripts/check.sh` |
 | `require-adr.sh` | Stop | **Blocks** the end of a turn when build manifests changed and no ADR was added or updated |
-| `check-fast.sh` | Stop, SubagentStop | **Blocks** the end of a turn or of a subagent's run when `scripts/check.sh fast` fails. Only in a project that has `scripts/check.sh` |
+| `check-fast.sh` | Stop, SubagentStop | **Blocks** the end of a turn or of a subagent's run when `scripts/check.sh fast` fails. Only in a project that has an executable `scripts/check.sh` |
 
 "Code" means source files (`.swift`, `.kt`, `.java`, `.ts`, `.py`, …), web pages and styles included, even HTML bundled in a native app (`.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`, `.vue`, `.svelte`), outside `docs/` and `.claude/`. Manifests such as `Package.swift` or `build.gradle.kts` are not blocked by `require-spec`; `require-adr` covers them instead.
 
@@ -102,7 +102,9 @@ A project can provide one entry point for its formatter, lint and tests: an exec
 | `scripts/check.sh fast` | lint and unit tests | 0 when everything passes |
 | `scripts/check.sh full` | everything; CI only, the harness never calls it | 0 when everything passes |
 
-- It is always run from the root of its checkout: the project, or the git worktree inside it (`.claude/worktrees/<name>/`, `.worktrees/<name>/`) where the work happens. A worktree uses its own copy of the script.
+**Warning:** a project that already has an executable `scripts/check.sh` with another meaning will see it called with `format` after each edit and with `fast` at the end of each turn. Rename that script, or make it follow the contract, before you add or update the harness.
+
+- It is always run from the root of its checkout: the project, or the git worktree inside it (`.claude/worktrees/<name>/`, `.worktrees/<name>/`) where the work happens. A worktree uses its own copy of the script. Another repository nested in the project, such as vendored code or a submodule, is not a checkout: its own script is never run, and the project's is used.
 - `format` receives paths relative to that root.
 - `fast` and `full` modify no file, except files that git ignores (build output). The harness records the content as it was before the run, so a `fast` that changes files makes the next turn run it again.
 - `fast` is meant to finish within five minutes. At the end of a turn it is stopped after 540 seconds, with its child processes. When it ends normally, the processes it leaves in the background, such as a build daemon, keep running.
@@ -123,7 +125,7 @@ The full output of the last run is in `<git dir>/harness/check-fast.log`, where 
 The setup scripts install `templates/githooks/pre-push` in the project as `.githooks/pre-push`. It is a git hook that belongs to the project: it also applies to pushes made by hand, and needs neither the plugin nor the `.harness` marker.
 
 - It refuses a push that updates or deletes `main` or `master` on the remote: `main` moves there through pull requests. The first push of `main`, which creates the branch on the remote, is allowed.
-- On a push that sends a branch, it runs `scripts/check.sh fast` when the repository has that script, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
+- On a push that sends a branch, it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
 - `git push --no-verify` bypasses both once. Claude uses it only when you ask for that bypass explicitly.
 
 Git runs the hook only when `core.hooksPath` is `.githooks`, a setting that is not cloned with the repository. The setup script sets it in the clone where you run it. On every fresh clone, run:
