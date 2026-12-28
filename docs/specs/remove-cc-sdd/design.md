@@ -1,6 +1,6 @@
 # Remove cc-sdd from the harness
 
-Status: draft, awaiting approval.
+Status: approved and implemented (plugin 0.4.0).
 
 ## Intent
 
