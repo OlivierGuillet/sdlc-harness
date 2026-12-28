@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stop and SubagentStop hook: runs the project's scripts/check.sh fast when the
 # content of the session's checkout changed since the last run, and hands a
-# failure back to Claude. State and log live in <git dir>/harness/.
+# failure back to Claude. State and log live in <git dir>/harness/, or in
+# <git dir>/harness/<path>/ for a project in a subdirectory of its repository.
 . "$(dirname "$0")/lib.sh"
 
 cwd="$(input_field '.cwd')"
@@ -9,15 +10,15 @@ cwd="$(input_field '.cwd')"
 checkout="$(checkout_root "$cwd")" || exit 0
 check_script "$checkout" || exit 0
 
-limit="${HARNESS_CHECK_FAST_TIMEOUT:-540}"
-scratch=""
-check_pid=""
-timer_pid=""
+limit="${HARNESS_CHECK_FAST_TIMEOUT:-}"
+case "$limit" in ''|0*|*[!0-9]*) limit=540 ;; esac
+scratch=""   # private directory of this run: index, output, timeout flag
+check_pid="" # set while the check runs
+timer_pid="" # set while the timer runs
 
 # The check and its timer each lead a process group whose ID is their PID.
 stop_check() { # the check and its children: SIGTERM, then SIGKILL after 5 seconds
   local i=0
-  [ -n "$check_pid" ] || return 0
   kill -TERM -- "-$check_pid" 2>/dev/null || return 0
   while [ "$i" -lt 50 ] && kill -0 -- "-$check_pid" 2>/dev/null; do
     sleep 0.1
@@ -26,9 +27,14 @@ stop_check() { # the check and its children: SIGTERM, then SIGKILL after 5 secon
   kill -KILL -- "-$check_pid" 2>/dev/null || true
 }
 
-cleanup() {
-  [ -z "$timer_pid" ] || kill -KILL -- "-$timer_pid" 2>/dev/null || true
-  stop_check
+stop_timer() {
+  kill -KILL -- "-$timer_pid" 2>/dev/null || true
+  timer_pid=""
+}
+
+cleanup() { # the check is still running only when the hook was interrupted
+  [ -z "$timer_pid" ] || stop_timer
+  [ -z "$check_pid" ] || stop_check
   [ -z "$scratch" ] || rm -rf "$scratch"
 }
 trap cleanup EXIT
@@ -36,9 +42,10 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Print the tree hash of the whole work tree, without the worktrees inside it.
+# Print the tree hash of the checkout, without the worktrees inside it. Fails
+# when git cannot read the content or holds no file of the checkout.
 # Works on a copy of the index in $scratch, so the real one is never touched.
-fingerprint() { # fingerprint <git dir>
+fingerprint() { # fingerprint <git dir> <path of the checkout in the repository, "" or "dir/">
   local index="$scratch/index" status=0
   # No index before the first "git add": git creates the copy. -p keeps the
   # date, by which git notices an edit made in the second the index was written.
@@ -46,62 +53,74 @@ fingerprint() { # fingerprint <git dir>
   # Status 1 only says that git also ignores an excluded path; the index is
   # complete. Real failures, with --no-ignore-errors, end with 128.
   GIT_INDEX_FILE="$index" git -C "$checkout" add -A --no-ignore-errors \
-    -- ':(exclude).claude/worktrees' ':(exclude).worktrees' >/dev/null 2>&1 || status=$?
+    -- . ':(exclude).claude/worktrees' ':(exclude).worktrees' >/dev/null 2>&1 || status=$?
   [ "$status" -le 1 ] || return 1
-  GIT_INDEX_FILE="$index" git -C "$checkout" write-tree 2>/dev/null
+  GIT_INDEX_FILE="$index" git -C "$checkout" write-tree --prefix="$2" 2>/dev/null
 }
 
 content=""
 if git_dir="$(git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" \
-  && mkdir -p "$git_dir/harness" 2>/dev/null \
-  && scratch="$(mktemp -d "$git_dir/harness/tmp.XXXXXX" 2>/dev/null)"; then
-  content="$(fingerprint "$git_dir")" || content=""
-  rm -rf "$scratch"
+  && prefix="$(git -C "$checkout" rev-parse --show-prefix 2>/dev/null)" \
+  && state_dir="$git_dir/harness${prefix:+/${prefix%/}}" \
+  && mkdir -p "$state_dir" 2>/dev/null \
+  && scratch="$(mktemp -d "$state_dir/check-fast.tmp.XXXXXX" 2>/dev/null)"; then
+  # Only a hook killed with SIGKILL leaves its scratch directory behind.
+  find "$state_dir" -maxdepth 1 -name 'check-fast.tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  content="$(fingerprint "$git_dir" "$prefix")" || content=""
+  rm -f "$scratch/index"
 fi
 
 if [ -n "$content" ]; then
-  state="$git_dir/harness/check-fast.state"
-  log="$git_dir/harness/check-fast.log"
+  state="$state_dir/check-fast.state"
+  log="$state_dir/check-fast.log"
   [ "$content" != "$(cat "$state" 2>/dev/null || true)" ] || exit 0
 else
   # Nothing tells whether the content changed: run at every turn, but never
   # block twice in a row.
   [ "$(input_field '.stop_hook_active')" != true ] || exit 0
+  [ -z "$scratch" ] || rm -rf "$scratch"
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-fast.XXXXXX")" || exit 0
   state=""
-  log="$(mktemp "${TMPDIR:-/tmp}/check-fast.XXXXXX")" || exit 0
+  log="$scratch.log"
 fi
 
 # bash reports killed jobs on standard error: silence it from here on.
 exec 2>/dev/null
 
-timed_out=""
-trap 'timed_out=1' USR1 # sent by the timer; interrupts "wait"
-set -m                  # one process group per background job
-(cd "$checkout" && exec ./scripts/check.sh fast) </dev/null >"$log" 2>&1 &
+set -m # one process group per background job
+(cd "$checkout" && exec ./scripts/check.sh fast) </dev/null >"$scratch/output" 2>&1 &
 check_pid=$!
-(sleep "$limit" && kill -USR1 "$$") </dev/null >/dev/null 2>&1 &
+# The timer stops the check by itself, so the limit holds even without the hook.
+(sleep "$limit" && { : > "$scratch/timed-out"; stop_check; }) </dev/null >/dev/null 2>&1 &
 timer_pid=$!
 set +m
 
 status=0
 wait "$check_pid" || status=$?
-[ -z "$timed_out" ] || stop_check
-[ -z "$state" ] || printf '%s\n' "$content" > "$state" || true
+timed_out=""
+if [ -e "$scratch/timed-out" ]; then
+  timed_out=1
+  wait "$timer_pid" || true # it may still be stopping children of the check
+  timer_pid=""
+else
+  stop_timer
+fi
+check_pid="" # what a finished check left running, such as a build daemon, stays
 
+message=""
 if [ -n "$timed_out" ]; then
-  jq -n --arg m "harness check: scripts/check.sh fast was stopped after $limit seconds and did not finish. Log: $log" \
-    '{systemMessage: $m}'
-  exit 0
+  message="$(jq -n --arg m "harness check: scripts/check.sh fast was stopped after $limit seconds and did not finish. Log: $log" \
+    '{systemMessage: $m}')"
+elif [ "$status" -ne 0 ]; then
+  # tail -c only keeps tail_chars fast on a huge log: 32000 bytes hold 8000 characters.
+  message="$(jq -n --arg r "harness check: scripts/check.sh fast failed (exit $status). Fix the failures below, or tell the user why they cannot be fixed now.
+
+$(tail -c 32000 "$scratch/output" | tail_chars 8000)
+
+Full log: $log" '{decision: "block", reason: $r}')"
 fi
 
-if [ "$status" -eq 0 ]; then
-  [ -n "$state" ] || rm -f "$log"
-  exit 0
-fi
-
-# tail -c only keeps tail_chars fast on a huge log: 32000 bytes hold 8000 characters.
-jq -n --arg r "harness check: scripts/check.sh fast failed (exit $status). Fix the failures below, or tell the user why they cannot be fixed now.
-
-$(tail -c 32000 "$log" | tail_chars 8000)
-
-Full log: $log" '{decision: "block", reason: $r}'
+# Overlapping runs each publish a whole log. Outside git, only one that a message names.
+if [ -n "$state" ] || [ -n "$message" ]; then mv -f "$scratch/output" "$log" || true; fi
+[ -z "$message" ] || printf '%s\n' "$message"
+[ -z "$state" ] || printf '%s\n' "$content" > "$state" || true

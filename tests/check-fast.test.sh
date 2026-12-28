@@ -35,6 +35,12 @@ assert_pids_gone() { # assert_pids_gone: none of the processes listed in $CHECK_
   while read -r pid; do ! kill -0 "$pid" 2>/dev/null || fail "process $pid is still running"; done < "$CHECK_PID"
 }
 
+wait_for_file() { # wait_for_file <file>: until it has content, 10 seconds at most
+  local i=0
+  while [ ! -s "$1" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -s "$1" ] || fail "nothing written to $1"
+}
+
 REQ_quality_hooks_3_1_runs_fast_when_the_content_changed() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
   local p; p="$(repo_with_check)"; run_hook "$p" "$p"
@@ -73,6 +79,18 @@ REQ_quality_hooks_3_1_uses_the_project_root_when_cwd_is_unusable() {
   assert_calls 2 "empty cwd"
 }
 
+REQ_quality_hooks_3_1_checks_each_project_of_a_shared_repository() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local m d; m="$(new_project)"; git_repo "$m"
+  for d in "app a" "app b"; do mkdir "$m/$d"; touch "$m/$d/.harness"; fake_check "$m/$d"; done
+  run_hook "$m/app a" "$m/app a"; assert_silent; assert_calls 1 "first project"
+  CHECK_EXIT=1 run_hook "$m/app b" "$m/app b"; assert_calls 2 "same content in its sibling"
+  printf '%s' "$OUT" | jq -e --arg l "$(state_dir "$m")/app b/check-fast.log" \
+    '.decision == "block" and (.reason | endswith("Full log: " + $l))' >/dev/null || fail "output: $OUT"
+  run_hook "$m/app a" "$m/app a"; run_hook "$m/app b" "$m/app b"; assert_calls 2 "nothing changed"
+  [ -f "$(state_dir "$m")/app a/check-fast.state" ] || fail "no state for the first project"
+}
+
 REQ_quality_hooks_3_1_hooks_json_declares_the_fast_check() {
   local e
   for e in Stop SubagentStop; do
@@ -103,6 +121,22 @@ a complaint
 
 Full log: $(state_dir "$p")/check-fast.log"
   [ "$(printf '%s' "$OUT" | jq -r .reason)" = "$want" ] || fail "reason: $OUT"
+}
+
+REQ_quality_hooks_3_2_keeps_the_output_of_overlapping_runs_apart() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM" CHECK_PID="$TMP_ROOT/pid.$RANDOM$RANDOM"
+  local p slow quick; p="$(repo_with_check)"
+  (CHECK_EXIT=1 CHECK_SLEEP=3 CHECK_OUTPUT="slow complaint" run_hook "$p" "$p"; printf '%s' "$OUT" > "$TMP_ROOT/slow") &
+  wait_for_file "$CHECK_PID"
+  CHECK_EXIT=1 CHECK_OUTPUT="quick complaint" run_hook "$p" "$p"; quick="$OUT"
+  [ ! -e "$TMP_ROOT/slow" ] || fail "the runs did not overlap"
+  wait; slow="$(cat "$TMP_ROOT/slow")"
+  printf '%s' "$quick" | jq -e '.reason | contains("quick complaint") and (contains("slow") | not)' >/dev/null \
+    || fail "quick run: $quick"
+  printf '%s' "$slow" | jq -e '.reason | contains("slow complaint") and (contains("quick") | not)' >/dev/null \
+    || fail "slow run: $slow"
+  [ "$(cat "$(state_dir "$p")/check-fast.log")" = "slow complaint" ] || fail "the log is not the one of the last run"
+  assert_only_state_and_log "$p"
 }
 
 REQ_quality_hooks_3_2_keeps_valid_json_with_special_characters() {
@@ -176,6 +210,14 @@ REQ_quality_hooks_3_4_ignores_files_that_git_ignores() {
   assert_calls 1
 }
 
+REQ_quality_hooks_3_4_ignores_changes_outside_the_project() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local m; m="$(new_project)"; git_repo "$m"; mkdir "$m/a"; touch "$m/a/.harness"; fake_check "$m/a"
+  run_hook "$m/a" "$m/a"
+  echo x > "$m/README"; run_hook "$m/a" "$m/a"; assert_calls 1 "change next to the project"
+  echo x > "$m/a/a.txt"; run_hook "$m/a" "$m/a"; assert_calls 2 "change in the project"
+}
+
 REQ_quality_hooks_3_4_ignores_worktrees_inside_the_project() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
   local p w ignored n=0
@@ -230,6 +272,9 @@ SHIM
   [ -n "$(find "$(state_dir "$p")" -name '*.lock')" ] || fail "the killed run left no lock"
   run_hook "$p" "$p"; assert_silent
   run_hook "$p" "$p"; assert_calls 1
+  find "$(state_dir "$p")" -name 'check-fast.tmp.*' -exec touch -t 202001010000 {} +
+  echo x > "$p/a.txt"; run_hook "$p" "$p"; assert_calls 2
+  assert_only_state_and_log "$p"                # old leftovers are removed
 }
 
 REQ_quality_hooks_3_6_checks_the_worktree_of_the_session() {
@@ -269,6 +314,15 @@ REQ_quality_hooks_3_7_runs_every_turn_when_the_content_cannot_be_read() {
   git init -q "$p/nested"                       # git add refuses a nested repository without a commit
   run_hook "$p" "$p"; assert_silent
   run_hook "$p" "$p"; assert_silent
+  assert_calls 2
+}
+
+REQ_quality_hooks_3_7_runs_every_turn_when_git_ignores_the_project() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local m; m="$(new_project)"; git_repo "$m"; mkdir "$m/a"; touch "$m/a/.harness"; fake_check "$m/a"
+  echo 'a/' > "$m/.gitignore"
+  run_hook "$m/a" "$m/a"; assert_silent
+  run_hook "$m/a" "$m/a"; assert_silent
   assert_calls 2
 }
 
@@ -326,16 +380,65 @@ REQ_quality_hooks_3_9_leaves_no_timer_behind_a_quick_check() {
   ! pgrep -f "sleep $limit" >/dev/null || fail "the timer is still running"
 }
 
+REQ_quality_hooks_3_9_keeps_the_limit_when_the_hook_is_killed() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM" CHECK_PID="$TMP_ROOT/pid.$RANDOM$RANDOM"
+  local p hook pid i=0; p="$(repo_with_check)"
+  jq -n --arg d "$p" '{hook_event_name:"Stop",cwd:$d}' > "$TMP_ROOT/input"
+  HARNESS_CHECK_FAST_TIMEOUT=3 CHECK_SLEEP=60 CLAUDE_PROJECT_DIR="$p" "$HOOK" < "$TMP_ROOT/input" >/dev/null 2>&1 &
+  hook=$!
+  wait_for_file "$CHECK_PID"
+  kill -KILL "$hook"; wait "$hook" 2>/dev/null
+  pid="$(head -n 1 "$CHECK_PID")"
+  kill -0 "$pid" 2>/dev/null || fail "the check ended with the hook"
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  sleep 0.2
+  (assert_pids_gone) || { while read -r pid; do kill -KILL "$pid" 2>/dev/null; done < "$CHECK_PID"; exit 1; }
+}
+
+REQ_quality_hooks_3_9_leaves_alone_what_a_finished_check_started() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM" CHECK_PID="$TMP_ROOT/pid.$RANDOM$RANDOM"
+  local p pid alive=1; p="$(repo_with_check)"
+  printf '#!/usr/bin/env bash\nsleep 60 &\necho "$!" > "$CHECK_PID"\n' > "$p/scripts/check.sh"
+  run_hook "$p" "$p"
+  pid="$(cat "$CHECK_PID")"
+  kill "$pid" 2>/dev/null || alive=0            # by its PID; fails when it is already gone
+  assert_silent
+  [ "$alive" = 1 ] || fail "the background process of the check was stopped"
+}
+
+REQ_quality_hooks_3_9_uses_the_default_limit_for_an_invalid_value() {
+  export SEEN="$TMP_ROOT/seen.$RANDOM$RANDOM"
+  local p v want; p="$(new_harness_project)"; mkdir "$p/scripts"   # outside git: runs every time
+  # This check prints the command of the timer: a grandchild of the hook, its own parent.
+  cat > "$p/scripts/check.sh" <<'CHECK'
+#!/usr/bin/env bash
+i=0
+while [ ! -s "$SEEN" ] && [ "$i" -lt 50 ]; do
+  ps -A -o pid=,ppid=,args= | awk -v hook="$PPID" '
+    { parent[$1] = $2; args[$1] = $3 " " $4 }
+    END { for (p in args) if (parent[parent[p]] == hook && args[p] ~ /^sleep /) print args[p] }' > "$SEEN"
+  i=$((i + 1))
+done
+CHECK
+  chmod +x "$p/scripts/check.sh"
+  for v in abc 0 -5 1.5 '3 4' 10m '' 77; do
+    : > "$SEEN"; want=540; [ "$v" != 77 ] || want=77
+    HARNESS_CHECK_FAST_TIMEOUT="$v" run_hook "$p" "$p"
+    [ "$(cat "$SEEN")" = "sleep $want" ] || fail "limit '$v': timer is '$(cat "$SEEN")'"
+    assert_silent
+  done
+}
+
 REQ_quality_hooks_3_9_stops_the_check_when_the_hook_is_interrupted() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM" CHECK_PID="$TMP_ROOT/pid.$RANDOM$RANDOM"
-  local p hook i=0; p="$(repo_with_check)"
+  local p hook; p="$(repo_with_check)"
   jq -n --arg d "$p" '{hook_event_name:"Stop",cwd:$d}' > "$TMP_ROOT/input"
   CHECK_SLEEP=60 CLAUDE_PROJECT_DIR="$p" "$HOOK" < "$TMP_ROOT/input" >/dev/null 2>&1 &
   hook=$!
-  while [ ! -s "$CHECK_PID" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  wait_for_file "$CHECK_PID"
   kill -TERM "$hook"; wait "$hook" 2>/dev/null
   assert_pids_gone
-  [ "$(ls -A "$(state_dir "$p")")" = check-fast.log ] || fail "left behind: $(ls -A "$(state_dir "$p")")"
+  [ -z "$(ls -A "$(state_dir "$p")")" ] || fail "left behind: $(ls -A "$(state_dir "$p")")"
   run_hook "$p" "$p"; assert_calls 2 "an interrupted check does not count"
 }
 
@@ -344,9 +447,11 @@ run_case REQ_quality_hooks_3_1_works_before_the_first_commit
 run_case REQ_quality_hooks_3_1_runs_at_the_end_of_a_subagent
 run_case REQ_quality_hooks_3_1_follows_a_symlinked_project_path
 run_case REQ_quality_hooks_3_1_uses_the_project_root_when_cwd_is_unusable
+run_case REQ_quality_hooks_3_1_checks_each_project_of_a_shared_repository
 run_case REQ_quality_hooks_3_1_hooks_json_declares_the_fast_check
 run_case REQ_quality_hooks_3_2_blocks_with_the_end_of_the_output_and_the_log_path
 run_case REQ_quality_hooks_3_2_words_the_reason_as_specified
+run_case REQ_quality_hooks_3_2_keeps_the_output_of_overlapping_runs_apart
 run_case REQ_quality_hooks_3_2_keeps_valid_json_with_special_characters
 run_case REQ_quality_hooks_3_2_reports_a_check_killed_by_a_signal
 run_case REQ_quality_hooks_3_3_is_silent_when_fast_passes
@@ -355,6 +460,7 @@ run_case REQ_quality_hooks_3_4_reports_a_failing_content_once
 run_case REQ_quality_hooks_3_4_runs_again_after_a_change
 run_case REQ_quality_hooks_3_4_notices_an_edit_in_the_second_of_the_commit
 run_case REQ_quality_hooks_3_4_ignores_files_that_git_ignores
+run_case REQ_quality_hooks_3_4_ignores_changes_outside_the_project
 run_case REQ_quality_hooks_3_4_ignores_worktrees_inside_the_project
 run_case REQ_quality_hooks_3_5_leaves_the_index_alone
 run_case REQ_quality_hooks_3_5_keeps_state_and_log_out_of_git_status
@@ -363,11 +469,15 @@ run_case REQ_quality_hooks_3_6_checks_the_worktree_of_the_session
 run_case REQ_quality_hooks_3_7_runs_every_turn_outside_git
 run_case REQ_quality_hooks_3_7_does_not_block_twice_in_a_row_outside_git
 run_case REQ_quality_hooks_3_7_runs_every_turn_when_the_content_cannot_be_read
+run_case REQ_quality_hooks_3_7_runs_every_turn_when_git_ignores_the_project
 run_case REQ_quality_hooks_3_8_does_nothing_without_the_marker
 run_case REQ_quality_hooks_3_8_does_nothing_without_a_check_script
 run_case REQ_quality_hooks_3_8_ignores_a_check_script_that_is_not_executable
 run_case REQ_quality_hooks_3_9_stops_a_check_that_runs_too_long
 run_case REQ_quality_hooks_3_9_kills_a_check_that_ignores_the_stop_signal
 run_case REQ_quality_hooks_3_9_leaves_no_timer_behind_a_quick_check
+run_case REQ_quality_hooks_3_9_keeps_the_limit_when_the_hook_is_killed
+run_case REQ_quality_hooks_3_9_leaves_alone_what_a_finished_check_started
+run_case REQ_quality_hooks_3_9_uses_the_default_limit_for_an_invalid_value
 run_case REQ_quality_hooks_3_9_stops_the_check_when_the_hook_is_interrupted
 finish
