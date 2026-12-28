@@ -96,6 +96,81 @@ REQ_quality_hooks_4_7_backs_up_a_different_pre_push() {
   done
 }
 
+REQ_quality_hooks_4_7_makes_the_replaced_hook_executable() {
+  local s p
+  for s in $SCRIPTS; do
+    p="$(new_project)"; git_repo "$p"
+    mkdir "$p/.githooks"; printf '# mine\n' > "$p/.githooks/pre-push"; chmod -x "$p/.githooks/pre-push"
+    setup "$s" "$p"
+    [ -x "$p/.githooks/pre-push" ] || fail "$s: hook is not executable"
+  done
+}
+
+REQ_quality_hooks_4_7_replaces_a_symlink_not_its_target() {
+  local s p
+  for s in $SCRIPTS; do
+    p="$(new_project)"; git_repo "$p"
+    mkdir "$p/.githooks"; printf '# other hook\n' > "$p/.githooks/pre-commit"
+    ln -s pre-commit "$p/.githooks/pre-push"
+    setup "$s" "$p"
+    [ "$STATUS" = 0 ] || fail "$s: exit status $STATUS"
+    [ "$(cat "$p/.githooks/pre-commit")" = "# other hook" ] || fail "$s: the link target was overwritten"
+    [ ! -L "$p/.githooks/pre-push" ] || fail "$s: pre-push is still a link"
+    cmp -s "$SOURCE" "$p/.githooks/pre-push" || fail "$s: hook not installed"
+    grep -qx '# other hook' "$p"/.githooks/pre-push.bak-* || fail "$s: the backup lost the content"
+  done
+}
+
+REQ_quality_hooks_4_7_replaces_a_dangling_symlink() {
+  local s p
+  for s in $SCRIPTS; do
+    p="$(new_project)"; git_repo "$p"
+    mkdir "$p/.githooks"; ln -s missing-target "$p/.githooks/pre-push"
+    setup "$s" "$p"
+    [ "$STATUS" = 0 ] || fail "$s: exit status $STATUS: $OUT"
+    [ ! -L "$p/.githooks/pre-push" ] && cmp -s "$SOURCE" "$p/.githooks/pre-push" || fail "$s: hook not installed"
+    [ -L "$(ls "$p"/.githooks/pre-push.bak-* | head -n 1)" ] || fail "$s: the link was not kept as backup"
+    [ -f "$p/CLAUDE.md" ] || fail "$s: setup stopped before CLAUDE.md"
+  done
+}
+
+REQ_quality_hooks_4_7_replaces_a_read_only_pre_push() {
+  local s p
+  for s in $SCRIPTS; do
+    p="$(new_project)"; git_repo "$p"
+    mkdir "$p/.githooks"; printf '# mine\n' > "$p/.githooks/pre-push"; chmod 444 "$p/.githooks/pre-push"
+    setup "$s" "$p"
+    [ "$STATUS" = 0 ] || fail "$s: exit status $STATUS: $OUT"
+    cmp -s "$SOURCE" "$p/.githooks/pre-push" || fail "$s: hook not installed"
+    grep -qx '# mine' "$p"/.githooks/pre-push.bak-* || fail "$s: no backup"
+    [ -f "$p/CLAUDE.md" ] || fail "$s: setup stopped before CLAUDE.md"
+  done
+}
+
+REQ_quality_hooks_4_10_skips_a_repository_git_cannot_read() {
+  local s p
+  for s in $SCRIPTS; do
+    p="$(new_project)"; git_repo "$p"
+    printf '[core\n' > "$p/.git/config"
+    setup "$s" "$p"
+    [ "$STATUS" = 0 ] || fail "$s: exit status $STATUS"
+    [ ! -e "$p/.githooks" ] || fail "$s: .githooks was created"
+    printf '%s' "$OUT" | grep -qF "warning: the pre-push hook" || fail "$s: no warning: $OUT"
+  done
+}
+
+REQ_quality_hooks_4_6_treats_an_empty_hooks_path_as_set() {
+  local s p
+  for s in $SCRIPTS; do
+    p="$(new_project)"; git_repo "$p"
+    git -C "$p" config core.hooksPath ""
+    setup "$s" "$p"
+    [ "$STATUS" = 0 ] || fail "$s: exit status $STATUS"
+    [ ! -e "$p/.githooks" ] || fail "$s: .githooks was created"
+    printf '%s' "$OUT" | grep -qF "warning: the pre-push hook" || fail "$s: no warning: $OUT"
+  done
+}
+
 REQ_quality_hooks_4_8_installs_the_file_outside_git() {
   local s p
   for s in $SCRIPTS; do

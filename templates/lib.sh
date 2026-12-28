@@ -84,17 +84,22 @@ install_pre_push() {
   source="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/githooks/pre-push"
   dest="$project/.githooks/pre-push"
 
-  if top="$(git -C "$project" rev-parse --show-toplevel 2>/dev/null)"; then
+  top="$(git -C "$project" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -z "$top" ] && { [ -e "$project/.git" ] || [ -L "$project/.git" ]; }; then
+    _pre_push_warning "$source" "git cannot read the repository in $project/.git"
+    return 0
+  fi
+  if [ -n "$top" ]; then
     if [ "$(cd "$top" && pwd -P)" != "$(cd "$project" && pwd -P)" ]; then
       _pre_push_warning "$source" "$project is inside the repository $top, not at its top level"
       return 0
     fi
-    current="$(git -C "$project" config --get core.hooksPath || true)"
-    if [ -n "$current" ] && [ "$current" != ".githooks" ]; then
-      _pre_push_warning "$source" "core.hooksPath is already set to $current"
-      return 0
-    fi
-    if [ -z "$current" ]; then
+    if current="$(git -C "$project" config --get core.hooksPath)"; then
+      if [ "$current" != ".githooks" ]; then
+        _pre_push_warning "$source" "core.hooksPath is already set to '$current'"
+        return 0
+      fi
+    else
       hooks_dir="$(git -C "$project" rev-parse --git-path hooks 2>/dev/null || true)"
       case "$hooks_dir" in
         '' | /*) ;;
@@ -131,12 +136,14 @@ _pre_push_warning() { # _pre_push_warning <source> <reason>
 _pre_push_copy() { # _pre_push_copy <project-dir> <source> <dest>
   local project="$1" source="$2" dest="$3" backup
   mkdir -p "$project/.githooks"
-  if [ -f "$dest" ] && cmp -s "$source" "$dest"; then
+  if [ -f "$dest" ] && [ ! -L "$dest" ] && cmp -s "$source" "$dest"; then
     echo "up to date: .githooks/pre-push"
   else
     if [ -e "$dest" ] || [ -L "$dest" ]; then
       backup="$(backup_path "$dest")"
-      cp -p "$dest" "$backup"
+      # A working link keeps its content readable; a dangling one is kept as a link.
+      if [ -e "$dest" ]; then cp -p "$dest" "$backup"; else cp -P "$dest" "$backup"; fi
+      rm -f "$dest"
       git_ignore "$project" '.githooks/pre-push.bak-*'
       echo "backed up: .githooks/pre-push ($(basename "$backup"))"
     fi
