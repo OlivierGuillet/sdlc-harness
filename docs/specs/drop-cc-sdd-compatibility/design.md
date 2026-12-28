@@ -1,6 +1,6 @@
 # Migrate the last cc-sdd projects, then drop the compatibility code
 
-Status: approved on 2026-12-28.
+Status: approved and implemented on 2026-12-28 (harness 0.5.0).
 
 ## Intent
 
