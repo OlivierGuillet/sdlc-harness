@@ -11,7 +11,7 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 
 - At the start of every task, invoke the `superpowers:using-superpowers` skill and follow the skills it points to. Do not skip a skill because the task "looks simple".
 - Execution always goes through superpowers:
-  - `brainstorming` for every new piece of work (a feature, tooling, a refactoring, a small change, a design question), writing `docs/specs/<feature>/design.md`. Legacy route: a feature with `requirements.md` and an approved `tasks.md` goes straight from `tasks.md` to `writing-plans`, with no new brainstorming (see the legacy note below);
+  - `brainstorming` for every new piece of work (a feature, tooling, a refactoring, a small change, a design question), writing `docs/specs/<feature>/design.md`;
   - `writing-plans`, then `subagent-driven-development`: an implementer subagent per task, a reviewer subagent per task, and a fresh subagent for the whole-branch review. In a `.harness` project, never implement or review in the main session;
   - `test-driven-development` for every behaviour change: red, green, refactor;
   - `systematic-debugging` for any bug or failing test;
@@ -35,10 +35,6 @@ These rules apply to every project. Project `CLAUDE.md` files may add to them.
 - When `docs/steering/` exists, load the files that are relevant to the task.
 - At the end of brainstorming, once `design.md` is approved and before `writing-plans`, write one ADR per choice made between real alternatives (framework or library adopted or rejected, persistence, networking, concurrency model, module boundaries, minimum OS) with the `harness-sdlc:adr` skill, before ending the turn. Status stays `Proposed` until I accept it; link each ADR to or from `design.md`. Choices local to the feature stay in `design.md` only.
 - Each acceptance criterion has the ID `REQ-<feature>-<N>.<M>` (requirement N, criterion M). Every ID gets at least one test that carries it in its name, written before the code.
-
-## Projects set up with cc-sdd
-
-Some projects were set up with cc-sdd before the harness dropped it. Their files keep working without migration: a feature folder with a `requirements.md` is legacy and its criteria are read from `requirements.md`. A folder with a `requirements.md` keeps its criteria there: new ones are appended to it, never moved to `design.md`. A legacy feature with an approved `tasks.md` goes from `tasks.md` to `writing-plans`; any missing ADRs (one per choice between real alternatives in its `design.md`) are written before `writing-plans`. The `kiro-*` skills in such a project are not used.
 
 ## Harness guardrails
 

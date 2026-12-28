@@ -20,9 +20,7 @@ content_names_superpowers_workflow() {
     'docs/specs/<feature>/design.md' 'docs/specs/<feature>/plan.md'; do
     grep -qF -- "$word" "$f" || fail "missing: $word"
   done
-  # The legacy note says the installed cc-sdd skills are not used.
-  grep -qF 'kiro-' "$f" || fail "no legacy note about the kiro- skills"
-  ! grep -F 'kiro-' "$f" | grep -qvF 'not used' || fail "a kiro- mention is not on a line saying 'not used'"
+  ! grep -qiE 'kiro|cc-sdd' "$f" || fail "the installed file names kiro or cc-sdd"
   ! grep -qF 'generate responses in English' "$f" || fail "still forces English replies"
 }
 

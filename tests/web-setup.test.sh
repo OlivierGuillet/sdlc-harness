@@ -59,21 +59,29 @@ leaves_invalid_settings_untouched() {
 }
 
 rejects_an_unknown_option() {
-  local p; p="$(new_project)"
-  ! "$SETUP" "$p" --nope </dev/null >/dev/null 2>&1 || fail "unknown option accepted"
-  [ ! -e "$p/.harness" ] || fail "setup ran anyway"
+  local flag p out status
+  for flag in --no-cc-sdd --typo; do
+    p="$(new_project)"
+    status=0
+    out="$("$SETUP" "$p" "$flag" </dev/null 2>&1)" || status=$?
+    [ "$status" = "1" ] || fail "$flag: exit status $status, expected 1"
+    printf '%s' "$out" | grep -qF "error: unknown option: $flag" || fail "$flag: no error message: $out"
+    [ -z "$(ls -A "$p")" ] || fail "$flag: the project directory is not empty"
+  done
+}
+
+help_prints_the_header_only() {
+  local out last
+  out="$("$SETUP" --help)" || fail "--help exited $?"
+  last="$(printf '%s\n' "$out" | tail -n 1)"
+  ! printf '%s\n' "$out" | grep -q '^set -' || fail "--help prints code"
+  [ "$last" = "$(awk 'NR>1 && /^#/ {l=$0} NR>1 && !/^#/ {exit} END {print l}' "$SETUP")" ] || fail "last line is not the last header comment line: $last"
 }
 
 never_runs_npx() {
   local p stub; stub="$(stub_npx)"; p="$(new_project)"
   echo y | PATH="$stub:$PATH" "$SETUP" "$p" >/dev/null 2>&1 || fail "setup exited $?"
   [ ! -e "$stub/npx-args" ] || fail "npx was run"
-}
-
-accepts_legacy_no_cc_sdd_flag() {
-  local p out; p="$(new_project)"
-  out="$("$SETUP" "$p" --no-cc-sdd </dev/null 2>&1)" || fail "setup exited $?"
-  printf '%s' "$out" | grep -qF -- '--no-cc-sdd is no longer needed' || fail "no note: $out"
 }
 
 backs_up_a_foreign_claude_md() {
@@ -103,6 +111,6 @@ run_case second_run_changes_nothing
 run_case leaves_invalid_settings_untouched
 run_case rejects_an_unknown_option
 run_case never_runs_npx
-run_case accepts_legacy_no_cc_sdd_flag
+run_case help_prints_the_header_only
 run_case backs_up_a_foreign_claude_md
 finish

@@ -58,10 +58,10 @@ The plugin is installed globally, so its hooks run in every project. Each hook f
 | `require-spec.sh` | PreToolUse (Write/Edit) | **Blocks** code edits (tests included) until `docs/specs/` holds a valid EARS criterion |
 | `require-subagent.sh` | PreToolUse (Write/Edit) | **Blocks** code edits from the main session: only subagents write code. Docs, specs, ADRs and build manifests stay editable by the main session |
 | `protect-main.sh` | PreToolUse (Bash) | **Blocks** `git commit` while the branch is `main` or `master`. Push and merge are not blocked: they stay for when you ask |
-| `lint-ears.sh` | PostToolUse (Write/Edit) | **Rejects** a `docs/specs/<feature>/design.md` or `requirements.md` whose acceptance criteria are not EARS |
+| `lint-ears.sh` | PostToolUse (Write/Edit) | **Rejects** a `docs/specs/<feature>/design.md` whose acceptance criteria are not EARS |
 | `require-adr.sh` | Stop | **Blocks** the end of a turn when build manifests changed and no ADR was added or updated |
 
-"Code" means source files (`.swift`, `.kt`, `.java`, `.ts`, `.py`, …), web pages and styles included, even HTML bundled in a native app (`.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`, `.vue`, `.svelte`), outside `docs/`, `.claude/` and `.kiro/`. Manifests such as `Package.swift` or `build.gradle.kts` are not blocked by `require-spec`; `require-adr` covers them instead.
+"Code" means source files (`.swift`, `.kt`, `.java`, `.ts`, `.py`, …), web pages and styles included, even HTML bundled in a native app (`.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`, `.vue`, `.svelte`), outside `docs/` and `.claude/`. Manifests such as `Package.swift` or `build.gradle.kts` are not blocked by `require-spec`; `require-adr` covers them instead.
 
 Remove `.harness` to turn the guardrails off for a project. Skills stay available everywhere.
 
@@ -86,7 +86,7 @@ Then always start Claude Code from the directory that contains `.harness`. Start
 
 `templates/install-claude-md.sh` installs `templates/project.CLAUDE.md` as the project's `CLAUDE.md`. It describes the workflow below (brainstorming writes the spec, `writing-plans` writes the plan, superpowers does the rest), the document paths and the ADR timing, so that every session in the project follows them.
 
-- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: the SessionStart hook warns when `CLAUDE.md` is missing, was not written by the harness, or carries the harness marker but comes from an older harness version (it still mentions `/kiro-spec`).
+- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: the SessionStart hook warns when `CLAUDE.md` is missing or was not written by the harness.
 - **Your existing file:** a `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, and the backups are added to the project's `.gitignore`. The installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`. The harness `CLAUDE.md` (not Claude Code itself) tells Claude to load the relevant `docs/steering/` files in every session.
 - **Where it runs:** only in a directory that contains `.harness`.
 
@@ -176,7 +176,7 @@ Documents never go under `docs/superpowers/`: the harness overrides superpowers'
 - `design.md` holds the requirements as `### Requirement <N>: <title>` blocks, each with an `#### Acceptance Criteria` list of numbered EARS criteria. The `lint-ears` hook rejects a `design.md` whose criteria are not EARS.
 - UI design sits between requirements and design: the acceptance criteria are the checklist of states to draw (empty, loading, error, disabled), and `design.md` then describes views that match agreed screens. When `design.md` already exists, check it against the screens before `writing-plans`. The visual language shared by all features (colours, type, spacing, components) is recorded once in `docs/steering/`. This step is an instruction in the global rules, the project `CLAUDE.md` and the SessionStart context; no hook enforces it.
 - When `docs/steering/` exists, the harness `CLAUDE.md` makes Claude load the files that are relevant to the task.
-- Requirement IDs are derived from the numbering: `### Requirement 2`, criterion `3.` of the `login` spec is `REQ-login-2.3`. Tests carry the full ID in their name. Never renumber a requirement or a criterion once a test cites it; a removed criterion stays, struck through and followed by `(removed)`.
+- Requirement IDs are derived from the numbering: `### Requirement 2`, criterion `3.` of the `login` spec is `REQ-login-2.3`. Tests carry the full ID in their name. Never renumber a requirement or a criterion once a test cites it; a removed criterion stays, struck through and followed by `(removed)` or `(removed <reason>)`.
 - Work that is not a user-facing feature (tooling, a refactoring) follows the same paths, `docs/specs/<topic>/design.md` and `plan.md`; its design may have no Requirements section.
 
 ### 2. Architecture decisions
@@ -202,16 +202,6 @@ At the end of brainstorming, write the ADRs before ending the turn and before `w
 - Four hooks guard this phase: no code edit while superpowers is not enabled, none until `docs/specs/` holds a valid EARS criterion, none from the main session, and no commit on `main` or `master`.
 - The main session plans and dispatches; it does not write code. It still edits docs, specs and ADRs. In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when you ask.
 - Specs, plans and ADRs written by the main session are committed on a feature branch (or a `docs/<topic>` branch), not on `main`. A merge into `main` that conflicts is finished with `git merge --continue` (a plain `git commit` on `main` is refused); squash merges are not used.
-
-### Projects set up with cc-sdd
-
-Projects set up with cc-sdd before the harness dropped it keep working without migration:
-
-- A feature folder with a `requirements.md` is legacy: its criteria are read from `requirements.md`, and `lint-ears` and `require-spec` still accept it.
-- A legacy feature with an approved `tasks.md` goes straight from `tasks.md` to `writing-plans`, which writes `plan.md`, with no new brainstorming. Its ADRs (one per choice between real alternatives in its `design.md`) are written before `writing-plans`, if they are missing. A folder with a `requirements.md` keeps its criteria there: new ones are appended to it, never moved to `design.md`. A legacy feature without `tasks.md` is finished by brainstorming in place.
-- If brainstorming is offered for a legacy feature that already has a `tasks.md`, point Claude at `docs/specs/<feature>/` and ask it to go straight to `writing-plans`.
-- Rerun `~/sdlc-harness/templates/install-claude-md.sh .` in the project to get the new `CLAUDE.md`. The installed `kiro-*` skills are not used and can be deleted. `docs/steering/` stays as reading material.
-- Setup commands that still pass `--no-cc-sdd` keep working: the flag is accepted and does nothing.
 
 ## Moving to a claude.ai marketplace later
 

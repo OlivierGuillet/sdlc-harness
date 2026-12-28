@@ -26,14 +26,27 @@ never_runs_npx() {
   [ ! -e "$stub/npx-args" ] || fail "npx was run"
 }
 
-accepts_legacy_no_cc_sdd_flag() {
-  local p out; p="$(new_project)"
-  local stub="$TMP_ROOT/stub-bin"
-  mkdir -p "$stub"
-  printf '#!/bin/sh\nexit 1\n' > "$stub/xcrun"
-  chmod +x "$stub/xcrun"
-  out="$(PATH="$stub:$PATH" "$SETUP" "$p" --no-cc-sdd </dev/null 2>&1)" || fail "setup exited $?"
-  printf '%s' "$out" | grep -qF -- '--no-cc-sdd is no longer needed' || fail "no note: $out"
+rejects_an_unknown_option() {
+  local flag p out status
+  for flag in --no-cc-sdd --typo; do
+    p="$(new_project)"
+    mkdir -p "$TMP_ROOT/stub-bin-opt"
+    printf '#!/bin/sh\nexit 1\n' > "$TMP_ROOT/stub-bin-opt/xcrun"
+    chmod +x "$TMP_ROOT/stub-bin-opt/xcrun"
+    status=0
+    out="$(PATH="$TMP_ROOT/stub-bin-opt:$PATH" "$SETUP" "$p" "$flag" </dev/null 2>&1)" || status=$?
+    [ "$status" = "1" ] || fail "$flag: exit status $status, expected 1"
+    printf '%s' "$out" | grep -qF "error: unknown option: $flag" || fail "$flag: no error message: $out"
+    [ -z "$(ls -A "$p")" ] || fail "$flag: the project directory is not empty"
+  done
+}
+
+help_prints_the_header_only() {
+  local out last
+  out="$("$SETUP" --help)" || fail "--help exited $?"
+  last="$(printf '%s\n' "$out" | tail -n 1)"
+  ! printf '%s\n' "$out" | grep -q '^set -' || fail "--help prints code"
+  [ "$last" = "$(awk 'NR>1 && /^#/ {l=$0} NR>1 && !/^#/ {exit} END {print l}' "$SETUP")" ] || fail "last line is not the last header comment line: $last"
 }
 
 backs_up_a_foreign_claude_md() {
@@ -90,7 +103,8 @@ run_case installs_harness_claude_md
 run_case installs_ios_permissions_and_xcode_skills
 run_case keeps_every_settings_backup
 run_case never_runs_npx
-run_case accepts_legacy_no_cc_sdd_flag
+run_case rejects_an_unknown_option
+run_case help_prints_the_header_only
 run_case backs_up_a_foreign_claude_md
 run_case git_ignores_the_settings_backup
 finish

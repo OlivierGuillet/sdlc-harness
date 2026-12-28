@@ -10,16 +10,13 @@
 # - creates the .harness marker, docs/specs/ and docs/adr/
 # - installs the harness CLAUDE.md (templates/install-claude-md.sh); an existing
 #   one that differs is backed up as CLAUDE.md.bak-<timestamp>
-#
-# --no-cc-sdd is still accepted and does nothing (nothing to install).
 
 set -euo pipefail
 
 PROJECT="."
 for arg in "$@"; do
   case "$arg" in
-    --no-cc-sdd) echo "note: --no-cc-sdd is no longer needed (cc-sdd is not installed by the harness)" ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     -*) echo "error: unknown option: $arg" >&2; exit 1 ;;
     *) PROJECT="$arg" ;;
   esac

@@ -37,7 +37,7 @@ At the start of every task, invoke `superpowers:using-superpowers` and follow th
 
 - When `docs/steering/` exists, load the files that are relevant to the task (product, tech, structure, or any custom steering file) before brainstorming or planning.
 - Requirements, then design, then the plan are each approved by the user before the next one starts. The requirements section of `design.md` is approved before the rest of the design is written.
-- Spec format: `design.md` holds the intent, goals, approaches and design, plus a `## Requirements` section made of `### Requirement <N>: <title>` blocks, each with an `#### Acceptance Criteria` list of numbered EARS criteria. A criterion that is removed is kept struck through, followed by `(removed)`: numbers never change once tests reference them.
+- Spec format: `design.md` holds the intent, goals, approaches and design, plus a `## Requirements` section made of `### Requirement <N>: <title>` blocks, each with an `#### Acceptance Criteria` list of numbered EARS criteria. A criterion that is removed is kept struck through, followed by `(removed)` or `(removed <reason>)`: numbers never change once tests reference them.
 - The first code edit of a project needs at least one EARS criterion somewhere in `docs/specs/`, so a new project starts with a feature spec, not with tooling.
 - Each acceptance criterion has the ID `REQ-<feature>-<N>.<M>` (requirement N, criterion M). Every ID gets at least one test that carries it in its name, written before the code.
 - The main session plans and dispatches; it does not write code (a hook refuses it). Docs, specs and ADRs stay editable by the main session.
@@ -47,17 +47,6 @@ At the start of every task, invoke `superpowers:using-superpowers` and follow th
 - At the end of brainstorming, once `design.md` is approved and before `writing-plans`, write one ADR per choice made between real alternatives (framework or library adopted or rejected, persistence, networking, concurrency model, module boundaries, minimum OS) with the `harness-sdlc:adr` skill, before ending the turn. Status stays `Proposed` until the user accepts it; link each ADR to or from `design.md`. Choices local to the feature stay in `design.md` only.
 - A change to a dependency, a build manifest or the architecture needs an ADR.
 - When a harness hook blocks, fix the cause (write the spec, the ADR, the EARS sentence). Never work around a hook.
-
-## Projects set up with cc-sdd
-
-Some projects were set up with cc-sdd before the harness dropped it. Their files keep working without migration.
-
-- A feature folder that has a `requirements.md` is legacy: its criteria are read from `requirements.md` only, and its `design.md` is read as the earlier design document.
-- A legacy feature with an approved `tasks.md` goes from `tasks.md` to `writing-plans`, which writes `plan.md`, with no new brainstorming. Ticking `tasks.md` checkboxes is no longer required.
-- A legacy feature without `tasks.md` is finished by brainstorming in place: new criteria are appended to the existing `requirements.md`, and design answers are written into the existing `design.md`, which is edited and never replaced.
-- Only new features use the single-`design.md` format.
-- The `kiro-*` skills already installed in `.claude/skills/` are not used; the user may delete them.
-- A legacy feature that goes straight from `tasks.md` to `writing-plans` still gets one ADR per choice made between real alternatives in its `design.md`, written with the `harness-sdlc:adr` skill before `writing-plans`, if those ADRs are missing.
 
 ## Maintenance
 
