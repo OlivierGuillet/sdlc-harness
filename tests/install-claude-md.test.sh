@@ -12,14 +12,17 @@ creates_file_when_absent() {
   [ "$(head -n 1 "$p/CLAUDE.md")" = "$MARKER" ] || fail "first line is not the marker"
 }
 
-content_names_superpowers_and_forbids_kiro_impl() {
+content_names_superpowers_workflow() {
   local p; p="$(new_harness_project)"
   "$INSTALL" "$p" >/dev/null || fail "installer exited $?"
   local f="$p/CLAUDE.md" word
-  for word in superpowers brainstorming test-driven-development /kiro-discovery tasks.md; do
+  for word in superpowers brainstorming test-driven-development writing-plans \
+    'docs/specs/<feature>/design.md' 'docs/specs/<feature>/plan.md'; do
     grep -qF -- "$word" "$f" || fail "missing: $word"
   done
-  grep -Eq 'Never use .*/kiro-impl.*/kiro-spec-batch' "$f" || fail "does not forbid /kiro-impl and /kiro-spec-batch"
+  # The legacy note says the installed cc-sdd skills are not used.
+  grep -qF 'kiro-' "$f" || fail "no legacy note about the kiro- skills"
+  ! grep -F 'kiro-' "$f" | grep -qvF 'not used' || fail "a kiro- mention is not on a line saying 'not used'"
   ! grep -qF 'generate responses in English' "$f" || fail "still forces English replies"
 }
 
@@ -60,18 +63,11 @@ keeps_every_backup_within_the_same_second() {
   cat "$p"/CLAUDE.md.bak-* | grep -qx "two" || fail "second backup is missing"
 }
 
-does_not_forbid_kiro_validate() {
+requires_an_adr_at_end_of_brainstorming() {
   local p; p="$(new_harness_project)"
   "$INSTALL" "$p" >/dev/null || fail "installer exited $?"
-  # The only /kiro-validate-* mentions allowed are in the workflow table.
-  ! grep -v '^|' "$p/CLAUDE.md" | grep -qF 'kiro-validate' || fail "restricts a /kiro-validate-* command the global rules allow"
-}
-
-requires_an_adr_after_discovery_and_design() {
-  local p; p="$(new_harness_project)"
-  "$INSTALL" "$p" >/dev/null || fail "installer exited $?"
-  grep -v '^|' "$p/CLAUDE.md" | grep -Eq 'After `/kiro-discovery` and after each `/kiro-spec-design`.*ADR' \
-    || fail "no rule asking for ADRs after discovery and design"
+  grep -v '^|' "$p/CLAUDE.md" | grep -Eq 'end of brainstorming.*ADR' \
+    || fail "no rule asking for ADRs at the end of brainstorming"
 }
 
 places_ui_design_between_requirements_and_design() {
@@ -81,10 +77,11 @@ places_ui_design_between_requirements_and_design() {
   local req ui des
   req="$(grep -n '^| Requirements' "$f" | cut -d: -f1)"
   ui="$(grep -n '^| UI design' "$f" | cut -d: -f1)"
-  des="$(grep -n '^| Design, task breakdown' "$f" | cut -d: -f1)"
+  des="$(grep -n '^| Design' "$f" | cut -d: -f1)"
   [ -n "$ui" ] || fail "no UI design row in the workflow table"
   [ "$req" -lt "$ui" ] && [ "$ui" -lt "$des" ] || fail "UI design row is not between requirements and design"
-  grep -v '^|' "$f" | grep -qF 'docs/specs/<feature>/ui/' || fail "no rule saying where the screens are kept"
+  grep -v '^|' "$f" | grep 'docs/specs/<feature>/ui/' | grep -qF 'requirements' \
+    || fail "no rule saying where the screens are kept and when they are drawn"
 }
 
 fails_without_harness_marker() {
@@ -123,13 +120,12 @@ fails_on_missing_directory() {
 }
 
 run_case creates_file_when_absent
-run_case content_names_superpowers_and_forbids_kiro_impl
+run_case content_names_superpowers_workflow
 run_case backs_up_foreign_file
 run_case no_backup_when_file_is_up_to_date
 run_case backs_up_harness_file_edited_by_hand
 run_case keeps_every_backup_within_the_same_second
-run_case does_not_forbid_kiro_validate
-run_case requires_an_adr_after_discovery_and_design
+run_case requires_an_adr_at_end_of_brainstorming
 run_case places_ui_design_between_requirements_and_design
 run_case fails_without_harness_marker
 run_case git_ignores_the_backup

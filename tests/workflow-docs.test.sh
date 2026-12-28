@@ -20,12 +20,19 @@ readme_lists_ui_design() { ui_design_between README.md; }
 global_rules_list_ui_design() { ui_design_between dotfiles/CLAUDE.md; }
 project_template_lists_ui_design() { ui_design_between templates/project.CLAUDE.md; }
 
-# Features specified with cc-sdd skip superpowers brainstorming: both produce a
-# design document, and two of them drift apart.
+# Brainstorming is limited only by the legacy route: a feature with an approved
+# tasks.md goes straight to writing-plans.
 limits_brainstorming() { # limits_brainstorming <file>
-  grep -F 'brainstorming' "$REPO/$1" | grep -qF 'not covered by a cc-sdd spec' \
-    || fail "$1: does not limit brainstorming to work not covered by a cc-sdd spec"
+  grep -F 'tasks.md' "$REPO/$1" | grep -qF 'writing-plans' \
+    || fail "$1: does not state the legacy tasks.md to writing-plans route"
 }
+
+# Documents never go under superpowers' own directory.
+forbids_superpowers_dir() { # forbids_superpowers_dir <file>
+  grep -F 'docs/superpowers/' "$REPO/$1" | grep -qi 'never' \
+    || fail "$1: does not forbid docs/superpowers/"
+}
+project_template_forbids_superpowers_dir() { forbids_superpowers_dir templates/project.CLAUDE.md; }
 
 readme_limits_brainstorming() { limits_brainstorming README.md; }
 global_rules_limit_brainstorming() { limits_brainstorming dotfiles/CLAUDE.md; }
@@ -75,6 +82,7 @@ plugin_json_has_no_cc_sdd() {
 run_case readme_limits_brainstorming
 run_case global_rules_limit_brainstorming
 run_case project_template_limits_brainstorming
+run_case project_template_forbids_superpowers_dir
 run_case readme_lists_ui_design
 run_case global_rules_list_ui_design
 run_case project_template_lists_ui_design
