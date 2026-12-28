@@ -33,6 +33,55 @@ forbids_superpowers_dir() { # forbids_superpowers_dir <file>
     || fail "$1: does not forbid docs/superpowers/"
 }
 project_template_forbids_superpowers_dir() { forbids_superpowers_dir templates/project.CLAUDE.md; }
+readme_forbids_superpowers_dir() { forbids_superpowers_dir README.md; }
+global_rules_forbid_superpowers_dir() { forbids_superpowers_dir dotfiles/CLAUDE.md; }
+
+names_spec_paths() { # names_spec_paths <file>
+  local p
+  for p in 'docs/specs/<feature>/design.md' 'docs/specs/<feature>/plan.md' 'docs/specs/<feature>/ui/'; do
+    grep -qF "$p" "$REPO/$1" || fail "$1: does not name $p"
+  done
+}
+readme_names_spec_paths() { names_spec_paths README.md; }
+global_rules_name_spec_paths() { names_spec_paths dotfiles/CLAUDE.md; }
+
+# The ADR rule sits at the end of brainstorming, on a prose line (not a table row).
+requires_adr_at_end_of_brainstorming() { # requires_adr_at_end_of_brainstorming <file>
+  grep -v '^|' "$REPO/$1" | grep -F 'end of brainstorming' | grep -qF 'ADR' \
+    || fail "$1: does not put the ADR rule at the end of brainstorming"
+}
+readme_requires_adr_at_end_of_brainstorming() { requires_adr_at_end_of_brainstorming README.md; }
+global_rules_require_adr_at_end_of_brainstorming() { requires_adr_at_end_of_brainstorming dotfiles/CLAUDE.md; }
+
+has_no_cc_sdd_install() { # has_no_cc_sdd_install <file>
+  ! grep -qE 'npx cc-sdd|/kiro-spec-init' "$REPO/$1" || fail "$1: still installs or runs cc-sdd"
+}
+readme_has_no_cc_sdd_install() { has_no_cc_sdd_install README.md; }
+global_rules_have_no_cc_sdd_install() { has_no_cc_sdd_install dotfiles/CLAUDE.md; }
+
+repo_claude_md_has_no_cc_sdd() {
+  ! grep -q 'cc-sdd' "$REPO/CLAUDE.md" || fail "repo CLAUDE.md still names cc-sdd"
+}
+
+# docs/steering/ holds project-specific guidance and is read in every project,
+# not only legacy ones: the rule must sit before the legacy section.
+project_template_reads_steering_everywhere() {
+  local f="$REPO/templates/project.CLAUDE.md"
+  sed '/^## Projects set up with cc-sdd/,$d' "$f" | grep -F 'docs/steering/' | grep -qi 'relevant' \
+    || fail "project template: no general rule to load relevant docs/steering/ files"
+  sed '/^## Paths/,/^## Language/!d' "$f" | grep -qF 'docs/steering/' \
+    || fail "project template: Paths does not list docs/steering/"
+  sed '/^## Projects set up with cc-sdd/,$!d' "$f" | grep -F 'docs/steering/' | grep -qi 'relevant' \
+    && fail "project template: the steering rule is still only in the legacy section"
+  grep -F 'visual language' "$f" | grep -qF 'docs/steering/' \
+    || fail "project template: UI rule does not record the shared visual language in docs/steering/"
+  return 0
+}
+
+project_template_legacy_requires_adrs() {
+  sed '/^## Projects set up with cc-sdd/,$!d' "$REPO/templates/project.CLAUDE.md" | grep -F 'tasks.md' | grep -F 'ADR' | grep -qF 'writing-plans' \
+    || fail "project template: legacy section does not require missing ADRs before writing-plans"
+}
 
 readme_limits_brainstorming() { limits_brainstorming README.md; }
 global_rules_limit_brainstorming() { limits_brainstorming dotfiles/CLAUDE.md; }
@@ -83,6 +132,17 @@ run_case readme_limits_brainstorming
 run_case global_rules_limit_brainstorming
 run_case project_template_limits_brainstorming
 run_case project_template_forbids_superpowers_dir
+run_case readme_forbids_superpowers_dir
+run_case global_rules_forbid_superpowers_dir
+run_case readme_names_spec_paths
+run_case global_rules_name_spec_paths
+run_case readme_requires_adr_at_end_of_brainstorming
+run_case global_rules_require_adr_at_end_of_brainstorming
+run_case readme_has_no_cc_sdd_install
+run_case global_rules_have_no_cc_sdd_install
+run_case repo_claude_md_has_no_cc_sdd
+run_case project_template_reads_steering_everywhere
+run_case project_template_legacy_requires_adrs
 run_case readme_lists_ui_design
 run_case global_rules_list_ui_design
 run_case project_template_lists_ui_design

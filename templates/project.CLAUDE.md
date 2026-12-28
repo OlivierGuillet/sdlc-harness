@@ -7,6 +7,7 @@ This project uses the SDLC harness: specs, design and plans are written with sup
 
 - Specs and plans: `docs/specs/<feature>/`, holding `design.md`, `plan.md` and `ui/`
 - Architecture Decision Records: `docs/adr/`
+- Project-wide guidance (optional): `docs/steering/`, when it exists
 - Never write documents under `docs/superpowers/`: the paths above override superpowers' defaults, so that document locations do not depend on the tool that wrote them.
 - `<feature>` is a short kebab-case slug chosen when the folder is created. It never changes afterwards, because test names carry it.
 - Work that is not a user-facing feature (tooling, a refactoring) follows the same paths, `docs/specs/<topic>/design.md` and `plan.md`; its design document may have no Requirements section.
@@ -34,13 +35,14 @@ At the start of every task, invoke `superpowers:using-superpowers` and follow th
 
 ## Rules
 
+- When `docs/steering/` exists, load the files that are relevant to the task (product, tech, structure, or any custom steering file) before brainstorming or planning.
 - Requirements, then design, then the plan are each approved by the user before the next one starts. The requirements section of `design.md` is approved before the rest of the design is written.
 - Spec format: `design.md` holds the intent, goals, approaches and design, plus a `## Requirements` section made of `### Requirement <N>: <title>` blocks, each with an `#### Acceptance Criteria` list of numbered EARS criteria. A criterion that is removed is kept struck through, followed by `(removed)`: numbers never change once tests reference them.
 - Each acceptance criterion has the ID `REQ-<feature>-<N>.<M>` (requirement N, criterion M). Every ID gets at least one test that carries it in its name, written before the code.
 - The main session plans and dispatches; it does not write code (a hook refuses it). Docs, specs and ADRs stay editable by the main session.
 - In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when the user asks.
 - Specs, plans and ADRs written by the main session are committed on a feature branch (or a `docs/<topic>` branch), not on `main`. A merge into `main` that conflicts is finished with `git merge --continue` (a plain `git commit` on `main` is refused); squash merges are not used.
-- A feature with a user interface gets its screens designed after its requirements section is approved and before the rest of the design is written. Use the acceptance criteria as the checklist of states to draw (empty, loading, error, disabled). Keep the screens, or a link to them, in `docs/specs/<feature>/ui/` and reference them from `design.md`. If the design already exists, check it against the screens before `writing-plans`.
+- A feature with a user interface gets its screens designed after its requirements section is approved and before the rest of the design is written. Use the acceptance criteria as the checklist of states to draw (empty, loading, error, disabled). Keep the screens, or a link to them, in `docs/specs/<feature>/ui/` and reference them from `design.md`. The visual language shared by all features (colours, type, spacing, components) is recorded once in `docs/steering/`, not per feature. If the design already exists, check it against the screens before `writing-plans`.
 - At the end of brainstorming, once `design.md` is approved and before `writing-plans`, write one ADR per choice made between real alternatives (framework or library adopted or rejected, persistence, networking, concurrency model, module boundaries, minimum OS) with the `harness-sdlc:adr` skill, before ending the turn. Status stays `Proposed` until the user accepts it; link each ADR to or from `design.md`. Choices local to the feature stay in `design.md` only.
 - A change to a dependency, a build manifest or the architecture needs an ADR.
 - When a harness hook blocks, fix the cause (write the spec, the ADR, the EARS sentence). Never work around a hook.
@@ -54,7 +56,7 @@ Some projects were set up with cc-sdd before the harness dropped it. Their files
 - A legacy feature without `tasks.md` is finished by brainstorming in place: new criteria are appended to the existing `requirements.md`, and design answers are written into the existing `design.md`, which is edited and never replaced.
 - Only new features use the single-`design.md` format.
 - The `kiro-*` skills already installed in `.claude/skills/` are not used; the user may delete them.
-- `docs/steering/`, when it exists, is optional reading: load `product.md`, `tech.md` and `structure.md` when they are relevant.
+- A legacy feature that goes straight from `tasks.md` to `writing-plans` still gets one ADR per choice made between real alternatives in its `design.md`, written with the `harness-sdlc:adr` skill before `writing-plans`, if those ADRs are missing.
 
 ## Maintenance
 
