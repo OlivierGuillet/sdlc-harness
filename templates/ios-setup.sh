@@ -11,6 +11,7 @@
 #   (xcrun agent skills export)
 # - installs the harness CLAUDE.md (templates/install-claude-md.sh); an existing
 #   one that differs is backed up as CLAUDE.md.bak-<timestamp>
+# - installs the pre-push hook as .githooks/pre-push (templates/githooks/pre-push)
 
 set -euo pipefail
 
@@ -19,7 +20,7 @@ REPLACE=""
 for arg in "$@"; do
   case "$arg" in
     --replace-skills) REPLACE="--replace-existing" ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     -*) echo "error: unknown option: $arg" >&2; exit 1 ;;
     *) PROJECT="$arg" ;;
   esac
@@ -36,6 +37,7 @@ merge_settings "$PROJECT" "$HERE/ios.settings.json"
 
 # 2. Marker and docs folders
 create_marker_and_docs "$PROJECT"
+install_pre_push "$PROJECT"
 
 # 3. Xcode agent skills
 if xcrun --find agent >/dev/null 2>&1 || xcrun agent --help >/dev/null 2>&1; then
@@ -50,5 +52,5 @@ fi
 # 4. Project CLAUDE.md
 "$HERE/install-claude-md.sh" "$PROJECT"
 
-echo "done. Commit .harness, CLAUDE.md, .gitignore, .claude/settings.json, .claude/skills/ and docs/ with the project."
+echo "done. Commit .harness, CLAUDE.md, .gitignore, .githooks/, .claude/settings.json, .claude/skills/ and docs/ with the project."
 echo "Start Claude Code from $PROJECT so the project skills and hooks are loaded."

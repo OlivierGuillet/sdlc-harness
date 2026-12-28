@@ -73,3 +73,75 @@ create_marker_and_docs() {
   mkdir -p "$1/docs/specs" "$1/docs/adr"
   echo "created: .harness, docs/specs/, docs/adr/"
 }
+
+# install_pre_push <project-dir>: installs templates/githooks/pre-push as
+# <project>/.githooks/pre-push and sets core.hooksPath to .githooks. It installs
+# nothing, and warns, when the project does not own the repository, or when
+# another hooks path or an active hook of the repository would be shadowed.
+# Always returns 0.
+install_pre_push() {
+  local project="$1" source dest top current hooks_dir entry
+  source="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/githooks/pre-push"
+  dest="$project/.githooks/pre-push"
+
+  if top="$(git -C "$project" rev-parse --show-toplevel 2>/dev/null)"; then
+    if [ "$(cd "$top" && pwd -P)" != "$(cd "$project" && pwd -P)" ]; then
+      _pre_push_warning "$source" "$project is inside the repository $top, not at its top level"
+      return 0
+    fi
+    current="$(git -C "$project" config --get core.hooksPath || true)"
+    if [ -n "$current" ] && [ "$current" != ".githooks" ]; then
+      _pre_push_warning "$source" "core.hooksPath is already set to $current"
+      return 0
+    fi
+    if [ -z "$current" ]; then
+      hooks_dir="$(git -C "$project" rev-parse --git-path hooks 2>/dev/null || true)"
+      case "$hooks_dir" in
+        '' | /*) ;;
+        *) hooks_dir="$project/$hooks_dir" ;;
+      esac
+      if [ -n "$hooks_dir" ] && [ -d "$hooks_dir" ]; then
+        for entry in "$hooks_dir"/*; do
+          if [ -f "$entry" ]; then
+            case "$entry" in
+              *.sample) ;;
+              *)
+                _pre_push_warning "$source" "the repository already has the hook $entry"
+                return 0
+                ;;
+            esac
+          fi
+        done
+      fi
+    fi
+    _pre_push_copy "$project" "$source" "$dest"
+    git -C "$project" config core.hooksPath .githooks
+    return 0
+  fi
+
+  _pre_push_copy "$project" "$source" "$dest"
+  echo "next: git init, then git config core.hooksPath .githooks"
+  return 0
+}
+
+_pre_push_warning() { # _pre_push_warning <source> <reason>
+  echo "warning: the pre-push hook was not installed: $2. Copy $1 next to your hooks and call it from your pre-push hook." >&2
+}
+
+_pre_push_copy() { # _pre_push_copy <project-dir> <source> <dest>
+  local project="$1" source="$2" dest="$3" backup
+  mkdir -p "$project/.githooks"
+  if [ -f "$dest" ] && cmp -s "$source" "$dest"; then
+    echo "up to date: .githooks/pre-push"
+  else
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+      backup="$(backup_path "$dest")"
+      cp -p "$dest" "$backup"
+      git_ignore "$project" '.githooks/pre-push.bak-*'
+      echo "backed up: .githooks/pre-push ($(basename "$backup"))"
+    fi
+    cp "$source" "$dest"
+    echo "installed: .githooks/pre-push"
+  fi
+  chmod +x "$dest"
+}
