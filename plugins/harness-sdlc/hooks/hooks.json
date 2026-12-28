@@ -1,5 +1,5 @@
 {
-  "description": "harness-sdlc guardrails. Every script exits silently unless the project root contains a .harness marker file.",
+  "description": "harness-sdlc guardrails. Every script exits silently unless the project root contains a .harness marker file. format-file and check-fast also need an executable scripts/check.sh in the project.",
   "hooks": {
     "SessionStart": [
       {

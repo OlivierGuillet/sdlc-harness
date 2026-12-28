@@ -4,7 +4,7 @@ Personal SDLC harness for Claude Code, shipped as a plugin marketplace plus dotf
 
 - **Specs and plans** with [superpowers](https://github.com/obra/superpowers) `brainstorming` and `writing-plans`: EARS requirements and design in `docs/specs/<feature>/design.md`, the plan in `docs/specs/<feature>/plan.md`.
 - **Execution** with superpowers: TDD, subagent-driven development, code review, verification.
-- **Guardrails** with the `harness-sdlc` plugin: EARS and ADR skills, plus hooks that enforce them in opted-in projects.
+- **Guardrails** with the `harness-sdlc` plugin: EARS and ADR skills, plus hooks that enforce them in opted-in projects. When a project has a `scripts/check.sh`, hooks also run its formatter, lint and tests.
 
 ```
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
@@ -17,6 +17,8 @@ dotfiles/CLAUDE.md                  global rules (linked to ~/.claude/CLAUDE.md)
 dotfiles/settings.json              global settings template (marketplace + enabled plugins)
 dotfiles/install.sh                 links both files into ~/.claude
 templates/                          per-project settings (iOS, Android, web), setup scripts, project CLAUDE.md
+  templates/ios-setup.sh, templates/android-setup.sh, templates/web-setup.sh
+  templates/githooks/pre-push       git hook that the setup scripts install in projects
 tests/                              bash tests for the setup scripts and hooks
 ```
 
@@ -25,27 +27,57 @@ tests/                              bash tests for the setup scripts and hooks
 Requirements: Claude Code, `git`, `jq`, Node.js (web projects), Xcode 27 for iOS projects.
 
 ```bash
-git clone <this repo> ~/sdlc-harness        # any location works
+git clone https://github.com/OlivierGuillet/sdlc-harness.git ~/sdlc-harness   # any location works
 cd ~/sdlc-harness
 dotfiles/install.sh --dry-run               # preview
 dotfiles/install.sh
-claude plugin marketplace add "$PWD"
+claude plugin marketplace add OlivierGuillet/sdlc-harness
 claude plugin install harness-sdlc@harness
 claude plugin install superpowers@claude-plugins-official
 claude doctor
 ```
 
+`install.sh` ends with the commands for a machine that already had the harness; on a fresh machine, follow the block above instead. Claude Code registers the `claude-plugins-official` marketplace the first time it starts in a terminal. If the superpowers install does not find it, run `claude plugin marketplace add anthropics/claude-plugins-official` and try again.
+
+The plugin is then read from GitHub. The clone is still needed for the linked `CLAUDE.md`, `install.sh` and the setup scripts in `templates/`.
+
 What `install.sh` does:
 
 - backs up any existing `~/.claude/CLAUDE.md` and `~/.claude/settings.json` to `~/.claude/backups/harness-<timestamp>/`;
 - links `~/.claude/CLAUDE.md` to `dotfiles/CLAUDE.md`;
-- builds `dotfiles/settings.generated.json` (git-ignored) from `dotfiles/settings.json`. It replaces `${HARNESS_ROOT}` with the clone's path and deep-merges the result over your current settings, so personal keys survive. It then links `~/.claude/settings.json` to that file;
+- builds `dotfiles/settings.generated.json` (git-ignored) from `dotfiles/settings.json`. It deep-merges the template over your current settings, so personal keys survive, and replaces the source of the `harness` marketplace with the GitHub one. It then links `~/.claude/settings.json` to that file;
 - enables this repository's versioned git hooks (`git config core.hooksPath .githooks`);
 - never touches `~/.claude.json`.
 
 The template also carries the status line (directory, git branch, model, context usage), so it follows you to every machine.
 
-The versioned `dotfiles/settings.json` stays machine-independent: the absolute path required by a `directory` marketplace source only exists in the generated file. Re-run `install.sh` after moving the clone or editing the template. Changes Claude Code writes to `~/.claude/settings.json` land in the generated file and are kept by the merge.
+Re-run `install.sh` after moving the clone or editing `dotfiles/settings.json`. Changes Claude Code writes to `~/.claude/settings.json` land in the generated file and are kept by the merge.
+
+### Move an existing machine to the GitHub marketplace
+
+Up to version 0.5.0 the marketplace was a local folder. On a machine set up that way:
+
+```bash
+cd ~/sdlc-harness
+git pull
+dotfiles/install.sh
+# restart Claude Code
+claude plugin marketplace update harness
+claude plugin update harness-sdlc@harness
+```
+
+`claude plugin update` acts on one installation at a time. Repeat it in each project where the plugin is installed at project scope, from the directory of that project.
+
+Then check: `claude plugin marketplace list` shows the GitHub source, and `claude plugin list` shows version 0.6.0 or later. If the first command still shows a folder, replace the marketplace. Removing it uninstalls its plugins, so install the plugin again:
+
+```bash
+claude plugin marketplace remove harness
+claude plugin marketplace add OlivierGuillet/sdlc-harness
+claude plugin install harness-sdlc@harness
+claude plugin install harness-sdlc@harness --scope project   # in each project that had it at project scope
+```
+
+To give an existing project the pre-push hook and the marketplace declaration, run its setup script again.
 
 ## The `.harness` marker
 
@@ -53,17 +85,74 @@ The plugin is installed globally, so its hooks run in every project. Each hook f
 
 | Hook | Event | Effect |
 |---|---|---|
-| `session-start.sh` | SessionStart | Signal: injects the workflow and the list of specs and ADRs; warns when the harness `CLAUDE.md` is missing, or when design documents exist without any ADR |
+| `session-start.sh` | SessionStart | Signal: injects the workflow and the list of specs and ADRs; tells Claude to use `scripts/check.sh fast` when the project has it; warns when the harness `CLAUDE.md` is missing, when design documents exist without any ADR, or when `.githooks/pre-push` is not active in this clone |
 | `require-superpowers.sh` | PreToolUse (Write/Edit) | **Blocks** code edits while `superpowers@claude-plugins-official` is not enabled |
 | `require-spec.sh` | PreToolUse (Write/Edit) | **Blocks** code edits (tests included) until `docs/specs/` holds a valid EARS criterion |
 | `require-subagent.sh` | PreToolUse (Write/Edit) | **Blocks** code edits from the main session: only subagents write code. Docs, specs, ADRs and build manifests stay editable by the main session |
-| `protect-main.sh` | PreToolUse (Bash) | **Blocks** `git commit` while the branch is `main` or `master`. Push and merge are not blocked: they stay for when you ask |
+| `protect-main.sh` | PreToolUse (Bash) | **Blocks** `git commit` while the branch is `main` or `master`. It does not look at pushes and merges, which Claude does only when you ask; direct pushes to `main` are refused by the [pre-push hook](#the-pre-push-hook) |
 | `lint-ears.sh` | PostToolUse (Write/Edit) | **Rejects** a `docs/specs/<feature>/design.md` whose acceptance criteria are not EARS |
+| `format-file.sh` | PostToolUse (Write/Edit) | Formats the edited file with `scripts/check.sh format` and reports a formatter error to Claude. Only in a project that has `scripts/check.sh` |
 | `require-adr.sh` | Stop | **Blocks** the end of a turn when build manifests changed and no ADR was added or updated |
+| `check-fast.sh` | Stop, SubagentStop | **Blocks** the end of a turn or of a subagent's run when `scripts/check.sh fast` fails. Only in a project that has `scripts/check.sh` |
 
 "Code" means source files (`.swift`, `.kt`, `.java`, `.ts`, `.py`, …), web pages and styles included, even HTML bundled in a native app (`.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`, `.vue`, `.svelte`), outside `docs/` and `.claude/`. Manifests such as `Package.swift` or `build.gradle.kts` are not blocked by `require-spec`; `require-adr` covers them instead.
 
 Remove `.harness` to turn the guardrails off for a project. Skills stay available everywhere.
+
+## The check script
+
+A project can provide one entry point for its formatter, lint and tests: an executable file `scripts/check.sh` at its root. The project owns it and the harness does not install one. Any project can write its own, in any language, as long as it follows this contract:
+
+| Call | Does | Exit status |
+|---|---|---|
+| `scripts/check.sh format [file…]` | reformats the given files in place, ignoring those it does not handle; without a file, the whole checkout | 0, or non-zero when a file cannot be formatted |
+| `scripts/check.sh fast` | lint and unit tests | 0 when everything passes |
+| `scripts/check.sh full` | everything; CI only, the harness never calls it | 0 when everything passes |
+
+- It is always run from the root of its checkout: the project, or the git worktree inside it (`.claude/worktrees/<name>/`, `.worktrees/<name>/`) where the work happens. A worktree uses its own copy of the script.
+- `format` receives paths relative to that root.
+- `fast` and `full` modify no file, except files that git ignores (build output). The harness records the content as it was before the run, so a `fast` that changes files makes the next turn run it again.
+- `fast` is meant to finish within five minutes. At the end of a turn it is stopped after 540 seconds, with its child processes. When it ends normally, the processes it leaves in the background, such as a build daemon, keep running.
+- The hooks give it no standard input, so it must not ask questions.
+
+When the harness calls it:
+
+- **After each edit by Claude**, `format` runs on the edited file. A failure is reported to Claude; the edit stays.
+- **At the end of a turn or of a subagent's run**, `fast` runs in the checkout of the session's working directory, if its content changed since the last run. Files that git ignores and the worktrees inside the project do not count. A failure blocks the end of the turn and gives Claude the end of the output.
+- **Before a push**, the [pre-push hook](#the-pre-push-hook) runs `fast`.
+
+Content that fails is reported once: the turn can then end, and `fast` runs again at the end of a turn only after a file changed. When `fast` reaches the 540 seconds, the turn ends with a warning to you, and that content is not checked again at the end of a turn until it changes. The environment variable `HARNESS_CHECK_FAST_TIMEOUT` sets another limit in seconds; keep it under 600, where Claude Code cancels the hook.
+
+The full output of the last run is in `<git dir>/harness/check-fast.log`, where `<git dir>` is what `git rev-parse --absolute-git-dir` prints; each worktree has its own. When the project is a subdirectory of its repository, the log is in `<git dir>/harness/<subdirectory>/`. Outside a git repository, `fast` runs at the end of every turn but never blocks twice in a row, and the message gives the path of the log.
+
+## The pre-push hook
+
+The setup scripts install `templates/githooks/pre-push` in the project as `.githooks/pre-push`. It is a git hook that belongs to the project: it also applies to pushes made by hand, and needs neither the plugin nor the `.harness` marker.
+
+- It refuses a push that updates or deletes `main` or `master` on the remote: `main` moves there through pull requests. The first push of `main`, which creates the branch on the remote, is allowed.
+- On a push that sends a branch, it runs `scripts/check.sh fast` when the repository has that script, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
+- `git push --no-verify` bypasses both once. Claude uses it only when you ask for that bypass explicitly.
+
+Git runs the hook only when `core.hooksPath` is `.githooks`, a setting that is not cloned with the repository. The setup script sets it in the clone where you run it. On every fresh clone, run:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+In a `.harness` project, the SessionStart hook reminds you when this is missing.
+
+The setup scripts never replace hooks that the project already uses:
+
+| Situation | What the setup script does |
+|---|---|
+| The project is the top level of its repository, and `core.hooksPath` is `.githooks`, or is unset with no active hook in the repository's `hooks` directory | installs the hook, sets `core.hooksPath` to `.githooks` |
+| `core.hooksPath` has another value, even an empty one, in the repository or in your global git configuration | installs nothing, changes nothing, warns |
+| `core.hooksPath` is unset and the `hooks` directory holds a file that does not end in `.sample` | installs nothing, changes nothing, warns |
+| The project is a subdirectory of a repository | installs nothing, changes nothing, warns |
+| Git cannot read the project's repository | installs nothing, changes nothing, warns |
+| The project is not in a git repository | installs the hook, prints the `git config` command to run after `git init` |
+
+Where the hook is installed, a different `.githooks/pre-push` is first copied to `pre-push.bak-<timestamp>`, and the backups are added to the project's `.gitignore`. The warning gives the path of the hook in the harness clone: copy it beside your own hooks and call it from your `pre-push`.
 
 ## Add the harness to a project
 
@@ -73,12 +162,12 @@ Follow **one** recipe, the one that matches your project:
 |---|---|---|
 | [iOS](#ios) | `templates/ios-setup.sh` does everything | `xcodebuild` and `swift` permissions, Xcode's agent skills |
 | [Web](#web) | `templates/web-setup.sh` does everything | npm permissions |
-| [Android](#android) | commands to run by hand | Gradle permissions, Android plugins |
+| [Android](#android) | `templates/android-setup.sh` does everything | Gradle permissions, Android plugins |
 | [Any project](#any-project) | commands to run by hand | nothing: for Python, Go and everything else |
 
 The recipes assume the harness is cloned in `~/sdlc-harness`. If your clone is elsewhere, adapt the path in the commands, or create a link once: `ln -s /path/to/your/clone ~/sdlc-harness`.
 
-They all lead to the same base: the `.harness` marker, `docs/specs/` and `docs/adr/`, and the harness `CLAUDE.md`.
+They all lead to the same base: the `.harness` marker, `docs/specs/` and `docs/adr/`, and the harness `CLAUDE.md`. The three scripts also install the [pre-push hook](#the-pre-push-hook).
 
 Then always start Claude Code from the directory that contains `.harness`. Started from a parent directory, Claude Code finds neither the project skills in `.claude/skills/` nor the project settings, and the hooks stay silent.
 
@@ -86,7 +175,7 @@ Then always start Claude Code from the directory that contains `.harness`. Start
 
 `templates/install-claude-md.sh` installs `templates/project.CLAUDE.md` as the project's `CLAUDE.md`. It describes the workflow below (brainstorming writes the spec, `writing-plans` writes the plan, superpowers does the rest), the document paths and the ADR timing, so that every session in the project follows them.
 
-- **When to run it:** the iOS and web scripts run it for you; in the other recipes it is the last command. Run it again after pulling a new version of the harness: nothing detects an outdated copy. The SessionStart hook warns only when `CLAUDE.md` is missing or was not written by the harness.
+- **When to run it:** the iOS, Android and web scripts run it for you; in the recipe for any project it is the last command. Run it again after pulling a new version of the harness: nothing detects an outdated copy. The SessionStart hook warns only when `CLAUDE.md` is missing or was not written by the harness.
 - **Your existing file:** a `CLAUDE.md` that differs from the template is moved to `CLAUDE.md.bak-<timestamp>` first, and the backups are added to the project's `.gitignore`. The installed file is always the template: move anything you still need from the backup into `docs/steering/`, not back into `CLAUDE.md`. The harness `CLAUDE.md` (not Claude Code itself) tells Claude to load the relevant `docs/steering/` files in every session.
 - **Where it runs:** only in a directory that contains `.harness`.
 
@@ -96,17 +185,15 @@ Then always start Claude Code from the directory that contains `.harness`. Start
 ~/sdlc-harness/templates/ios-setup.sh /path/to/project
 ```
 
-It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and exports Xcode's agent skills with `xcrun agent skills export --output-dir .claude/skills`. Add `--replace-skills` to refresh them after an Xcode update. It then installs the harness `CLAUDE.md`.
+It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and exports Xcode's agent skills with `xcrun agent skills export --output-dir .claude/skills`. Add `--replace-skills` to refresh them after an Xcode update. It also installs the pre-push hook and the harness `CLAUDE.md`.
 
 ### Android
 
 ```bash
-cd /path/to/project
-mkdir -p .claude docs/specs docs/adr
-cp ~/sdlc-harness/templates/android.settings.json .claude/settings.json   # or merge by hand
-touch .harness
-~/sdlc-harness/templates/install-claude-md.sh .
+~/sdlc-harness/templates/android-setup.sh /path/to/project
 ```
+
+It merges `templates/android.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and installs the pre-push hook and the harness `CLAUDE.md`. Running it again is safe: an existing `CLAUDE.md` or `.claude/settings.json` is backed up before it changes. It runs no Android tool.
 
 The template declares the `android-skills` (`android/skills`) and `android-cli-plugin` (`android/android-cli-plugin`) marketplaces and enables `android-skills@android-skills` and `android-cli@android-cli-plugin`. Claude Code offers to install them when you trust the folder; otherwise run `claude plugin install <plugin>@<marketplace> --scope project`.
 
@@ -140,9 +227,9 @@ git add -A && git commit -m "Set up web project with SDLC harness"
 git switch -c feature/my-feature
 ```
 
-Make this first commit yourself in a terminal: the `protect-main` hook refuses it to Claude.
+Make this first commit yourself in a terminal: the `protect-main` hook refuses it to Claude. The pre-push hook accepts the first push of `main`; after that, `main` moves on the remote through pull requests.
 
-The script merges `templates/web.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and installs the harness `CLAUDE.md`. Running it again is safe. An existing `CLAUDE.md` or `.claude/settings.json` is backed up before it changes, and `harness-sdlc` and superpowers are enabled even if the project had disabled them.
+The script merges `templates/web.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and installs the pre-push hook and the harness `CLAUDE.md`. Running it again is safe. An existing `CLAUDE.md` or `.claude/settings.json` is backed up before it changes, and `harness-sdlc` and superpowers are enabled even if the project had disabled them.
 
 - **Permissions:** `npm test` and the `test`, `build`, `lint` and `typecheck` npm scripts run without a prompt. With pnpm, yarn or bun, add the matching rules to `.claude/settings.json`.
 - **Tests:** TDD needs a test runner. If the generator does not install one, add one that fits the stack with the first feature.
@@ -156,7 +243,15 @@ mkdir -p docs/specs docs/adr
 ~/sdlc-harness/templates/install-claude-md.sh .       # harness CLAUDE.md
 ```
 
-Commit `.harness`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json` and `docs/`. Do not commit the `*.bak-*` backups.
+This recipe does not install the pre-push hook. In a git repository that has no hooks and no `core.hooksPath`, add it by hand:
+
+```bash
+mkdir -p .githooks
+cp ~/sdlc-harness/templates/githooks/pre-push .githooks/pre-push
+git config core.hooksPath .githooks
+```
+
+Whatever the recipe, commit `.harness`, `CLAUDE.md`, `.gitignore`, `docs/`, and `.githooks/` and `.claude/settings.json` when they exist. Do not commit the `*.bak-*` backups.
 
 ## Daily workflow
 
@@ -197,21 +292,19 @@ At the end of brainstorming, write the ADRs before ending the turn and before `w
 | Bug or failing test | `systematic-debugging` | the root cause, a test that reproduces it, the fix |
 | Review | `requesting-code-review` (fresh reviewer subagents, including one for the whole branch), `receiving-code-review` | an independent reviewer's report and the fixes |
 | Verification | `verification-before-completion` | the test and build output that proves the result |
-| Wrap-up | `finishing-a-development-branch` | the merged branch or a pull request |
+| Wrap-up | `finishing-a-development-branch` | a pull request, or the merged branch, when you ask for it |
 
-- Four hooks guard this phase: no code edit while superpowers is not enabled, none until `docs/specs/` holds a valid EARS criterion, none from the main session, and no commit on `main` or `master`.
+- Four hooks guard this phase: no code edit while superpowers is not enabled, none until `docs/specs/` holds a valid EARS criterion, none from the main session, and no commit on `main` or `master`. In a project with a [check script](#the-check-script), two more format each edited file and run `scripts/check.sh fast` at the end of each turn.
 - The main session plans and dispatches; it does not write code. It still edits docs, specs and ADRs. In a `.harness` project, commits on a feature branch are allowed without asking (subagents commit each task); never commit on `main` or `master`; push and merge only when you ask.
-- Specs, plans and ADRs written by the main session are committed on a feature branch (or a `docs/<topic>` branch), not on `main`. A merge into `main` that conflicts is finished with `git merge --continue` (a plain `git commit` on `main` is refused); squash merges are not used.
+- Specs, plans and ADRs written by the main session are committed on a feature branch (or a `docs/<topic>` branch), not on `main`. `main` moves on the remote through pull requests, opened and merged only when you ask. A local merge into `main` that you ask for and that conflicts is finished with `git merge --continue` (a plain `git commit` on `main` is refused); squash merges are not used.
 
 ## Moving to a claude.ai marketplace later
 
 The plugin lives in `plugins/harness-sdlc/`, not at the repo root, so the repository stays a plain multi-plugin marketplace that claude.ai can sync.
 
-1. Push this repository to a private GitHub repo.
-2. In `dotfiles/settings.json`, replace the `directory` source with
-   `{ "source": "github", "repo": "<owner>/sdlc-harness" }`. The `${HARNESS_ROOT}` placeholder then disappears.
-3. Either keep consuming it as a GitHub marketplace, or add it as a personal marketplace on claude.ai and register it locally with `claude plugin marketplace add --claudeai <name>`. It is then known as `claudeai-<name>`, so update the `enabledPlugins` key accordingly.
-4. `claude plugin marketplace remove harness`, re-run `dotfiles/install.sh`, then `claude plugin install harness-sdlc@<new marketplace>`.
+1. Add the repository as a personal marketplace on claude.ai, and register it locally with `claude plugin marketplace add --claudeai <name>`. It is then known as `claudeai-<name>`.
+2. Replace `harness-sdlc@harness` with `harness-sdlc@claudeai-<name>` under `enabledPlugins`, and remove the `harness` marketplace, in `dotfiles/settings.json` and `templates/*.settings.json`.
+3. `claude plugin marketplace remove harness`, re-run `dotfiles/install.sh`, then `claude plugin install harness-sdlc@claudeai-<name>`.
 
 ## Development
 
@@ -234,14 +327,27 @@ The "plugin directory" findings (license, icon) only concern a submission to Ant
 for t in tests/*.test.sh; do "$t" || echo "FAILED: $t"; done
 ```
 
-Plain bash, no framework. Each case runs against a temporary project directory whose name contains a space. `workflow-docs.test.sh` checks that the README, the global rules and the project template describe the same workflow steps.
+Plain bash, no framework. Each case runs against a temporary project directory whose name contains a space. `workflow-docs.test.sh` checks that the README, the global rules and the project template describe the same workflow steps. `layering.test.sh` checks that the plugin and the dotfiles do not depend on the tooling of one kind of project.
 
 ### Shipping a change
 
-- **Now (local `directory` marketplace).** Claude Code reads the plugin straight from this clone (`claude plugin list` shows `Read from: <clone>/plugins/harness-sdlc`). Edits to skills, hooks or scripts apply to the next session: no update command and no version bump needed. Changes to `dotfiles/settings.json` need `dotfiles/install.sh` again.
-- **Later (GitHub or claude.ai marketplace).** Installed plugins are cached by version. Bump `version` in `plugins/harness-sdlc/.claude-plugin/plugin.json`, push, then run on each machine:
+Installed plugins are cached by version: a change to `plugins/harness-sdlc/` reaches the projects only when `version` changes.
 
-  ```bash
-  claude plugin marketplace update <marketplace>
-  claude plugin update harness-sdlc@<marketplace>
-  ```
+1. Bump `version` in `plugins/harness-sdlc/.claude-plugin/plugin.json`. Without it, no machine gets the change.
+2. Get the change on `main` on GitHub: the marketplace reads the default branch.
+3. On each machine, then restart Claude Code:
+
+   ```bash
+   claude plugin marketplace update harness
+   claude plugin update harness-sdlc@harness    # again in each project where the plugin is installed at project scope
+   ```
+
+The other files come from the clone: after a `git pull`, `dotfiles/CLAUDE.md` applies to the next session, `dotfiles/settings.json` needs `dotfiles/install.sh` again, and a change in `templates/` needs the setup script again in each project.
+
+To try work in progress before a release, load the plugin from the clone for one session. From the root of the clone:
+
+```bash
+claude --plugin-dir plugins/harness-sdlc
+```
+
+From another project, give the full path of that directory.
