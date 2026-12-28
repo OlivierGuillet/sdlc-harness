@@ -115,7 +115,7 @@ REQ_quality_hooks_3_2_words_the_reason_as_specified() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
   local p want; p="$(repo_with_check)"
   CHECK_EXIT=7 CHECK_OUTPUT="a complaint" run_hook "$p" "$p"
-  want="harness check: scripts/check.sh fast failed (exit 7). Fix the failures below, or tell the user why they cannot be fixed now.
+  want="harness check: scripts/check.sh fast failed (exit 7). Fix the failures below (in the main session, dispatch a subagent for code changes), or tell the user why they cannot be fixed now.
 
 a complaint
 

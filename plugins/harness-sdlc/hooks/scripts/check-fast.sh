@@ -122,7 +122,7 @@ if [ -n "$timed_out" ]; then
     '{systemMessage: $m}')"
 elif [ "$status" -ne 0 ]; then
   # tail -c only keeps tail_chars fast on a huge log: 32000 bytes hold 8000 characters.
-  message="$(jq -n --arg r "harness check: scripts/check.sh fast failed (exit $status). Fix the failures below, or tell the user why they cannot be fixed now.
+  message="$(jq -n --arg r "harness check: scripts/check.sh fast failed (exit $status). Fix the failures below (in the main session, dispatch a subagent for code changes), or tell the user why they cannot be fixed now.
 
 $(tail -c 32000 "$scratch/output" | tail_chars 8000)
 
