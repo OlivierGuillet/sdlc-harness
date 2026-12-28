@@ -139,7 +139,9 @@ Git runs the hook only when `core.hooksPath` is `.githooks`, a setting that is n
 git config core.hooksPath .githooks
 ```
 
-In a `.harness` project, the SessionStart hook reminds you when this is missing.
+That command turns off the hooks the clone already uses: those of another `core.hooksPath`, or active hooks in the repository's `hooks` directory, such as git-lfs. To keep them, call `.githooks/pre-push` from their `pre-push` instead.
+
+In a `.harness` project, the SessionStart hook reminds you when this is missing, and says which other hooks are in use.
 
 The setup scripts never replace hooks that the project already uses:
 

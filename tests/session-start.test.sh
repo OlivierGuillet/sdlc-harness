@@ -232,10 +232,48 @@ pre_push_project() { # a harness git repository with a .githooks/pre-push file
   printf '%s' "$p"
 }
 
+pre_push_warning() { context "$1" | grep -F '.githooks/pre-push is not active'; } # the warning line, if any
+
+assert_warns_about_other_hooks() { # assert_warns_about_other_hooks <project> <the hooks in use>
+  local w; w="$(pre_push_warning "$1")" || fail "no warning"
+  printf '%s' "$w" | grep -qF "$2" || fail "does not name $2: $w"
+  printf '%s' "$w" | grep -qF 'git config core.hooksPath .githooks' || fail "does not name the command: $w"
+  printf '%s' "$w" | grep -qF 'turns those hooks off' || fail "does not say what the command does: $w"
+  printf '%s' "$w" | grep -qF 'call .githooks/pre-push from' || fail "gives no other way: $w"
+}
+
 REQ_quality_hooks_4_9_warns_when_the_hooks_path_is_not_set() {
   isolate_git
+  local p want; p="$(pre_push_project)"         # git init leaves only .sample files
+  mkdir -p "$p/.git/hooks/lib"; touch "$p/.git/hooks/pre-commit.sample"
+  want='- .githooks/pre-push is not active in this clone: tell the user to run `git config core.hooksPath .githooks`.'
+  [ "$(pre_push_warning "$p")" = "$want" ] || fail "warning: $(pre_push_warning "$p")"
+}
+
+REQ_quality_hooks_4_9_says_when_another_hooks_path_is_in_use() {
+  isolate_git
   local p; p="$(pre_push_project)"
-  context "$p" | grep -qF 'git config core.hooksPath .githooks' || fail "no warning"
+  git -C "$p" config core.hooksPath .husky/_
+  assert_warns_about_other_hooks "$p" "core.hooksPath is '.husky/_'"
+  git -C "$p" config core.hooksPath ""
+  assert_warns_about_other_hooks "$p" "core.hooksPath is ''"
+}
+
+REQ_quality_hooks_4_9_says_when_the_repository_has_active_hooks() {
+  isolate_git
+  local p; p="$(pre_push_project)"
+  mkdir -p "$p/.git/hooks"; touch "$p/.git/hooks/post-commit"
+  assert_warns_about_other_hooks "$p" "$p/.git/hooks"
+}
+
+REQ_quality_hooks_4_9_is_silent_when_the_hooks_path_resolves_to_githooks() {
+  isolate_git
+  local p v; p="$(pre_push_project)"
+  ln -s "$p" "$TMP_ROOT/link.$$"
+  for v in ./.githooks .githooks/ "$p/.githooks" "$TMP_ROOT/link.$$/.githooks"; do
+    git -C "$p" config core.hooksPath "$v"
+    ! context "$p" | grep -qF 'core.hooksPath' || fail "unexpected warning for $v"
+  done
 }
 
 REQ_quality_hooks_4_9_is_silent_when_the_hooks_path_is_set() {
@@ -267,6 +305,9 @@ REQ_quality_hooks_4_9_names_the_check_script_when_it_exists() {
 }
 
 run_case REQ_quality_hooks_4_9_warns_when_the_hooks_path_is_not_set
+run_case REQ_quality_hooks_4_9_says_when_another_hooks_path_is_in_use
+run_case REQ_quality_hooks_4_9_says_when_the_repository_has_active_hooks
+run_case REQ_quality_hooks_4_9_is_silent_when_the_hooks_path_resolves_to_githooks
 run_case REQ_quality_hooks_4_9_is_silent_when_the_hooks_path_is_set
 run_case REQ_quality_hooks_4_9_is_silent_without_a_pre_push_file
 run_case REQ_quality_hooks_4_9_is_silent_outside_a_git_repository

@@ -34,10 +34,27 @@ fi
 - Design documents exist but docs/adr/ has no ADR records: once the design is approved, read the docs/specs/*/design.md files, then propose one ADR per choice made between real alternatives (adr skill)."
 grep -qF -- '<!-- harness-sdlc:project-claude-md -->' "$ROOT/CLAUDE.md" 2>/dev/null || warnings="${warnings}
 - CLAUDE.md is missing or was not written by the harness: tell the user to run \`templates/install-claude-md.sh\` from their sdlc-harness clone on this project."
-if [ -f "$ROOT/.githooks/pre-push" ] && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-  hooks_path="$(git -C "$ROOT" config --get core.hooksPath 2>/dev/null || true)"
-  [ "$hooks_path" = ".githooks" ] || warnings="${warnings}
+if [ -f "$ROOT/.githooks/pre-push" ] && hooks_dir="$(git -C "$ROOT" rev-parse --git-path hooks 2>/dev/null)"; then
+  case "$hooks_dir" in /*) ;; *) hooks_dir="$ROOT/$hooks_dir" ;; esac # where git looks for hooks
+  in_use="" # the hooks that core.hooksPath=.githooks would turn off
+  if hooks_path="$(git -C "$ROOT" config --get core.hooksPath 2>/dev/null)"; then
+    in_use="core.hooksPath is '$hooks_path'"
+  else
+    hooks_path=""
+    for f in "$hooks_dir"/*; do
+      case "$f" in *.sample) continue ;; esac
+      [ ! -f "$f" ] || in_use="hooks in $hooks_dir"
+    done
+  fi
+  if [ "$hooks_path" = ".githooks" ] || [ "$(real_dir "$hooks_dir" || true)" = "$(real_dir "$ROOT/.githooks")" ]; then
+    : # active
+  elif [ -n "$in_use" ]; then
+    warnings="${warnings}
+- .githooks/pre-push is not active in this clone, which uses other hooks ($in_use). Tell the user that \`git config core.hooksPath .githooks\` activates it but turns those hooks off; to keep them, call .githooks/pre-push from their pre-push hook instead."
+  else
+    warnings="${warnings}
 - .githooks/pre-push is not active in this clone: tell the user to run \`git config core.hooksPath .githooks\`."
+  fi
 fi
 
 quality=""
