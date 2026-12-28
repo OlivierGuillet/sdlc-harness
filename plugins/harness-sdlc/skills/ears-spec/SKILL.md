@@ -94,8 +94,8 @@ To list criteria without a test, compute the IDs from the spec (`requirements.md
 if the folder has one, else `design.md`) and grep the test sources:
 
 ```bash
-f=login; d=docs/specs/$f; [ -f $d/requirements.md ] && s=$d/requirements.md || s=$d/design.md
-awk -v f="$f" '/^### Requirement [0-9]+/{match($0,/[0-9]+/);r=substr($0,RSTART,RLENGTH)} /^#### Acceptance Criteria/{a=1;next} /^#/{a=0} a&&/^[0-9]+\./{split($0,p,".");print "REQ-" f "-" r "." p[1]}' "$s" \
+f=login; d="docs/specs/$f"; [ -f "$d/requirements.md" ] && s="$d/requirements.md" || s="$d/design.md"
+awk -v f="$f" '/^[[:space:]]*(```|~~~)/{fence=!fence;next} fence{next} /^### Requirement [0-9]+/{match($0,/[0-9]+/);r=substr($0,RSTART,RLENGTH)} /^#### Acceptance Criteria/{a=1;next} /^#/{a=0} a&&/^[0-9]+\./{split($0,p,".");print "REQ-" f "-" r "." p[1]}' "$s" \
   | while read id; do grep -rqF -e "$id" -e "${id//[.-]/_}" Tests tests src 2>/dev/null || echo "uncovered: $id"; done
 ```
 

@@ -104,4 +104,94 @@ ignores_nested_ui_design_md() {
 run_case checks_criteria_in_design_md
 run_case ignores_req_lines_in_plan_md
 run_case ignores_nested_ui_design_md
+
+lint_doc() { # lint_doc <rel path> <body on stdin>: writes the file, runs the hook; prints stderr, returns its status
+  local p; p="$(new_harness_project)"
+  mkdir -p "$p/$(dirname "$1")"
+  cat > "$p/$1"
+  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$p/$1" \
+    | CLAUDE_PROJECT_DIR="$p" "$HOOK" 2>&1 >/dev/null
+}
+
+ignores_prose_citing_an_id_in_design_section() {
+  local out
+  out="$(lint_doc docs/specs/x/design.md <<'MD'
+## Requirements
+
+### Requirement 1: Login
+
+#### Acceptance Criteria
+
+1. When the user taps Login, the app shall show the home screen.
+
+## Design
+
+The login screen satisfies [REQ-x-1.1] and nothing else.
+| ID | Note |
+|---|---|
+| [REQ-x-1.1] | Login works |
+- [REQ-x-1.1] Login works.
+MD
+)" || fail "design prose was linted: $out"
+}
+
+rejects_a_non_ears_req_line_in_requirements_section() {
+  local out rc=0
+  out="$(lint_doc docs/specs/x/design.md <<'MD'
+## Requirements
+
+- [REQ-x-1.1] Login works.
+
+## Design
+MD
+)" || rc=$?
+  [ "$rc" = 2 ] || fail "exit $rc, expected 2: $out"
+  printf '%s' "$out" | grep -qF 'line 3: Login works.' || fail "bad line not reported: $out"
+}
+
+accepts_marked_req_line_forms() {
+  local out
+  out="$(lint_doc docs/specs/x/requirements.md <<'MD'
+* [REQ-x-1.1] The app shall work.
+1. **[REQ-x-1.2]** The app shall work.
+  + _[REQ-x-1.3]_ The app shall work.
+MD
+)" || fail "valid forms rejected: $out"
+  if lint_doc docs/specs/x/requirements.md <<'MD' >/dev/null
+- **[REQ-x-1.1]** Login works.
+MD
+  then fail "emphasised non-EARS line accepted"; fi
+}
+
+ignores_prose_citing_an_id_in_requirements_md() {
+  lint_doc docs/specs/x/requirements.md <<'MD' >/dev/null || fail "prose citation was linted"
+See [REQ-x-1.1] for the reason. Login works.
+MD
+}
+
+ignores_criteria_inside_a_code_fence() {
+  local f out
+  for f in '```' '~~~'; do
+    out="$(lint_doc docs/specs/x/design.md <<MD
+## Requirements
+
+#### Acceptance Criteria
+
+1. When a, the app shall b.
+
+$f markdown
+#### Acceptance Criteria
+1. Login works.
+- [REQ-x-9.9] Login works.
+$f
+MD
+)" || fail "fenced lines were linted ($f): $out"
+  done
+}
+
+run_case ignores_prose_citing_an_id_in_design_section
+run_case rejects_a_non_ears_req_line_in_requirements_section
+run_case accepts_marked_req_line_forms
+run_case ignores_prose_citing_an_id_in_requirements_md
+run_case ignores_criteria_inside_a_code_fence
 finish

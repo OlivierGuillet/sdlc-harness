@@ -66,11 +66,27 @@ is_code_file() {
 }
 
 # Print "<line>\t<text>" for every EARS-checked line of a spec file:
-# numbered items under "#### Acceptance Criteria" headings, and "[REQ-...]" lines.
+#  - numbered items under a "#### Acceptance Criteria" heading;
+#  - explicit-ID lines, whose first content is "[REQ-...]" after optional
+#    indentation, list marker (-, *, +, 1.) and emphasis (** or _). In a file
+#    named design.md they count only inside the "## Requirements" section (up to
+#    the next "#" or "##" heading) or an Acceptance Criteria block, so design
+#    prose that cites an ID is left alone.
+# Fenced code blocks (``` and ~~~) are skipped.
 spec_criteria() {
-  awk '
-    /^#{1,6}[[:space:]]/ { inac = ($0 ~ /^####[[:space:]]+Acceptance Criteria/) ; next }
-    /\[REQ-[^]]*\]/ { t=$0; sub(/^.*\[REQ-[^]]*\][[:space:]]*/, "", t); printf "%d\t%s\n", NR, t; next }
+  local isdesign=0
+  [ "$(basename "$1")" = design.md ] && isdesign=1
+  awk -v isdesign="$isdesign" '
+    /^[[:space:]]*(```|~~~)/ { infence = !infence; next }
+    infence { next }
+    /^#{1,6}[[:space:]]/ {
+      inac = ($0 ~ /^####[[:space:]]+Acceptance Criteria/)
+      if ($0 ~ /^#{1,2}[[:space:]]/) inreq = ($0 ~ /^##[[:space:]]+Requirements[[:space:]]*$/)
+      next
+    }
+    /^[[:space:]]*([-*+]|[0-9]+\.)?[[:space:]]*[*_]*\[REQ-[^]]*\]/ && (isdesign != 1 || inreq || inac) {
+      t=$0; sub(/^[^]]*\][[:space:]]*/, "", t); printf "%d\t%s\n", NR, t; next
+    }
     inac && /^[[:space:]]*[0-9]+\.[[:space:]]/ { t=$0; sub(/^[[:space:]]*[0-9]+\.[[:space:]]+/, "", t); printf "%d\t%s\n", NR, t }
   ' "$1"
 }

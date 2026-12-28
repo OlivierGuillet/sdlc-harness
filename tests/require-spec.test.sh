@@ -53,4 +53,12 @@ run_case allows_code_with_ears_criterion_in_design_md
 run_case allows_code_with_legacy_requirements_md
 run_case denies_code_when_criteria_only_in_plan_md
 run_case deny_message_points_to_design_md
+denies_code_when_the_only_criterion_is_in_a_code_fence() {
+  local p out; p="$(new_harness_project)"
+  spec_with "$p" design.md "$(printf '## Requirements\n\n```\n#### Acceptance Criteria\n\n%s\n- [REQ-login-1.1] %s\n```' "$CRITERION" "$CRITERION")"
+  out="$(run_hook "$p")" || fail "hook exited $?"
+  is_denied "$out" || fail "not denied: $out"
+}
+
+run_case denies_code_when_the_only_criterion_is_in_a_code_fence
 finish
