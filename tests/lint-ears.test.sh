@@ -194,4 +194,29 @@ run_case rejects_a_non_ears_req_line_in_requirements_section
 run_case accepts_marked_req_line_forms
 run_case ignores_prose_citing_an_id_in_requirements_md
 run_case ignores_criteria_inside_a_code_fence
+
+bad_after_fence_cases() { # bad_after_fence_cases <name> <fence lines...>: a non-EARS criterion after the lines must be rejected
+  local out rc=0
+  out="$({ printf '## Requirements\n\n#### Acceptance Criteria\n\n'; printf '%s\n' "$@"; printf '\n1. Login works.\n'; } | lint_doc docs/specs/x/design.md)" || rc=$?
+  [ "$rc" = 2 ] || fail "exit $rc, expected 2: $out"
+}
+
+rejects_after_an_unclosed_fence() { bad_after_fence_cases x '```markdown' 'text'; }
+rejects_after_a_backtick_fence_holding_a_tilde_line() { bad_after_fence_cases x '```' '~~~' '```'; }
+rejects_after_a_tilde_fence_holding_a_backtick_line() { bad_after_fence_cases x '~~~' '```' '~~~'; }
+rejects_after_a_long_fence_holding_a_short_one() { bad_after_fence_cases x '````' '```' '````'; }
+rejects_after_a_one_line_code_span() { bad_after_fence_cases x '```code```'; }
+
+ignores_criteria_in_a_fence_with_crlf_endings() {
+  local p out; p="$(new_harness_project)"; mkdir -p "$p/docs/specs/x"
+  printf '## Requirements\r\n\r\n```\r\n#### Acceptance Criteria\r\n1. Login works.\r\n```\r\n' > "$p/docs/specs/x/design.md"
+  out="$(printf '{"tool_input":{"file_path":"%s/docs/specs/x/design.md"}}' "$p" | CLAUDE_PROJECT_DIR="$p" "$HOOK" 2>&1)" || fail "fenced CRLF lines were linted: $out"
+}
+
+run_case rejects_after_an_unclosed_fence
+run_case rejects_after_a_backtick_fence_holding_a_tilde_line
+run_case rejects_after_a_tilde_fence_holding_a_backtick_line
+run_case rejects_after_a_long_fence_holding_a_short_one
+run_case rejects_after_a_one_line_code_span
+run_case ignores_criteria_in_a_fence_with_crlf_endings
 finish

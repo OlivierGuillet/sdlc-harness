@@ -95,7 +95,24 @@ if the folder has one, else `design.md`) and grep the test sources:
 
 ```bash
 f=login; d="docs/specs/$f"; [ -f "$d/requirements.md" ] && s="$d/requirements.md" || s="$d/design.md"
-awk -v f="$f" '/^[[:space:]]*(```|~~~)/{fence=!fence;next} fence{next} /^### Requirement [0-9]+/{match($0,/[0-9]+/);r=substr($0,RSTART,RLENGTH)} /^#### Acceptance Criteria/{a=1;next} /^#/{a=0} a&&/^[0-9]+\./{split($0,p,".");print "REQ-" f "-" r "." p[1]}' "$s" \
+awk -v f="$f" '
+  function run(s, c,   n) { n = 0; while (substr(s, n + 1, 1) == c) n++; return n }
+  function opens(s,   c, n) { sub(/^[ \t]+/, "", s); c = substr(s, 1, 1)
+    if (c != "`" && c != "~") return 0
+    n = run(s, c); if (n < 3) return 0
+    if (c == "`" && index(substr(s, n + 1), "`")) return 0
+    FC = c; return n }
+  function closes(s, c, n,   m) { sub(/^[ \t]+/, "", s); m = run(s, c)
+    return m >= n && substr(s, m + 1) ~ /^[[:space:]]*$/ }
+  { L[NR] = $0 }
+  END { for (i = 1; i <= NR; i++) {
+    if (n = opens(L[i])) { c = FC; for (j = i + 1; j <= NR && !closes(L[j], c, n); j++) ; if (j <= NR) { i = j; continue } }
+    l = L[i]
+    if (l ~ /^### Requirement [0-9]+/) { match(l, /[0-9]+/); r = substr(l, RSTART, RLENGTH) }
+    if (l ~ /^#### Acceptance Criteria/) { a = 1; continue }
+    if (l ~ /^#/) a = 0
+    if (a && l ~ /^[0-9]+\./) { split(l, p, "."); print "REQ-" f "-" r "." p[1] }
+  } }' "$s" \
   | while read id; do grep -rqF -e "$id" -e "${id//[.-]/_}" Tests tests src 2>/dev/null || echo "uncovered: $id"; done
 ```
 

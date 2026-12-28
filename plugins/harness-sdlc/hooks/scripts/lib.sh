@@ -72,22 +72,46 @@ is_code_file() {
 #    named design.md they count only inside the "## Requirements" section (up to
 #    the next "#" or "##" heading) or an Acceptance Criteria block, so design
 #    prose that cites an ID is left alone.
-# Fenced code blocks (``` and ~~~) are skipped.
+# Fenced code blocks are skipped: a fence opens on 3+ backticks or tildes (a
+# backtick fence has no backtick in its info string) and closes on a line of the
+# same character, at least as long, with nothing else. An opening with no
+# closing line is plain text, so an unclosed fence never hides what follows.
 spec_criteria() {
   local isdesign=0
   [ "$(basename "$1")" = design.md ] && isdesign=1
   awk -v isdesign="$isdesign" '
-    /^[[:space:]]*(```|~~~)/ { infence = !infence; next }
-    infence { next }
-    /^#{1,6}[[:space:]]/ {
-      inac = ($0 ~ /^####[[:space:]]+Acceptance Criteria/)
-      if ($0 ~ /^#{1,2}[[:space:]]/) inreq = ($0 ~ /^##[[:space:]]+Requirements[[:space:]]*$/)
-      next
+    function run(s, c,   n) { n = 0; while (substr(s, n + 1, 1) == c) n++; return n }
+    function opens(s,   c, n) { # fence character and length when s opens a fence
+      sub(/^[ \t]+/, "", s); c = substr(s, 1, 1)
+      if (c != "`" && c != "~") return 0
+      n = run(s, c)
+      if (n < 3) return 0
+      if (c == "`" && index(substr(s, n + 1), "`")) return 0
+      FC = c; return n
     }
-    /^[[:space:]]*([-*+]|[0-9]+\.)?[[:space:]]*[*_]*\[REQ-[^]]*\]/ && (isdesign != 1 || inreq || inac) {
-      t=$0; sub(/^[^]]*\][[:space:]]*/, "", t); printf "%d\t%s\n", NR, t; next
+    function closes(s, c, n,   m) {
+      sub(/^[ \t]+/, "", s); m = run(s, c)
+      return m >= n && substr(s, m + 1) ~ /^[[:space:]]*$/
     }
-    inac && /^[[:space:]]*[0-9]+\.[[:space:]]/ { t=$0; sub(/^[[:space:]]*[0-9]+\.[[:space:]]+/, "", t); printf "%d\t%s\n", NR, t }
+    { L[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (n = opens(L[i])) {
+          c = FC
+          for (j = i + 1; j <= NR && !closes(L[j], c, n); j++) ;
+          if (j <= NR) { i = j; continue }
+        }
+        l = L[i]
+        if (l ~ /^#{1,6}[[:space:]]/) {
+          inac = (l ~ /^####[[:space:]]+Acceptance Criteria/)
+          if (l ~ /^#{1,2}[[:space:]]/) inreq = (l ~ /^##[[:space:]]+Requirements[[:space:]]*$/)
+        } else if (l ~ /^[[:space:]]*([-*+]|[0-9]+\.)?[[:space:]]*[*_]*\[REQ-[^]]*\]/ && (isdesign != 1 || inreq || inac)) {
+          t = l; sub(/^[^]]*\][[:space:]]*/, "", t); printf "%d\t%s\n", i, t
+        } else if (inac && l ~ /^[[:space:]]*[0-9]+\.[[:space:]]/) {
+          t = l; sub(/^[[:space:]]*[0-9]+\.[[:space:]]+/, "", t); printf "%d\t%s\n", i, t
+        }
+      }
+    }
   ' "$1"
 }
 
