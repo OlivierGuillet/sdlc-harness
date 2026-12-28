@@ -46,11 +46,11 @@ Conditions the spec implies but does not spell out, most likely first. Each has 
 | `plugins/harness-sdlc/hooks/hooks.json` (modify) | three new entries |
 | `plugins/harness-sdlc/.claude-plugin/plugin.json` (modify) | version `0.6.0` |
 | `templates/githooks/pre-push` (create) | the git hook installed in projects |
-| `templates/lib.sh` (modify) | gains `install_pre_push`; `merge_settings` replaces the marketplace entry |
+| `templates/lib.sh` (modify) | gains `install_pre_push`; `merge_settings` replaces the marketplace source |
 | `templates/android-setup.sh` (create) | Android setup, modelled on `web-setup.sh` |
 | `templates/ios-setup.sh`, `templates/web-setup.sh` (modify) | call `install_pre_push` |
 | `templates/{ios,android,web}.settings.json` (modify) | marketplace declaration, check script permissions |
-| `dotfiles/settings.json`, `dotfiles/install.sh`, `.gitignore` (modify) | `github` source, entry replaced as a whole |
+| `dotfiles/settings.json`, `dotfiles/install.sh`, `.gitignore` (modify) | `github` source, replaced as a whole |
 | `README.md`, `dotfiles/CLAUDE.md`, `templates/project.CLAUDE.md` (modify) | documents |
 | `tests/lib.sh` (modify) | gains `fake_check`, `git_repo`, `commit_all`, `real`, `calls` |
 | `tests/*.test.sh` | one file per row of the Tests table of the spec |
@@ -243,6 +243,13 @@ REQ_quality_hooks_3_4_runs_again_after_a_change() {
 REQ_quality_hooks_3_4_ignores_files_that_git_ignores() {
   # echo 'build/' > .gitignore; run; mkdir build; echo x > build/out; run → calls = 1
 }
+REQ_quality_hooks_3_4_ignores_worktrees_inside_the_project() {
+  # worktree at "$p/.claude/worktrees/w1", not git-ignored; run; echo x > that worktree/a.txt and
+  # commit it there; run → calls = 1.  Same again with .claude/ listed in .gitignore.
+}
+REQ_quality_hooks_3_5_leaves_the_index_alone() {
+  # git add one file, leave another unstaged; "git -C p status --porcelain" is identical before and after the run
+}
 REQ_quality_hooks_3_5_keeps_state_and_log_out_of_git_status() {
   # before="$(git -C "$p" status --porcelain)"; run; same afterwards;
   # [ -f "$(state_dir "$p")/check-fast.state" ] && [ -f "$(state_dir "$p")/check-fast.log" ]
@@ -299,7 +306,7 @@ Expected: every case `FAIL`.
 Source `lib.sh`. Checkout: `checkout_root` of the input `cwd`, or of the project root when `cwd` is empty or not a directory. Exit 0 silently unless `check_script`.
 
 In a git repository (`git -C <checkout> rev-parse --absolute-git-dir` succeeds):
-- Fingerprint: the tree hash of the whole work tree, computed with a private index so that the real index is never touched: copy `<git dir>/index` (when it exists) to a temporary file under `<git dir>/harness/`, run `git add -A` and `git write-tree` with `GIT_INDEX_FILE` set to it, remove it. Do not start from an empty file: git rejects a zero-byte index.
+- Fingerprint: the tree hash of the whole work tree, computed with a private index so that the real index is never touched: copy `<git dir>/index` (when it exists) to a temporary file under `<git dir>/harness/`, run `git add -A` and `git write-tree` with `GIT_INDEX_FILE` set to it, remove it. Do not start from an empty file: git rejects a zero-byte index. Leave `.claude/worktrees` and `.worktrees` at the top of the checkout out of it, and discard git's warnings. When any of these commands fails, continue as outside a git repository.
 - Equal to the content of `check-fast.state`: exit 0.
 - Otherwise run the check (below), then write the fingerprint computed before the run to `check-fast.state`.
 
@@ -482,6 +489,10 @@ REQ_quality_hooks_4_4_allows_a_branch_push_without_a_check_script()   # status 0
 REQ_quality_hooks_4_4_ignores_a_check_script_that_is_not_executable() # status 0, calls = 0
 REQ_quality_hooks_4_3_does_not_check_a_tag_only_push()     # fake_check; git tag v1; push origin v1 → status 0, calls = 0
 REQ_quality_hooks_4_3_does_not_check_a_branch_deletion()   # push feat/x, reset the log, push origin --delete feat/x → calls = 0
+REQ_quality_hooks_4_3_runs_the_check_without_the_git_variables() {
+  # a check script that writes "${GIT_DIR:-unset}" to "$CHECK_LOG", in a linked worktree of P, where git
+  # sets GIT_DIR for hooks; push feat/y from that worktree → "unset"
+}
 REQ_quality_hooks_4_1_refuses_before_running_the_check()   # fake_check; push origin feat/x main with main to update → refused, calls = 0
 ```
 
@@ -494,7 +505,7 @@ Expected: every case `FAIL`.
 
 Read every line of standard input (`<local ref> <local sha> <remote ref> <remote sha>`) before doing anything else. A sha made only of zeros (`^0+$`, any length) is the null sha.
 - Remote ref `refs/heads/main` or `refs/heads/master` with a remote sha that is not null: print to standard error `pre-push: direct pushes to <branch> are refused. Open a pull request instead. Bypass once with: git push --no-verify` and exit 1.
-- Otherwise, when at least one line has a remote ref under `refs/heads/` and a local sha that is not null, and `scripts/check.sh` at the top level of the repository is an executable regular file: run `scripts/check.sh fast` from the top level with standard input from `/dev/null`. On failure print `pre-push: scripts/check.sh fast failed (exit <status>). Fix it, or bypass once with: git push --no-verify` and exit 1.
+- Otherwise, when at least one line has a remote ref under `refs/heads/` and a local sha that is not null, and `scripts/check.sh` at the top level of the repository is an executable regular file: run `scripts/check.sh fast` from the top level with standard input from `/dev/null` and with the variables listed by `git rev-parse --local-env-vars` removed from its environment. On failure print `pre-push: scripts/check.sh fast failed (exit <status>). Fix it, or bypass once with: git push --no-verify` and exit 1.
 - Exit 0.
 
 The file header says what the hook does, that the harness setup scripts install it, and how to enable it on a fresh clone (`git config core.hooksPath .githooks`).
@@ -680,6 +691,7 @@ REQ_quality_hooks_5_2_replaces_a_directory_source() {
     and .enabledPlugins["mine@other"] and .enabledPlugins["harness-sdlc@harness"]' "$C/settings.json" >/dev/null \
     || fail "personal keys were lost"
 }
+REQ_quality_hooks_5_2_keeps_the_other_keys_of_the_entry()  # "autoUpdate": true beside the directory source → still true
 REQ_quality_hooks_5_2_second_run_changes_nothing()        # install twice → generated settings identical
 REQ_quality_hooks_5_3_project_templates_use_the_github_source() {
   local t; for t in ios android web; do is_github "$REPO/templates/$t.settings.json" || fail "$t"; done
@@ -701,7 +713,7 @@ REQ_quality_hooks_5_4_prints_the_migration_commands() {
 }
 ```
 
-`rm -f` and `cp -R` here act only on the temporary copy.
+`rm -f` and `cp -R` here act only on the temporary copy. Never run `dotfiles/install.sh` itself outside this sandbox: it would relink the real `~/.claude`.
 
 - [ ] **Step 2: Run the tests and check that they fail**
 
@@ -711,13 +723,13 @@ Expected: every case `FAIL` except `5_2_second_run_changes_nothing`.
 - [ ] **Step 3: Change the dotfiles**
 
 - `dotfiles/settings.json`: the `harness` entry becomes the `github` source.
-- `dotfiles/install.sh`: remove the `${HARNESS_ROOT}` substitution; after the deep merge set `.extraKnownMarketplaces.harness` to the template's entry as a whole; replace the closing "Next:" lines with two blocks, "Restart Claude Code, then:" (`claude plugin marketplace update harness`, `claude plugin update harness-sdlc@harness`) and "If `claude plugin marketplace list` still shows a folder for harness:" (`claude plugin marketplace remove harness`, `claude plugin marketplace add OlivierGuillet/sdlc-harness`, `claude plugin install harness-sdlc@harness`, `claude plugin install superpowers@claude-plugins-official`). Update the header comment.
+- `dotfiles/install.sh`: remove the `${HARNESS_ROOT}` substitution; after the deep merge set `.extraKnownMarketplaces.harness.source` to the template's as a whole (the other keys of the entry stay); replace the closing "Next:" lines with two blocks, "Restart Claude Code, then:" (`claude plugin marketplace update harness`, `claude plugin update harness-sdlc@harness`) and "If `claude plugin marketplace list` still shows a folder for harness:" (`claude plugin marketplace remove harness`, `claude plugin marketplace add OlivierGuillet/sdlc-harness`, `claude plugin install harness-sdlc@harness`, `claude plugin install superpowers@claude-plugins-official`). Update the header comment.
 - `.gitignore`: the comment above `dotfiles/settings.generated.json` says it is generated and holds the user's personal settings.
 
 - [ ] **Step 4: Change the project templates and `merge_settings`**
 
 - The three `templates/*.settings.json` gain the same `extraKnownMarketplaces.harness` entry (beside the Android marketplaces in the Android file) and the two `scripts/check.sh` permissions.
-- `merge_settings`: after the deep merge, when the template has `extraKnownMarketplaces.harness`, the merged entry is replaced by it as a whole.
+- `merge_settings`: after the deep merge, when the template has `extraKnownMarketplaces.harness.source`, the merged `source` is replaced by it as a whole.
 
 - [ ] **Step 5: Run the tests**
 

@@ -310,7 +310,10 @@ seconds:
 2. In a git repository, compute the fingerprint of the checkout: one hash of
    the content of the work tree, that is every tracked or untracked file that
    git does not ignore. Ignored files (build output) do not count, and a
-   commit that changes no file does not change the fingerprint.
+   commit that changes no file does not change the fingerprint. The worktrees
+   inside the project (`.claude/worktrees/`, `.worktrees/`) are checkouts of
+   their own and do not count either. When the fingerprint cannot be computed,
+   the hook behaves as outside a git repository.
 3. If the fingerprint equals the recorded one, exit 0.
 4. Run `scripts/check.sh fast` from the checkout root, writing its whole output
    to the log file. Then record the fingerprint computed in step 2.
@@ -370,7 +373,11 @@ For each line git gives it (`<local ref> <local sha> <remote ref> <remote sha>`)
 If nothing was refused, the push carries a branch and the repository top level
 has a check script, it runs `scripts/check.sh fast` there and refuses the push
 when it fails. The check sees the working tree, not the pushed commits; this
-is accepted, CI checks the commits. Every refusal names `git push --no-verify`.
+is accepted, CI checks the commits. The variables git sets for its hooks
+(`GIT_DIR` and the others of `git rev-parse --local-env-vars`) are removed
+from the environment of the check, so that a test suite that creates its own
+repositories does not act on the project's. Every refusal names
+`git push --no-verify`.
 
 `templates/lib.sh` gains `install_pre_push <project>`, called by the three
 setup scripts after the marker step:
@@ -409,13 +416,13 @@ the folder is trusted, as the README already says.
   The marketplace keeps its name, so every `harness-sdlc@harness` key stays
   valid.
 - `dotfiles/install.sh`: the `${HARNESS_ROOT}` substitution goes. After the
-  deep merge, the `harness` entry of `extraKnownMarketplaces` is replaced as a
-  whole by the template's. The generated file stays, since it still carries
+  deep merge, the `source` of the `harness` marketplace is replaced as a whole
+  by the template's; the other keys of that entry (`autoUpdate`) are kept. The generated file stays, since it still carries
   the merge with personal keys. The closing message gives the migration
   commands below.
 - The three project settings templates declare the same marketplace, and allow
   `Bash(scripts/check.sh:*)` and `Bash(./scripts/check.sh:*)`.
-  `merge_settings` replaces the `harness` marketplace entry as a whole too.
+  `merge_settings` replaces the `source` of that marketplace as a whole too.
 - `plugin.json`: version `0.6.0`. `.claude-plugin/marketplace.json` is
   unchanged: the relative plugin source is supported in a GitHub marketplace.
 
