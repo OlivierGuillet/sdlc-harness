@@ -37,7 +37,7 @@ claude plugin install superpowers@claude-plugins-official
 claude doctor
 ```
 
-`install.sh` ends with the commands for a machine that already had the harness; on a fresh machine, follow the block above instead. Claude Code registers the `claude-plugins-official` marketplace the first time it starts in a terminal. If the superpowers install does not find it, run `claude plugin marketplace add anthropics/claude-plugins-official` and try again.
+`install.sh` ends by printing these plugin commands, next to the ones for a machine that already had the harness. Claude Code registers the `claude-plugins-official` marketplace the first time it starts in a terminal. If the superpowers install does not find it, run `claude plugin marketplace add anthropics/claude-plugins-official` and try again.
 
 The plugin is then read from GitHub. The clone is still needed for the linked `CLAUDE.md`, `install.sh` and the setup scripts in `templates/`.
 
@@ -55,27 +55,20 @@ Re-run `install.sh` after moving the clone or editing `dotfiles/settings.json`. 
 
 ### Move an existing machine to the GitHub marketplace
 
-Up to version 0.5.0 the marketplace was a local folder. On a machine set up that way:
+Up to version 0.5.0 the marketplace was a local folder. Move only once the release is on `main` on GitHub: the update installs what is there, so before that it is a downgrade. On a machine set up that way:
 
 ```bash
 cd ~/sdlc-harness
 git pull
 dotfiles/install.sh
-# restart Claude Code
-claude plugin marketplace update harness
+claude plugin marketplace add OlivierGuillet/sdlc-harness   # replaces the folder and keeps the plugins installed
 claude plugin update harness-sdlc@harness
+# restart Claude Code
 ```
 
-`claude plugin update` acts on one installation at a time. Repeat it in each project where the plugin is installed at project scope, from the directory of that project.
+`claude plugin update` acts on one installation at a time. Repeat it from each project where the plugin is installed at project scope.
 
-Then check: `claude plugin marketplace list` shows the GitHub source, and `claude plugin list` shows version 0.6.0 or later. If the first command still shows a folder, replace the marketplace. Removing it uninstalls its plugins, so install the plugin again:
-
-```bash
-claude plugin marketplace remove harness
-claude plugin marketplace add OlivierGuillet/sdlc-harness
-claude plugin install harness-sdlc@harness
-claude plugin install harness-sdlc@harness --scope project   # in each project that had it at project scope
-```
+Then check: `claude plugin marketplace list` shows the GitHub source, and `claude plugin list` shows version 0.6.0 or later. To go back to the folder: `claude plugin marketplace add <path of the clone>`.
 
 To give an existing project the pre-push hook and the marketplace declaration, run its setup script again.
 
@@ -337,11 +330,11 @@ Installed plugins are cached by version: a change to `plugins/harness-sdlc/` rea
 
 1. Bump `version` in `plugins/harness-sdlc/.claude-plugin/plugin.json`. Without it, no machine gets the change.
 2. Get the change on `main` on GitHub: the marketplace reads the default branch.
-3. On each machine, then restart Claude Code:
+3. On each machine already [moved to the GitHub marketplace](#move-an-existing-machine-to-the-github-marketplace), then restart Claude Code:
 
    ```bash
    claude plugin marketplace update harness
-   claude plugin update harness-sdlc@harness    # again in each project where the plugin is installed at project scope
+   claude plugin update harness-sdlc@harness    # again from each project where the plugin is installed at project scope
    ```
 
 The other files come from the clone: after a `git pull`, `dotfiles/CLAUDE.md` applies to the next session, `dotfiles/settings.json` needs `dotfiles/install.sh` again, and a change in `templates/` needs the setup script again in each project.

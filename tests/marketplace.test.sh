@@ -56,6 +56,17 @@ REQ_quality_hooks_5_2_second_run_changes_nothing() {
   cmp -s "$TMP_ROOT/first.json" "$H/dotfiles/settings.generated.json" || fail "the second run changed the settings"
 }
 
+REQ_quality_hooks_5_2_replaces_a_directory_source_in_an_already_linked_file() {
+  sandbox
+  local g="$H/dotfiles/settings.generated.json"
+  echo '{"model":"x","extraKnownMarketplaces":{"harness":{"source":{"source":"directory","path":"/old/clone"}}}}' > "$g"
+  ln -s "$g" "$C/settings.json"
+  run_install; [ "$STATUS" = 0 ] || fail "install exited $STATUS: $OUT"
+  [ "$(readlink "$C/settings.json")" = "$(real "$H")/dotfiles/settings.generated.json" ] || fail "link: $(readlink "$C/settings.json")"
+  is_github "$C/settings.json" || fail "source: $(jq -c .extraKnownMarketplaces.harness "$C/settings.json")"
+  jq -e '.model == "x"' "$C/settings.json" >/dev/null || fail "personal keys were lost"
+}
+
 REQ_quality_hooks_5_3_project_templates_use_the_github_source() {
   local t; for t in ios android web; do is_github "$REPO/templates/$t.settings.json" || fail "$t"; done
 }
@@ -76,11 +87,15 @@ REQ_quality_hooks_5_3_project_templates_allow_the_check_script() {
 }
 
 REQ_quality_hooks_5_4_prints_the_migration_commands() {
-  sandbox; run_install
-  local c; for c in 'claude plugin marketplace update harness' 'claude plugin update harness-sdlc@harness' \
-    'claude plugin marketplace remove harness' 'claude plugin marketplace add OlivierGuillet/sdlc-harness' \
-    'claude plugin install harness-sdlc@harness'; do
+  sandbox; run_install; [ "$STATUS" = 0 ] || fail "install exited $STATUS: $OUT"
+  local c; for c in 'claude plugin marketplace add OlivierGuillet/sdlc-harness' \
+    'claude plugin update harness-sdlc@harness' 'claude plugin install harness-sdlc@harness' \
+    'claude plugin install superpowers@claude-plugins-official'; do
     printf '%s' "$OUT" | grep -qF "$c" || fail "missing: $c"
+  done
+  # The first uninstalls the plugins, the second keeps reading the old folder.
+  for c in 'marketplace remove' 'marketplace update'; do
+    ! printf '%s' "$OUT" | grep -qF "$c" || fail "unexpected: $c"
   done
 }
 
@@ -88,6 +103,7 @@ run_case REQ_quality_hooks_5_1_global_template_uses_the_github_source
 run_case REQ_quality_hooks_5_2_replaces_a_directory_source
 run_case REQ_quality_hooks_5_2_keeps_the_other_keys_of_the_entry
 run_case REQ_quality_hooks_5_2_second_run_changes_nothing
+run_case REQ_quality_hooks_5_2_replaces_a_directory_source_in_an_already_linked_file
 run_case REQ_quality_hooks_5_3_project_templates_use_the_github_source
 run_case REQ_quality_hooks_5_3_setup_replaces_a_directory_source_in_a_project
 run_case REQ_quality_hooks_5_3_project_templates_allow_the_check_script

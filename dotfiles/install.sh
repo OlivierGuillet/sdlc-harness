@@ -98,12 +98,13 @@ if git -C "$HARNESS_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
   echo "git hooks    : core.hooksPath=.githooks"
 fi
 echo
-echo "Restart Claude Code, then:"
-echo "  claude plugin marketplace update harness"
-echo "  claude plugin update harness-sdlc@harness"
+echo "On a machine that already had the harness:"
+echo "  claude plugin marketplace add OlivierGuillet/sdlc-harness"
+echo "  claude plugin update harness-sdlc@harness   # again from each project where it is installed at project scope"
 echo
-echo "If \`claude plugin marketplace list\` still shows a folder for harness:"
-echo "  claude plugin marketplace remove harness"
+echo "On a new machine:"
 echo "  claude plugin marketplace add OlivierGuillet/sdlc-harness"
 echo "  claude plugin install harness-sdlc@harness"
 echo "  claude plugin install superpowers@claude-plugins-official"
+echo
+echo "Then restart Claude Code."
