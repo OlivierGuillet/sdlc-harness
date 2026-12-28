@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse (blocking): refuse code edits until docs/specs holds at least one
-# valid EARS acceptance criterion in a spec file (docs/specs/<feature>/design.md,
-# or requirements.md in legacy projects).
+# valid EARS acceptance criterion in a spec file (docs/specs/<feature>/design.md).
 . "$(dirname "$0")/lib.sh"
 
 rel="$(target_rel_path)"

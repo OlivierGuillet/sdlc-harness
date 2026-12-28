@@ -3,7 +3,7 @@
 - Status: Proposed | Accepted | Deprecated | Superseded by NNNN
 - Date: YYYY-MM-DD
 - Deciders: <names or roles>
-- Related: docs/specs/<feature>/requirements.md (REQ-<feature>-N.M), ADR NNNN
+- Related: docs/specs/<feature>/design.md (REQ-<feature>-N.M), ADR NNNN
 
 ## Context and problem statement
 

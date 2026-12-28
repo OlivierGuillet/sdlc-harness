@@ -1,6 +1,6 @@
 {
   "name": "harness-sdlc",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "SDLC guardrails: EARS requirements, Architecture Decision Records, and hooks that enforce them in projects containing a .harness marker file.",
   "keywords": [
     "sdlc",

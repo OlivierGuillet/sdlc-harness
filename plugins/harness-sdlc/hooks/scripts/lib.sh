@@ -54,7 +54,7 @@ is_code_file() {
   base="$(basename "$rel")"
   case "$rel" in
     /*) return 1 ;;                                   # outside the project
-    docs/*|.claude/*|.kiro/*|.github/*|.harness) return 1 ;;
+    docs/*|.claude/*|.github/*|.harness) return 1 ;;
   esac
   case "$base" in
     Package.swift|Podfile|Cartfile|build.gradle|build.gradle.kts|settings.gradle|settings.gradle.kts) return 1 ;;
@@ -68,18 +68,16 @@ is_code_file() {
 # Print "<line>\t<text>" for every EARS-checked line of a spec file:
 #  - numbered items under a "#### Acceptance Criteria" heading;
 #  - explicit-ID lines, whose first content is "[REQ-...]" after optional
-#    indentation, list marker (-, *, +, 1.) and emphasis (** or _). In a file
-#    named design.md they count only inside the "## Requirements" section (up to
-#    the next "#" or "##" heading) or an Acceptance Criteria block, so design
-#    prose that cites an ID is left alone.
+#    indentation, list marker (-, *, +, 1.) and emphasis (** or _). They count
+#    only inside the "## Requirements" section (up to the next "#" or "##"
+#    heading) or an Acceptance Criteria block, so design prose that cites an ID
+#    is left alone.
 # Fenced code blocks are skipped: a fence opens on 3+ backticks or tildes (a
 # backtick fence has no backtick in its info string) and closes on a line of the
 # same character, at least as long, with nothing else. An opening with no
 # closing line is plain text, so an unclosed fence never hides what follows.
 spec_criteria() {
-  local isdesign=0
-  [ "$(basename "$1")" = design.md ] && isdesign=1
-  awk -v isdesign="$isdesign" '
+  awk '
     function run(s, c,   n) { n = 0; while (substr(s, n + 1, 1) == c) n++; return n }
     function opens(s,   c, n) { # fence character and length when s opens a fence
       sub(/^[ \t]+/, "", s); c = substr(s, 1, 1)
@@ -105,7 +103,7 @@ spec_criteria() {
         if (l ~ /^#{1,6}[[:space:]]/) {
           inac = (l ~ /^####[[:space:]]+Acceptance Criteria/)
           if (l ~ /^#{1,2}[[:space:]]/) inreq = (l ~ /^##[[:space:]]+Requirements[[:space:]]*$/)
-        } else if (l ~ /^[[:space:]]*([-*+]|[0-9]+\.)?[[:space:]]*[*_]*\[REQ-[^]]*\]/ && (isdesign != 1 || inreq || inac)) {
+        } else if (l ~ /^[[:space:]]*([-*+]|[0-9]+\.)?[[:space:]]*[*_]*\[REQ-[^]]*\]/ && (inreq || inac)) {
           t = l; sub(/^[^]]*\][[:space:]]*/, "", t); printf "%d\t%s\n", i, t
         } else if (inac && l ~ /^[[:space:]]*[0-9]+\.[[:space:]]/) {
           t = l; sub(/^[[:space:]]*[0-9]+\.[[:space:]]+/, "", t); printf "%d\t%s\n", i, t
@@ -132,12 +130,12 @@ is_ears() {
   printf '%s' "$s" | grep -Eiq '^(when|while|if|where|the)[[:space:],].*[[:space:]]shall([[:space:]]|$|[,.;:])'
 }
 
-# True when the project-relative path is a spec file: docs/specs/<feature>/design.md
-# or docs/specs/<feature>/requirements.md (legacy), one directory level only.
+# True when the project-relative path is a spec file: docs/specs/<feature>/design.md,
+# one directory level only.
 is_spec_file() { # is_spec_file <rel-path>
   case "$1" in
     docs/specs/*/*/*) return 1 ;;
-    docs/specs/*/design.md|docs/specs/*/requirements.md) return 0 ;;
+    docs/specs/*/design.md) return 0 ;;
   esac
   return 1
 }
@@ -145,7 +143,7 @@ is_spec_file() { # is_spec_file <rel-path>
 # Print the absolute path of every existing spec file (see is_spec_file).
 spec_files() {
   local f
-  for f in "$ROOT"/docs/specs/*/design.md "$ROOT"/docs/specs/*/requirements.md; do
+  for f in "$ROOT"/docs/specs/*/design.md; do
     [ -f "$f" ] && printf '%s\n' "$f"
   done
   return 0

@@ -1,6 +1,6 @@
 ---
 name: ears-spec
-description: EARS requirements for the harness. Use when writing, reviewing or fixing the requirements of a feature in docs/specs/<feature>/design.md (or a legacy requirements.md), when the harness lint-ears hook reports a malformed acceptance criterion, or when turning acceptance criteria into tests (requirement ID to test mapping).
+description: EARS requirements for the harness. Use when writing, reviewing or fixing the requirements of a feature in docs/specs/<feature>/design.md, when the harness lint-ears hook reports a malformed acceptance criterion, or when turning acceptance criteria into tests (requirement ID to test mapping).
 when_to_use: '"write requirements", "EARS", "acceptance criteria", "lint-ears failed", "which tests cover this requirement", before writing the first failing test of a feature.'
 ---
 
@@ -23,10 +23,6 @@ The structure the hooks and the coverage check read:
 1. When <trigger>, the <system> shall <response>.
 2. The <system> shall <response>.
 ```
-
-A project set up earlier may keep a legacy `docs/specs/<feature>/requirements.md`
-with the same structure. When a feature folder has one, its criteria come from
-that file only; otherwise from `design.md`.
 
 ## Rule 1: every acceptance criterion is a valid EARS sentence
 
@@ -92,11 +88,10 @@ Unwanted-behaviour (`If`) criteria always need a negative-path test.
 
 ## Coverage check
 
-To list criteria without a test, compute the IDs from the spec (`requirements.md`
-if the folder has one, else `design.md`) and grep the test sources:
+To list criteria without a test, compute the IDs from the spec and grep the test sources:
 
 ```bash
-f=login; d="docs/specs/$f"; [ -f "$d/requirements.md" ] && s="$d/requirements.md" || s="$d/design.md"
+f=login; s="docs/specs/$f/design.md"
 awk -v f="$f" '
   function run(s, c,   n) { n = 0; while (substr(s, n + 1, 1) == c) n++; return n }
   function opens(s,   c, n) { sub(/^[ \t]+/, "", s); c = substr(s, 1, 1)

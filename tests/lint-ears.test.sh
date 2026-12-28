@@ -7,8 +7,8 @@ HOOK="$REPO/plugins/harness-sdlc/hooks/scripts/lint-ears.sh"
 lint() { # lint <criterion line...>: writes a spec with these criteria, runs the hook; prints stderr, returns its status
   local p; p="$(new_harness_project)"
   mkdir -p "$p/docs/specs/login"
-  { printf '# Requirements\n\n### Requirement 1\n\n#### Acceptance Criteria\n\n'; printf '%s\n' "$@"; } > "$p/docs/specs/login/requirements.md"
-  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$p/docs/specs/login/requirements.md" \
+  { printf '## Requirements\n\n### Requirement 1\n\n#### Acceptance Criteria\n\n'; printf '%s\n' "$@"; } > "$p/docs/specs/login/design.md"
+  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$p/docs/specs/login/design.md" \
     | CLAUDE_PROJECT_DIR="$p" "$HOOK" 2>&1 >/dev/null
 }
 
@@ -184,22 +184,40 @@ MD
 
 accepts_marked_req_line_forms() {
   local out
-  out="$(lint_doc docs/specs/x/requirements.md <<'MD'
+  out="$(lint_doc docs/specs/x/design.md <<'MD'
+## Requirements
+
 * [REQ-x-1.1] The app shall work.
 1. **[REQ-x-1.2]** The app shall work.
   + _[REQ-x-1.3]_ The app shall work.
 MD
 )" || fail "valid forms rejected: $out"
-  if lint_doc docs/specs/x/requirements.md <<'MD' >/dev/null
+  if lint_doc docs/specs/x/design.md <<'MD' >/dev/null
+## Requirements
+
 - **[REQ-x-1.1]** Login works.
 MD
   then fail "emphasised non-EARS line accepted"; fi
 }
 
-ignores_prose_citing_an_id_in_requirements_md() {
-  lint_doc docs/specs/x/requirements.md <<'MD' >/dev/null || fail "prose citation was linted"
+ignores_prose_citing_an_id_in_requirements_section() {
+  lint_doc docs/specs/x/design.md <<'MD' >/dev/null || fail "prose citation was linted"
+## Requirements
+
 See [REQ-x-1.1] for the reason. Login works.
 MD
+}
+
+ignores_requirements_md() {
+  local out
+  out="$(lint_doc docs/specs/x/requirements.md <<'MD'
+#### Acceptance Criteria
+
+1. Login works.
+- [REQ-x-1.1] Login works.
+MD
+)" || fail "requirements.md was linted: $out"
+  [ -z "$out" ] || fail "output for requirements.md: $out"
 }
 
 ignores_criteria_inside_a_code_fence() {
@@ -225,7 +243,8 @@ MD
 run_case ignores_prose_citing_an_id_in_design_section
 run_case rejects_a_non_ears_req_line_in_requirements_section
 run_case accepts_marked_req_line_forms
-run_case ignores_prose_citing_an_id_in_requirements_md
+run_case ignores_prose_citing_an_id_in_requirements_section
+run_case ignores_requirements_md
 run_case ignores_criteria_inside_a_code_fence
 
 bad_after_fence_cases() { # bad_after_fence_cases <name> <fence lines...>: a non-EARS criterion after the lines must be rejected

@@ -25,12 +25,12 @@ allows_code_with_ears_criterion_in_design_md() {
   return 0
 }
 
-allows_code_with_legacy_requirements_md() {
+denies_code_when_the_only_spec_is_requirements_md() {
   local p out; p="$(new_harness_project)"
   spec_with "$p" requirements.md "$(printf '#### Acceptance Criteria\n\n%s' "$CRITERION")"
   out="$(run_hook "$p")" || fail "hook exited $?"
-  is_denied "$out" && fail "denied: $out"
-  return 0
+  is_denied "$out" || fail "not denied: $out"
+  printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -qF 'docs/specs/<feature>/design.md' || fail "reason does not name design.md: $out"
 }
 
 denies_code_when_criteria_only_in_plan_md() {
@@ -50,7 +50,7 @@ deny_message_points_to_design_md() {
 }
 
 run_case allows_code_with_ears_criterion_in_design_md
-run_case allows_code_with_legacy_requirements_md
+run_case denies_code_when_the_only_spec_is_requirements_md
 run_case denies_code_when_criteria_only_in_plan_md
 run_case deny_message_points_to_design_md
 denies_code_when_the_only_criterion_is_in_a_code_fence() {

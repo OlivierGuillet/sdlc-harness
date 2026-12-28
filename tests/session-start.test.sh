@@ -53,6 +53,7 @@ workflow_has_no_cc_sdd_commands() {
   local ctx; ctx="$(context "$p")"
   ! printf '%s' "$ctx" | grep -qF '/kiro-' || fail "workflow mentions /kiro- commands"
   ! printf '%s' "$ctx" | grep -qF 'npx cc-sdd' || fail "workflow mentions npx cc-sdd"
+  ! printf '%s' "$ctx" | grep -qiE 'cc-sdd|kiro|legacy|requirements\.md|tasks\.md' || fail "context mentions a removed name: $(printf '%s' "$ctx" | grep -iE 'cc-sdd|kiro|legacy|requirements\.md|tasks\.md')"
 }
 
 workflow_requires_adr_at_end_of_brainstorming() {
@@ -62,27 +63,8 @@ workflow_requires_adr_at_end_of_brainstorming() {
     || fail "workflow does not ask for ADRs at the end of brainstorming"
 }
 
-workflow_routes_legacy_tasks_to_writing_plans() {
-  local p; p="$(new_project)"
-  touch "$p/.harness"
-  context "$p" | grep -F 'tasks.md' | grep -qF 'writing-plans' \
-    || fail "workflow does not route legacy tasks.md to writing-plans"
-}
 
-no_warning_about_missing_cc_sdd() {
-  local p ctx; p="$(new_project)"
-  touch "$p/.harness"
-  ctx="$(context "$p")"
-  [ -n "$ctx" ] || fail "hook produced no context"
-  ! printf '%s' "$ctx" | grep -qF 'cc-sdd skills are not installed' || fail "unexpected cc-sdd warning"
-}
 
-warns_when_marked_claude_md_is_outdated() {
-  local p ctx; p="$(new_project)"
-  touch "$p/.harness"; printf '%s\n# Project\nRun /kiro-spec-init first.\n' "$MARKER" > "$p/CLAUDE.md"
-  ctx="$(context "$p")"
-  printf '%s' "$ctx" | grep 'install-claude-md.sh' | grep -qi 'older harness version' || fail "no outdated warning: $ctx"
-}
 
 silent_about_the_current_template() {
   local p ctx; p="$(new_project)"
@@ -104,7 +86,7 @@ MD
   context "$p" | grep -qF 'login (2 criteria)' || fail "criteria not counted from design.md"
 }
 
-counts_legacy_from_requirements_md_only() {
+counts_design_md_only() {
   local p; p="$(new_project)"
   touch "$p/.harness"; mkdir -p "$p/docs/specs/login"
   cat > "$p/docs/specs/login/requirements.md" <<'MD'
@@ -117,7 +99,17 @@ MD
 #### Acceptance Criteria
 1. When g, the system shall h.
 MD
-  context "$p" | grep -qF '(3 criteria)' || fail "legacy count not taken from requirements.md only"
+  context "$p" | grep -qF 'login (1 criteria)' || fail "count not taken from design.md only"
+}
+
+counts_nothing_from_requirements_md() {
+  local p; p="$(new_project)"
+  touch "$p/.harness"; mkdir -p "$p/docs/specs/login"
+  cat > "$p/docs/specs/login/requirements.md" <<'MD'
+#### Acceptance Criteria
+1. When a, the system shall b.
+MD
+  context "$p" | grep -qF 'login (0 criteria)' || fail "requirements.md was counted"
 }
 
 warns_when_new_design_exists_without_adr() {
@@ -152,11 +144,13 @@ blocking_rules_list_main_session_and_main_branch() {
   printf '%s' "$ctx" | grep -qF 'main or master' || fail "blocking rules do not mention main or master"
 }
 
-warns_when_roadmap_exists_without_adr() {
+silent_about_adrs_with_only_a_roadmap_or_a_brief() {
   local p; p="$(new_project)"
-  touch "$p/.harness"; mkdir -p "$p/docs/steering" "$p/docs/adr"
+  touch "$p/.harness"; mkdir -p "$p/docs/steering" "$p/docs/specs/login" "$p/docs/adr"
   echo "# Roadmap" > "$p/docs/steering/roadmap.md"
-  context "$p" | grep -qF "$ADR_WARNING" || fail "no warning about missing ADRs"
+  echo "# Brief" > "$p/docs/specs/login/brief.md"
+  context "$p" | grep -qF "$ADR_WARNING" && fail "unexpected ADR warning"
+  return 0
 }
 
 warns_when_design_exists_without_adr() {
@@ -168,8 +162,8 @@ warns_when_design_exists_without_adr() {
 
 silent_about_adrs_when_one_exists() {
   local p; p="$(new_project)"
-  touch "$p/.harness"; mkdir -p "$p/docs/steering" "$p/docs/adr"
-  echo "# Roadmap" > "$p/docs/steering/roadmap.md"
+  touch "$p/.harness"; mkdir -p "$p/docs/specs/login" "$p/docs/adr"
+  echo "# Design" > "$p/docs/specs/login/design.md"
   echo "# ADR" > "$p/docs/adr/0001-native-only.md"
   local ctx; ctx="$(context "$p")"
   [ -n "$ctx" ] || fail "hook produced no context"
@@ -187,21 +181,19 @@ silent_about_adrs_before_any_decision_document() {
 run_case workflow_names_spec_paths
 run_case workflow_has_no_cc_sdd_commands
 run_case workflow_requires_adr_at_end_of_brainstorming
-run_case workflow_routes_legacy_tasks_to_writing_plans
-run_case no_warning_about_missing_cc_sdd
 run_case counts_criteria_from_design_md
-run_case counts_legacy_from_requirements_md_only
+run_case counts_design_md_only
+run_case counts_nothing_from_requirements_md
 run_case warns_when_new_design_exists_without_adr
 run_case silent_about_superpowers_dir
 run_case workflow_names_subagent_execution
 run_case blocking_rules_list_main_session_and_main_branch
-run_case warns_when_roadmap_exists_without_adr
+run_case silent_about_adrs_with_only_a_roadmap_or_a_brief
 run_case warns_when_design_exists_without_adr
 run_case silent_about_adrs_when_one_exists
 run_case silent_about_adrs_before_any_decision_document
 run_case warns_when_claude_md_lacks_marker
 run_case warns_when_claude_md_missing
-run_case warns_when_marked_claude_md_is_outdated
 run_case silent_about_the_current_template
 run_case silent_about_claude_md_when_marker_present
 run_case silent_without_harness_marker

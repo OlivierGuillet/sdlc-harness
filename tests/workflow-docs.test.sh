@@ -114,10 +114,15 @@ feature_branch_commits_project_template() { feature_branch_commits templates/pro
 
 # The skills and plugin metadata no longer depend on cc-sdd.
 ears_skill_has_no_cc_sdd() {
-  ! grep -qiE 'cc-sdd|kiro' "$REPO/plugins/harness-sdlc/skills/ears-spec/SKILL.md" || fail "ears-spec skill still names cc-sdd or kiro"
+  ! grep -qiE 'cc-sdd|kiro|legacy|requirements\.md' "$REPO/plugins/harness-sdlc/skills/ears-spec/SKILL.md" || fail "ears-spec skill still names cc-sdd, kiro, legacy or requirements.md"
 }
 ears_skill_names_design_md() {
   grep -qF 'docs/specs/<feature>/design.md' "$REPO/plugins/harness-sdlc/skills/ears-spec/SKILL.md" || fail "ears-spec skill does not name design.md"
+}
+adr_template_names_design_md() {
+  local t="$REPO/plugins/harness-sdlc/skills/adr/template.md"
+  grep -qF 'docs/specs/<feature>/design.md' "$t" || fail "adr template does not name design.md"
+  ! grep -qF 'requirements.md' "$t" || fail "adr template still names requirements.md"
 }
 adr_skill_triggers_at_end_of_brainstorming() {
   grep -qF 'end of brainstorming' "$REPO/plugins/harness-sdlc/skills/adr/SKILL.md" || fail "adr skill has no end-of-brainstorming trigger"
@@ -125,7 +130,7 @@ adr_skill_triggers_at_end_of_brainstorming() {
 plugin_json_has_no_cc_sdd() {
   local j="$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json"
   ! grep -qF 'cc-sdd' "$j" || fail "plugin.json still names cc-sdd"
-  [ "$(jq -r .version "$j")" = "0.4.1" ] || fail "plugin.json version is not 0.4.1"
+  [ "$(jq -r .version "$j")" = "0.5.0" ] || fail "plugin.json version is not 0.5.0"
 }
 
 run_case readme_limits_brainstorming
@@ -157,6 +162,7 @@ run_case feature_branch_commits_global_rules
 run_case feature_branch_commits_project_template
 run_case ears_skill_has_no_cc_sdd
 run_case ears_skill_names_design_md
+run_case adr_template_names_design_md
 run_case adr_skill_triggers_at_end_of_brainstorming
 run_case plugin_json_has_no_cc_sdd
 finish
