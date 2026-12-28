@@ -10,7 +10,11 @@ if [ -d "$ROOT/docs/specs" ]; then
     [ -d "$d" ] || continue
     f="$(basename "$d")"
     n=0
-    [ -f "$d/requirements.md" ] && n="$(spec_criteria "$d/requirements.md" | wc -l | tr -d ' ')"
+    if [ -f "$d/requirements.md" ]; then
+      n="$(spec_criteria "$d/requirements.md" | wc -l | tr -d ' ')"
+    elif [ -f "$d/design.md" ]; then
+      n="$(spec_criteria "$d/design.md" | wc -l | tr -d ' ')"
+    fi
     list="${list}${list:+, }${f} (${n} criteria)"
   done
   [ -n "$list" ] && specs="$list"
@@ -30,20 +34,18 @@ if [ "$decision_docs" -eq 0 ] && [ -d "$ROOT/docs/specs" ]; then
   [ -n "$(find "$ROOT/docs/specs" -mindepth 2 -maxdepth 2 \( -name brief.md -o -name design.md \) -print -quit)" ] && decision_docs=1
 fi
 [ "$decision_docs" -eq 1 ] && [ "$adrs" = "none yet" ] && warnings="${warnings}
-- Discovery or design documents exist but docs/adr/ has no ADR records: read docs/steering/roadmap.md and the brief.md and design.md files under docs/specs/, then propose one ADR per choice made between real alternatives (adr skill)."
-[ -d "$ROOT/.claude/skills/kiro-spec-init" ] || warnings="${warnings}
-- cc-sdd skills are not installed in this project: run \`npx cc-sdd@latest --claude-skills --kiro-dir docs\`."
+- Design documents exist but docs/adr/ has no ADR records: read the design.md files under docs/specs/ (and docs/steering/roadmap.md or brief.md files when present), then propose one ADR per choice made between real alternatives (adr skill)."
 grep -qF -- '<!-- harness-sdlc:project-claude-md -->' "$ROOT/CLAUDE.md" 2>/dev/null || warnings="${warnings}
-- CLAUDE.md is missing or was not written by the harness (cc-sdd may have rewritten it): tell the user to run \`templates/install-claude-md.sh\` from their sdlc-harness clone on this project. Until then, the harness workflow above overrides what CLAUDE.md says about /kiro-impl and implementation."
+- CLAUDE.md is missing or was not written by the harness: tell the user to run \`templates/install-claude-md.sh\` from their sdlc-harness clone on this project."
 
 ctx="This project uses the SDLC harness (.harness marker present). Guardrail hooks are active.
 Workflow:
-1. Specs with cc-sdd: /kiro-steering, /kiro-discovery, /kiro-spec-init, /kiro-spec-requirements, design, tasks, /kiro-validate-*. Specs live in docs/specs/<feature>/. Do NOT use /kiro-impl or /kiro-spec-batch.
-2. Acceptance criteria must be EARS (ears-spec skill); IDs are REQ-<feature>-<N>.<M>.
-   UI design, for a feature with a user interface: after its requirements are approved and before /kiro-spec-design, the screens are designed and kept (or linked) in docs/specs/<feature>/ui/, then referenced from design.md.
-3. Architecture or dependency change: write an ADR in docs/adr/ (adr skill). Also after /kiro-discovery and after each /kiro-spec-design: one ADR per choice made between real alternatives, before ending the turn. cc-sdd never writes ADRs itself.
-4. Execution with superpowers: writing-plans (fed by docs/specs/<feature>/tasks.md), test-driven-development (one failing test per REQ ID first), subagent-driven-development (implementer and reviewer subagents; the main session does not write code), requesting-code-review, verification-before-completion.
-   Use brainstorming only for work not covered by a cc-sdd spec (tooling, refactoring, a small change, a design question the spec leaves open). A feature with approved requirements.md and design.md goes straight from tasks.md to writing-plans.
+1. Specs with superpowers brainstorming: it writes docs/specs/<feature>/design.md. Its \`## Requirements\` section comes first, in EARS (ears-spec skill), with IDs REQ-<feature>-<N>.<M>, and is approved before the rest of the design. Never write documents under docs/superpowers/.
+2. UI design, for a feature with a user interface: after the requirements section is approved, the screens are designed and kept (or linked) in docs/specs/<feature>/ui/, then referenced from design.md.
+3. Architecture or dependency change: write an ADR in docs/adr/ (adr skill). Also at the end of brainstorming: one ADR per choice made between real alternatives, before writing-plans and before ending the turn.
+4. Planning: writing-plans writes docs/specs/<feature>/plan.md.
+5. Execution with superpowers: test-driven-development (one failing test per REQ ID first), subagent-driven-development (implementer and reviewer subagents; the main session does not write code), requesting-code-review, verification-before-completion.
+   Legacy route: a feature with requirements.md and an approved tasks.md goes from tasks.md to writing-plans, without a new brainstorming.
 Blocking rules: no code edit without superpowers enabled and an EARS spec in docs/specs; code edits from the main session are refused; commits on main or master are refused; malformed EARS criteria are rejected; a turn cannot end with manifest changes and no ADR.
 Current specs: ${specs}
 Current ADRs: ${adrs}${warnings:+
