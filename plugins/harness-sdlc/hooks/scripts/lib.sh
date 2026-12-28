@@ -153,3 +153,34 @@ deny_tool() { # deny_tool <reason>
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
+
+# Physical absolute path of an existing directory; prints nothing and returns 1 otherwise.
+real_dir() { # real_dir <dir>
+  [ -d "$1" ] || return 1
+  (cd "$1" 2>/dev/null && pwd -P) || return 1
+}
+
+# Physical root of the checkout that holds <dir>: its git top level when that
+# equals the physical project root or lies inside it, otherwise the project root.
+checkout_root() { # checkout_root <dir>
+  local proot top
+  proot="$(real_dir "$ROOT")" || return 1
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  case "$top" in
+    "$proot"|"$proot"/*) printf '%s' "$top" ;;
+    *) printf '%s' "$proot" ;;
+  esac
+}
+
+# Status 0 when <checkout>/scripts/check.sh is a regular, executable file.
+check_script() { # check_script <checkout>
+  [ -f "$1/scripts/check.sh" ] && [ -x "$1/scripts/check.sh" ]
+}
+
+# Copy the last <n> characters of standard input to standard output.
+tail_chars() { # tail_chars <n>
+  local s len
+  s="$(cat)"
+  len=${#s}
+  if [ "$len" -le "$1" ]; then printf '%s' "$s"; else printf '%s' "${s:$((len - $1))}"; fi
+}
