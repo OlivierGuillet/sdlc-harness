@@ -90,9 +90,23 @@ is_ears() {
   printf '%s' "$s" | grep -Eiq '^(when|while|if|where|the)[[:space:],].*[[:space:]]shall([[:space:]]|$|[,.;:])'
 }
 
+# True when the project-relative path is a spec file: docs/specs/<feature>/design.md
+# or docs/specs/<feature>/requirements.md (legacy), one directory level only.
+is_spec_file() { # is_spec_file <rel-path>
+  case "$1" in
+    docs/specs/*/*/*) return 1 ;;
+    docs/specs/*/design.md|docs/specs/*/requirements.md) return 0 ;;
+  esac
+  return 1
+}
+
+# Print the absolute path of every existing spec file (see is_spec_file).
 spec_files() {
-  [ -d "$ROOT/docs/specs" ] || return 0
-  find "$ROOT/docs/specs" -type f -name '*.md' 2>/dev/null
+  local f
+  for f in "$ROOT"/docs/specs/*/design.md "$ROOT"/docs/specs/*/requirements.md; do
+    [ -f "$f" ] && printf '%s\n' "$f"
+  done
+  return 0
 }
 
 deny_tool() { # deny_tool <reason>

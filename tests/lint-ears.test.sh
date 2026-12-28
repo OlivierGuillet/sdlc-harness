@@ -76,4 +76,32 @@ run_case accepts_a_criterion_with_a_struck_word
 run_case accepts_a_struck_first_word
 run_case accepts_two_struck_words
 run_case checks_explicit_req_lines_too
+
+lint_file() { # lint_file <rel path> <content line>: writes the file, runs the hook; prints stderr, returns its status
+  local p; p="$(new_harness_project)"
+  mkdir -p "$p/$(dirname "$1")"
+  printf '#### Acceptance Criteria\n\n%s\n' "$2" > "$p/$1"
+  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$p/$1" \
+    | CLAUDE_PROJECT_DIR="$p" "$HOOK" 2>&1 >/dev/null
+}
+
+checks_criteria_in_design_md() {
+  local rc=0
+  lint_file docs/specs/x/design.md "1. Login works." >/dev/null || rc=$?
+  [ "$rc" = 2 ] || fail "exit $rc, expected 2"
+}
+
+ignores_req_lines_in_plan_md() {
+  local out
+  out="$(lint_file docs/specs/x/plan.md "- [REQ-x-1.1] add the test")" || fail "exit $?"
+  [ -z "$out" ] || fail "unexpected output: $out"
+}
+
+ignores_nested_ui_design_md() {
+  lint_file docs/specs/x/ui/design.md "1. Login works." >/dev/null || fail "nested ui/design.md was linted"
+}
+
+run_case checks_criteria_in_design_md
+run_case ignores_req_lines_in_plan_md
+run_case ignores_nested_ui_design_md
 finish

@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# PostToolUse (blocking feedback): after a spec file under docs/specs/ is
-# written, every acceptance criterion must be a valid EARS sentence.
+# PostToolUse (blocking feedback): after a spec file (docs/specs/<feature>/design.md or
+# requirements.md) is written, every acceptance criterion must be a valid EARS sentence.
 . "$(dirname "$0")/lib.sh"
 
 rel="$(target_rel_path)"
-case "$rel" in
-  docs/specs/*.md) ;;
-  *) exit 0 ;;
-esac
+is_spec_file "$rel" || exit 0
 file="$ROOT/$rel"
 [ -f "$file" ] || exit 0
 

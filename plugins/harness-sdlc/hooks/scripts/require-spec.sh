@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse (blocking): refuse code edits until docs/specs holds at least one
-# valid EARS acceptance criterion.
+# valid EARS acceptance criterion in a spec file (docs/specs/<feature>/design.md,
+# or requirements.md in legacy projects).
 . "$(dirname "$0")/lib.sh"
 
 rel="$(target_rel_path)"
@@ -12,4 +13,4 @@ while IFS= read -r f; do
   done < <(spec_criteria "$f")
 done < <(spec_files)
 
-deny_tool "harness: no EARS requirement found in docs/specs/. Write the spec first with cc-sdd (/kiro-spec-init then /kiro-spec-requirements, installed with 'npx cc-sdd@latest --claude-skills --kiro-dir docs'), following the ears-spec skill, before editing ${rel}. Tests count as code: TDD starts from the requirement IDs."
+deny_tool "harness: no EARS requirement found in docs/specs/. Write the feature's requirements first, during brainstorming, in docs/specs/<feature>/design.md (## Requirements, following the ears-spec skill), before editing ${rel}. Tests count as code: TDD starts from the requirement IDs."
