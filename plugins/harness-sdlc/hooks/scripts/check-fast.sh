@@ -12,7 +12,7 @@ check_script "$checkout" || exit 0
 
 limit="${HARNESS_CHECK_FAST_TIMEOUT:-}"
 case "$limit" in ''|0*|*[!0-9]*) limit=540 ;; esac
-scratch=""   # private directory of this run: index, output, timeout flag
+scratch=""   # private directory of this run: index, objects, output, timeout flag
 check_pid="" # set while the check runs
 timer_pid="" # set while the timer runs
 
@@ -44,18 +44,27 @@ trap 'exit 143' TERM
 
 # Print the tree hash of the checkout, without the worktrees inside it. Fails
 # when git cannot read the content or holds no file of the checkout.
-# Works on a copy of the index in $scratch, so the real one is never touched.
+# Works on a copy of the index, and writes the objects it creates, in $scratch:
+# neither the real index nor the object database of the repository is touched.
+# Call it in a command substitution: it changes the environment.
 fingerprint() { # fingerprint <git dir> <path of the checkout in the repository, "" or "dir/">
-  local index="$scratch/index" status=0
+  local index="$scratch/index" status=0 objects
   # No index before the first "git add": git creates the copy. -p keeps the
   # date, by which git notices an edit made in the second the index was written.
   if [ -f "$1/index" ]; then cp -p "$1/index" "$index" 2>/dev/null || return 1; fi
+  objects="$(git -C "$checkout" rev-parse --git-path objects 2>/dev/null)" || return 1
+  case "$objects" in /*) ;; *) objects="$checkout/$objects" ;; esac
+  # A quoted path may hold the ":" that separates two paths.
+  objects="\"$(printf '%s' "$objects" | sed 's/["\\]/\\&/g')\""
+  mkdir "$scratch/objects" 2>/dev/null || return 1
+  export GIT_INDEX_FILE="$index" GIT_OBJECT_DIRECTORY="$scratch/objects"
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects${GIT_ALTERNATE_OBJECT_DIRECTORIES:+:$GIT_ALTERNATE_OBJECT_DIRECTORIES}"
   # Status 1 only says that git also ignores an excluded path; the index is
   # complete. Real failures, with --no-ignore-errors, end with 128.
-  GIT_INDEX_FILE="$index" git -C "$checkout" add -A --no-ignore-errors \
+  git -C "$checkout" add -A --no-ignore-errors \
     -- . ':(exclude).claude/worktrees' ':(exclude).worktrees' >/dev/null 2>&1 || status=$?
   [ "$status" -le 1 ] || return 1
-  GIT_INDEX_FILE="$index" git -C "$checkout" write-tree --prefix="$2" 2>/dev/null
+  git -C "$checkout" write-tree --prefix="$2" 2>/dev/null
 }
 
 content=""
@@ -67,7 +76,7 @@ if git_dir="$(git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" \
   # Only a hook killed with SIGKILL leaves its scratch directory behind.
   find "$state_dir" -maxdepth 1 -name 'check-fast.tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   content="$(fingerprint "$git_dir" "$prefix")" || content=""
-  rm -f "$scratch/index"
+  rm -rf "$scratch/index" "$scratch/objects"
 fi
 
 if [ -n "$content" ]; then

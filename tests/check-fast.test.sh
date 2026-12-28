@@ -255,6 +255,44 @@ REQ_quality_hooks_3_5_keeps_state_and_log_out_of_git_status() {
   assert_only_state_and_log "$p"
 }
 
+assert_stores_nothing() { # assert_stores_nothing <project> <checkout>: a run leaves the object database as it was
+  local before; echo "a secret" > "$2/new.txt"
+  before="$(git -C "$2" count-objects -v)"
+  run_hook "$1" "$2"; assert_silent; assert_calls 1
+  [ "$(git -C "$2" count-objects -v)" = "$before" ] || fail "was: $before, is now: $(git -C "$2" count-objects -v)"
+  assert_only_state_and_log "$2"
+  run_hook "$1" "$2"; assert_calls 1 "nothing changed"
+}
+
+REQ_quality_hooks_3_5_stores_no_object_in_the_repository() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p; p="$(repo_with_check)"; commit_all "$p" "add the check"
+  assert_stores_nothing "$p" "$p"
+}
+
+REQ_quality_hooks_3_5_stores_no_object_from_a_worktree() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p w; p="$(repo_with_check)"; commit_all "$p" "add the check"
+  w="$p/.claude/worktrees/w1"; git -C "$p" worktree add -q "$w" -b w1
+  assert_stores_nothing "$p" "$w"
+}
+
+# The objects directory goes through a variable that separates paths with ":".
+REQ_quality_hooks_3_5_reads_a_repository_with_special_characters_in_its_path() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p; p="$(new_project)/a:b \"c\" \\d"; mkdir "$p"; touch "$p/.harness"; git_repo "$p"; fake_check "$p"
+  commit_all "$p" "add the check"
+  assert_stores_nothing "$p" "$p"
+}
+
+REQ_quality_hooks_3_5_keeps_the_object_directories_of_the_environment() {
+  export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
+  local p other; p="$(repo_with_check)"; commit_all "$p" "add the check"
+  other="$TMP_ROOT/objects.$RANDOM$RANDOM"; mv "$p/.git/objects" "$other"; mkdir "$p/.git/objects"
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES="$other"
+  assert_stores_nothing "$p" "$p"
+}
+
 REQ_quality_hooks_3_5_survives_the_leftovers_of_a_killed_run() {
   export CHECK_LOG="$TMP_ROOT/log.$RANDOM$RANDOM"
   local p bin; p="$(repo_with_check)"; bin="$TMP_ROOT/bin.$RANDOM$RANDOM"; mkdir "$bin"
@@ -481,6 +519,10 @@ run_case REQ_quality_hooks_3_4_ignores_changes_outside_the_project
 run_case REQ_quality_hooks_3_4_ignores_worktrees_inside_the_project
 run_case REQ_quality_hooks_3_5_leaves_the_index_alone
 run_case REQ_quality_hooks_3_5_keeps_state_and_log_out_of_git_status
+run_case REQ_quality_hooks_3_5_stores_no_object_in_the_repository
+run_case REQ_quality_hooks_3_5_stores_no_object_from_a_worktree
+run_case REQ_quality_hooks_3_5_reads_a_repository_with_special_characters_in_its_path
+run_case REQ_quality_hooks_3_5_keeps_the_object_directories_of_the_environment
 run_case REQ_quality_hooks_3_5_survives_the_leftovers_of_a_killed_run
 run_case REQ_quality_hooks_3_6_checks_the_worktree_of_the_session
 run_case REQ_quality_hooks_3_6_never_checks_a_nested_repository
