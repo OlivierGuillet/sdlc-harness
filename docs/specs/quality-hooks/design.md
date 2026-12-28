@@ -1,6 +1,7 @@
 # Quality hooks, Android setup and GitHub marketplace
 
-Status: requirements and design approved on 2026-12-28. Not implemented yet.
+Status: requirements and design approved on 2026-12-28. Implemented on
+2026-12-29 (harness 0.6.0), not released yet.
 
 This is step 1 of four. Steps 2 to 4 (Copier template for Android, then iOS,
 then Sonar, MobSF and DAST) each get their own design and plan.
@@ -171,8 +172,8 @@ Claude Code 2.1.352 on this machine:
   `version`, they follow every commit. Auto-update is off by default for
   marketplaces other than Anthropic's.
 - "A declared marketplace whose source changed in settings: Claude Code
-  re-fetches it from the new source." Removing a marketplace uninstalls its
-  plugins.
+  re-fetches it from the new source." This is not what was measured, see below.
+  Removing a marketplace uninstalls its plugins.
 - `claude plugin update <plugin>` acts on the most specific scope where the
   plugin is installed for the current project. On this machine the plugin is
   installed once at user scope and at project scope in two projects.
@@ -183,9 +184,18 @@ Measured on this machine, in a throwaway session: a `PostToolUse` hook rewrote
 a file after `Write`, and the `Edit` that followed, with no `Read` in between,
 applied without error. A formatter in the hook does not cost Claude a re-read.
 
-Not documented, to be checked by hand (see Checks): whether the settings
-change alone moves this machine's existing `harness` marketplace from the
-folder to GitHub.
+Not documented, measured on 2026-12-29 in a throwaway configuration directory,
+for a machine whose `harness` marketplace is a folder:
+
+- The settings change alone does not move it. After `install.sh`,
+  `claude plugin marketplace update harness` and
+  `claude plugin update harness-sdlc@harness` still read the folder.
+- `claude plugin marketplace add OlivierGuillet/sdlc-harness` repoints it to
+  GitHub and keeps its plugins installed. `claude plugin update
+  harness-sdlc@harness` then installs the version on the default branch there,
+  even when it is older than the installed one.
+- The same `marketplace add` succeeds on a new machine, where the settings
+  already declare the marketplace.
 
 From this repository:
 
@@ -282,13 +292,20 @@ project can write its own script.
 
 ### Plugin (version 0.6.0)
 
-`hooks/scripts/lib.sh` gains two helpers:
+`hooks/scripts/lib.sh` gains three helpers:
 
-- `checkout_root <path>`: the git top level that contains the path when it is
-  the project root or lies inside it, otherwise the project root. It replaces
-  nothing in the existing path classification.
+- `checkout_root <path>`: the git top level that contains the path when it lies
+  inside the project and shares the git common directory of the project root,
+  that is when it is a worktree of the project's own repository. Otherwise the
+  project root: a repository nested in the project (vendored code, a submodule)
+  is not a checkout, and its `scripts/check.sh` is never run. The project root
+  is also used when it is not in a git repository. It replaces nothing in the
+  existing path classification.
 - `check_script <checkout>`: succeeds when `<checkout>/scripts/check.sh` is a
   regular executable file.
+- `harness_state_dir <dir>`: where the hooks keep their files,
+  `<git dir>/harness/`, or `<git dir>/harness/<path>/` for a project in the
+  subdirectory `<path>` of its repository.
 
 `hooks/scripts/format-file.sh`, `PostToolUse` on `Write|Edit|MultiEdit`,
 timeout 120 seconds:
@@ -312,7 +329,13 @@ seconds:
    git does not ignore. Ignored files (build output) do not count, and a
    commit that changes no file does not change the fingerprint. The worktrees
    inside the project (`.claude/worktrees/`, `.worktrees/`) are checkouts of
-   their own and do not count either. When the fingerprint cannot be computed,
+   their own and do not count either. Computing it leaves the index
+   and the object database of the repository as they were: git works on a copy
+   of the index and puts the objects it creates in a temporary directory
+   (`GIT_OBJECT_DIRECTORY`, with the repository's own objects as an alternate),
+   both removed right after. The content of an
+   untracked file, a large one or a `.env` that git does not ignore, therefore
+   never stays in the object database. When the fingerprint cannot be computed,
    the hook behaves as outside a git repository.
 3. If the fingerprint equals the recorded one, exit 0.
 4. Run `scripts/check.sh fast` from the checkout root, writing its whole output
@@ -320,12 +343,15 @@ seconds:
 5. Status 0: exit 0, no output. Otherwise print
    `{"decision": "block", "reason": …}` and exit 0. The reason names the
    command and its status, holds the last 8,000 characters of the log, gives
-   the path of the log, and asks to fix the failures or to tell the user why
-   they cannot be fixed now.
+   the path of the log, and asks to fix the failures (in the main session, by
+   dispatching a subagent for code changes, since `require-subagent.sh` refuses
+   them there) or to tell the user why they cannot be fixed now.
 
 Record and log are `harness/check-fast.state` and `harness/check-fast.log`
 under the git directory of the checkout (`git rev-parse --absolute-git-dir`),
-so each worktree has its own.
+so each worktree has its own. For a project in a subdirectory of its
+repository they are in `harness/<path>/`, so projects that share a repository
+do not share them.
 
 Outside a git repository there is no fingerprint: the hook runs the check at
 every end of turn, and exits 0 without running it when `stop_hook_active` is
@@ -340,9 +366,24 @@ stops the check and its child processes, records the fingerprint, and prints
 `{"systemMessage": …}` naming the limit and the log. It does not block: Claude
 cannot fix a slow check, and the pre-push hook and CI still run it in full.
 
+ADR guard beside the fast check. `stop_hook_active` is true whichever `Stop`
+hook blocked, so a failed fast check would switch `require-adr.sh` off for the
+rest of the turn. When it blocks, `require-adr.sh` now records the changed
+manifests in `require-adr.state`, in the state directory of the project. When
+`stop_hook_active` is true, it lets the turn end only if that record equals the
+current list; when it is false, it evaluates as before. It removes the record
+when it has nothing to block. Alone, it still blocks once per turn, unless
+the list of manifests changes after its block. If the record
+cannot be written, it never blocks while `stop_hook_active` is true, as before.
+
 `hooks/hooks.json` gets the three entries. `session-start.sh` adds the warning
-of criterion 4.9 and, when the project root has a check script, one line
-telling Claude that `scripts/check.sh fast` is the way to run lint and tests.
+of criterion 4.9. When the clone already uses other hooks (another
+`core.hooksPath`, or active hooks in the repository's `hooks` directory), the
+warning says which ones, that the command would turn them off, and that they
+can call `.githooks/pre-push` instead. A `core.hooksPath` that resolves to the
+project's `.githooks` directory gives no warning. When the project
+root has a check script, it also adds one line telling Claude that
+`scripts/check.sh fast` is the way to run lint and tests.
 
 Two runs of the fast check may overlap when parallel subagents share one
 checkout. This is accepted: both report on the content they saw.
@@ -358,8 +399,8 @@ it does not look at the `.harness` marker.
 `main` then moves on the remote through pull requests merged on GitHub. The
 rules in `dotfiles/CLAUDE.md` and `templates/project.CLAUDE.md` say so, and
 add: Claude never passes `--no-verify` to `git push` unless the owner asks for
-that bypass in so many words; asked to push `main`, it reports the refusal and
-proposes a pull request. No plugin hook enforces this: `protect-main.sh` is
+that bypass in so many words; when a push of `main` is refused, it reports the
+refusal and proposes a pull request. No plugin hook enforces this: `protect-main.sh` is
 left as it is.
 
 For each line git gives it (`<local ref> <local sha> <remote ref> <remote sha>`):
@@ -452,9 +493,10 @@ code they cover.
 | `check-fast.test.sh` | 3.1 to 3.9 | same, in real git repositories and worktrees; 3.9 with `HARNESS_CHECK_FAST_TIMEOUT` set to a few seconds |
 | `pre-push.test.sh` | 4.1 to 4.4 | real `git push` to a local bare repository |
 | `git-hooks-setup.test.sh` | 4.5 to 4.8, 4.10 | the three setup scripts |
+| `require-adr.test.sh` | 3.2 | the ADR guard alone, and beside a fast check that blocks |
 | `session-start.test.sh` | 4.9 | added cases |
 | `marketplace.test.sh` | 5.1 to 5.4 | `install.sh` run from a copy of `dotfiles/` with `CLAUDE_CONFIG_DIR` in a temporary directory, so that neither this clone nor `~/.claude` is touched |
-| `layering.test.sh` | 6.1 | `grep` over `plugins/` and `dotfiles/` |
+| `layering.test.sh` | 6.1 | `git grep` over `plugins/` and `dotfiles/` |
 
 ## Checks
 
@@ -476,31 +518,36 @@ Before the merge:
 The order matters: once a machine reads the plugin from GitHub, it gets what
 is on the default branch there, not what is in the clone.
 
-1. Merge to `main` and push, when the owner asks.
-2. On this machine: `dotfiles/install.sh`, restart Claude Code, then
-   `claude plugin marketplace update harness` and
-   `claude plugin update harness-sdlc@harness`. `claude plugin marketplace
-   list` must show the GitHub source and `claude plugin list` version 0.6.0
-   read from the plugin cache.
-3. In each project where the plugin is installed at project scope, run
-   `claude plugin update harness-sdlc@harness` from that project.
-4. If step 2 leaves the folder source in place: `claude plugin marketplace
-   remove harness`, `claude plugin marketplace add OlivierGuillet/sdlc-harness`,
-   then `claude plugin install harness-sdlc@harness`, at user scope and with
-   `--scope project` in each project of step 3, because removing a marketplace
-   uninstalls its plugins.
+1. Merge to `main` and push, when the owner asks. Before that, step 2 would be
+   a downgrade.
+2. On this machine: `dotfiles/install.sh`, then `claude plugin marketplace add
+   OlivierGuillet/sdlc-harness`, which repoints the folder marketplace and keeps
+   the plugins, then `claude plugin update harness-sdlc@harness`.
+3. Run `claude plugin update harness-sdlc@harness` again from each project where
+   the plugin is installed at project scope, then restart Claude Code.
+   `claude plugin marketplace list` must show the GitHub source and
+   `claude plugin list` version 0.6.0 read from the plugin cache.
+4. On a new machine: `dotfiles/install.sh`, the same `marketplace add`, then
+   `claude plugin install harness-sdlc@harness` and
+   `claude plugin install superpowers@claude-plugins-official`.
 5. Optional, per existing project: run its setup script again to get the
    pre-push hook and the marketplace declaration.
 
-From then on a change ships with a version bump, a push, and the two update
-commands. Work in progress is tried with `claude --plugin-dir
+A project that already has an executable `scripts/check.sh` with another
+meaning will see it called with `format` after each edit and with `fast` at the
+end of each turn. Rename that script, or make it follow the contract, before
+you add or update the harness.
+
+From then on a change ships with a version bump, a push,
+`claude plugin marketplace update harness` and
+`claude plugin update harness-sdlc@harness`. Work in progress is tried with `claude --plugin-dir
 plugins/harness-sdlc`.
 
 ## Going back
 
-Before the merge nothing has changed for the projects. After it, restoring the
-`directory` source in `dotfiles/settings.json` and running `install.sh` again
-puts this machine back on the clone. The new hooks do nothing in a project
+Before the merge nothing has changed for the projects. After it,
+`claude plugin marketplace add <path of the clone>` puts this machine back on
+the clone. The new hooks do nothing in a project
 without a check script, and the pre-push hook is removed per project by
 deleting `.githooks/pre-push`.
 
