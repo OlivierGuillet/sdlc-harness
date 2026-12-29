@@ -67,7 +67,7 @@ REQ_android_template_7_1_scans_the_commits_the_remote_does_not_have() {
   [ "$(scans)" = 2 ] || fail "log: $(cat "$CHECK_LOG")"
   local branch line
   for branch in feat/x feat/y; do
-    line="$(grep -F "|--log-opts=$(sha $branch) --not --remotes=origin|" "$CHECK_LOG")" || fail "$branch: $(cat "$CHECK_LOG")"
+    line="$(grep -F "|--log-opts=--no-textconv $(sha $branch) --not --remotes=origin|" "$CHECK_LOG")" || fail "$branch: $(cat "$CHECK_LOG")"
     case "$line" in *'|--redact|'*) ;; *) fail "not redacted: $line" ;; esac
     case "$line" in *'|--exit-code|42|'*) ;; *) fail "exit code: $line" ;; esac
     case "$line" in *"|$(real "$P")|GIT_DIR=unset") ;; *) fail "repository: $line" ;; esac
@@ -118,13 +118,14 @@ REQ_android_template_7_1_a_remote_name_adds_no_option() {
     git -C "$P" config "remote.$name.url" "$R"
     push "$name" "main:feat/$RANDOM$RANDOM"
     assert_accepted
-    grep -qF "|--log-opts=$(sha main)|" "$CHECK_LOG" || fail "$name: $(cat "$CHECK_LOG")"
+    grep -qF "|--log-opts=--no-textconv $(sha main)|" "$CHECK_LOG" || fail "$name: $(cat "$CHECK_LOG")"
   done
 }
 
 REQ_android_template_7_1_finds_a_secret_whatever_the_git_configuration() { # real
   local setting
-  for setting in color.ui=always color.diff=always log.showRoot=false format.pretty=oneline; do
+  for setting in color.ui=always color.diff=always log.showRoot=false format.pretty=oneline \
+    log.date=relative log.abbrevCommit=true; do
     new_pair
     # The secret is in the first commit of the repository, which log.showRoot can hide.
     printf 'token = "%s"\n' "$SECRET" > "$P/my config.txt"; git -C "$P" add -A
@@ -134,6 +135,45 @@ REQ_android_template_7_1_finds_a_secret_whatever_the_git_configuration() { # rea
     [ "$STATUS" != 0 ] || fail "$setting hides the secret"
     output_has "$(sha HEAD)"
   done
+}
+
+REQ_android_template_7_1_accepts_a_signed_commit_when_git_shows_signatures() { # real
+  new_pair
+  local key="$TMP_ROOT/signing key"
+  ssh-keygen -q -t ed25519 -N '' -C test -f "$key" </dev/null || fail "no signing key"
+  git -C "$P" -c user.name=t -c user.email=t@t -c gpg.format=ssh -c user.signingKey="$key.pub" \
+    commit -q --allow-empty -S -m signed || fail "the commit was not signed"
+  # Without gpg.ssh.allowedSignersFile, git log then prints an error.
+  git -C "$P" config log.showSignature true
+  push origin main
+  assert_accepted
+}
+
+REQ_android_template_7_1_finds_a_secret_behind_a_textconv_filter() { # real
+  new_pair; commit_secret
+  echo '*.txt diff=hidden' > "$P/.gitattributes"; git -C "$P" config diff.hidden.textconv true
+  push origin main
+  assert_refused; output_has "$LEAK"
+}
+
+REQ_android_template_7_1_scans_the_pushed_commit_not_its_replacement() { # real
+  new_pair; commit_secret
+  local clean
+  clean="$(git -C "$P" -c user.name=t -c user.email=t@t commit-tree -p "$LEAK^" -m clean "$LEAK^^{tree}")"
+  git -C "$P" replace "$LEAK" "$clean"
+  push origin main
+  assert_refused; output_has "$LEAK"
+}
+
+REQ_android_template_7_1_says_that_nothing_is_scanned_without_a_working_tree() {
+  fake_gitleaks; new_pair
+  local bare="$TMP_ROOT/no working tree.git"
+  git clone -q --bare "$P" "$bare"
+  git -C "$bare" config core.hooksPath "$P/.githooks"
+  P="$bare"; push "$R" main
+  assert_accepted
+  [ "$(printf '%s\n' "$OUT" | grep -c 'pre-push:.*secret scan skipped')" = 1 ] || fail "message: $OUT"
+  [ "$(scans)" = 0 ] || fail "log: $(cat "$CHECK_LOG")"
 }
 
 REQ_android_template_7_1_does_not_scan_a_deletion_or_a_tag() {
@@ -158,6 +198,14 @@ Fingerprint: $(sha main):a:b.txt:some-rule:7"
   push origin main
   assert_refused; assert_secret_hidden
   output_has a:b.txt:7; output_has some-rule; output_has "$(sha main)"
+}
+
+REQ_android_template_7_2_says_how_to_find_a_place_it_cannot_read() { # real: a line break in the file name
+  new_pair; printf 'token = "%s"\n' "$SECRET" > "$P/$(printf 'my\nconfig')"; commit_all "$P" one
+  push origin main
+  assert_refused; assert_secret_hidden
+  output_has "gitleaks git --redact --verbose --log-opts=\"--no-textconv $(sha HEAD) --not --remotes=origin\""
+  case "$OUT" in *Fingerprint*) fail "the report is shown: $OUT" ;; esac
 }
 
 REQ_android_template_7_2_does_not_run_the_check_after_a_finding() {
@@ -221,9 +269,14 @@ run_case REQ_android_template_7_1_scans_without_the_git_variables
 run_real_case REQ_android_template_7_1_scans_everything_without_a_known_remote
 run_case REQ_android_template_7_1_a_remote_name_adds_no_option
 run_real_case REQ_android_template_7_1_finds_a_secret_whatever_the_git_configuration
+run_real_case REQ_android_template_7_1_accepts_a_signed_commit_when_git_shows_signatures
+run_real_case REQ_android_template_7_1_finds_a_secret_behind_a_textconv_filter
+run_real_case REQ_android_template_7_1_scans_the_pushed_commit_not_its_replacement
+run_case REQ_android_template_7_1_says_that_nothing_is_scanned_without_a_working_tree
 run_case REQ_android_template_7_1_does_not_scan_a_deletion_or_a_tag
 run_real_case REQ_android_template_7_2_refuses_a_secret_without_showing_it
 run_case REQ_android_template_7_2_shows_nothing_of_the_report_but_the_place
+run_real_case REQ_android_template_7_2_says_how_to_find_a_place_it_cannot_read
 run_case REQ_android_template_7_2_does_not_run_the_check_after_a_finding
 run_case REQ_android_template_7_3_continues_without_gitleaks
 run_case REQ_android_template_7_4_refuses_when_gitleaks_fails

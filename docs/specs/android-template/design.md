@@ -511,11 +511,16 @@ After the refusal of `main` and before the check script, for each branch the pus
 sends, the hook runs:
 
 ```
-gitleaks git --redact --verbose --no-banner --exit-code 42 \
-  --log-opts="<local sha> --not --remotes=<remote>" <top level>
+gitleaks git --redact --verbose --no-banner --no-color --log-level error \
+  --exit-code 42 [--config <top level>/.gitleaks.toml] \
+  --log-opts="--no-textconv <local sha> [--not --remotes=<remote>]" <top level>
 ```
 
-Status 42 is a finding, any other failure an error; both refuse the push. The hook
+`--config` needs the file, `--not` a named remote. The hook also neutralizes the git
+settings and replace references that would hide something from gitleaks.
+
+Status 42 is a finding. Any other failure, or an error printed with status 0, is a
+failed scan. Both refuse the push. The hook
 belongs to every harness project, not only to Android ones: an existing project
 gets the scan when its setup script is run again. When a push is refused, the
 message says that a secret already pushed elsewhere must be revoked, and names

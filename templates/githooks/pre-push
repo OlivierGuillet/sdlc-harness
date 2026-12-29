@@ -32,21 +32,32 @@ mask_errors() {
   LC_ALL=C sed -E -e '/^[^ ]* ERR \[git\] /b' -e 's/`[^`]*`/`REDACTED`/g' -e 's/[A-Za-z0-9_+=-]{20,}/REDACTED/g'
 }
 
-# run_gitleaks <commit>: prints the places of the findings, then the errors. Returns 42 for a
+# log_options <commit>: the options of git log that select what the remote does not have, or the whole
+# history when nothing is known of the remote. Without --no-textconv, a filter could hide a secret.
+log_options() {
+  printf '%s' "--no-textconv $1"
+  if has_remote "$remote"; then printf '%s' " --not --remotes=$remote"; fi
+}
+
+# run_gitleaks <options of git log>: prints the places of the findings, then the errors. Returns 42 for a
 # finding and another status for an error.
 run_gitleaks() (
-  range="$1"
-  if has_remote "$remote"; then range="$range --not --remotes=$remote"; fi
   config=()
   # Given explicitly, because the GITLEAKS_CONFIG of the user would replace it.
   if [ -f "$top/.gitleaks.toml" ]; then config=(--config "$top/.gitleaks.toml"); fi
-  # gitleaks reads the output of git log. Some settings of the user would hide findings or their commit.
-  git_settings=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=color.diff GIT_CONFIG_VALUE_0=false
-    GIT_CONFIG_KEY_1=log.showRoot GIT_CONFIG_VALUE_1=true GIT_CONFIG_KEY_2=format.pretty GIT_CONFIG_VALUE_2=medium)
+  # gitleaks reads the output of git log. Other values of these settings hide findings or their commit,
+  # or add messages that it takes for errors.
+  git_env=(GIT_NO_REPLACE_OBJECTS=1); count=0
+  for setting in color.diff=false format.pretty=medium log.abbrevCommit=false log.date=default \
+    log.showRoot=true log.showSignature=false; do
+    git_env+=("GIT_CONFIG_KEY_$count=${setting%%=*}" "GIT_CONFIG_VALUE_$count=${setting#*=}")
+    count=$((count + 1))
+  done
   cd "$top" || exit 1
   exec 3>&1
-  env ${unset_args[@]+"${unset_args[@]}"} "${git_settings[@]}" gitleaks git --redact --verbose --no-banner --no-color \
-    --log-level error --exit-code 42 ${config[@]+"${config[@]}"} --log-opts="$range" "$top" \
+  env ${unset_args[@]+"${unset_args[@]}"} "${git_env[@]}" GIT_CONFIG_COUNT="$count" \
+    gitleaks git --redact --verbose --no-banner --no-color --log-level error --exit-code 42 \
+    ${config[@]+"${config[@]}"} --log-opts="$1" "$top" \
     2>&3 < /dev/null | finding_places
   exit "${PIPESTATUS[0]}"
 )
@@ -58,10 +69,12 @@ scan_secrets() { # refuses the push when a pushed commit holds a secret
   fi
   for commit in $commits; do
     status=0
-    output="$(run_gitleaks "$commit")" || status=$?
+    options="$(log_options "$commit")"
+    output="$(run_gitleaks "$options")" || status=$?
     if [ "$status" = 42 ]; then
       echo "pre-push: gitleaks found a secret in the pushed commits:" >&2
-      printf '%s\n' "$output" | grep '^  .*, rule .*, commit ' >&2
+      printf '%s\n' "$output" | grep '^  .*, rule .*, commit ' >&2 ||
+        echo "  Its place could not be read. To see it, run at the top of the repository: gitleaks git --redact --verbose --log-opts=\"$options\"" >&2
       echo "Remove it from these commits, and revoke it if it was already pushed elsewhere. Declare a false positive in .gitleaks.toml. Bypass once with: git push --no-verify" >&2
       exit 1
     fi
@@ -100,7 +113,10 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${local_ref:-}$
 done
 
 if [ -n "$commits" ]; then
-  top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+  if ! top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+    echo "pre-push: no working tree, secret scan skipped" >&2
+    exit 0
+  fi
   unset_args=()
   for var in $(git rev-parse --local-env-vars); do unset_args+=(-u "$var"); done
   scan_secrets
