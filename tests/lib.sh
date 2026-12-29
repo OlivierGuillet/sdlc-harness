@@ -99,15 +99,25 @@ template_repository() {
   printf '%s' "$template"
 }
 
-# render <directory> [question=value ...]: generates a project from the template of the working
-# tree and returns Copier's status. The name and the application ID have a default value.
-render() (
+# isolated_copier <argument>...: runs Copier without the settings and the git configuration of the user
+isolated_copier() (
   isolate_git
-  directory="$1"; shift
-  template="$(template_repository)" || exit 1
-  echo "{}" > "$TMP_ROOT/copier-settings.yml" # not the settings of the user
   export COPIER_SETTINGS_PATH="$TMP_ROOT/copier-settings.yml"
+  echo "{}" > "$COPIER_SETTINGS_PATH"
+  copier "$@" </dev/null
+)
+
+# generate <template> <directory> [question=value ...]: generates a project from the last commit
+# of a template and returns Copier's status. The name and the application ID have a default value.
+generate() (
+  template="$1"; directory="$2"; shift 2
   data=(--data project_name="My App" --data application_id=com.example.myapp)
   for answer in "$@"; do data+=(--data "$answer"); done
-  copier copy --defaults --quiet --vcs-ref HEAD "${data[@]}" "$template" "$directory" </dev/null
+  isolated_copier copy --defaults --quiet --vcs-ref HEAD "${data[@]}" "$template" "$directory"
 )
+
+# render <directory> [question=value ...]: same, with the template of the working tree
+render() {
+  local template; template="$(template_repository)" || return 1
+  generate "$template" "$@"
+}

@@ -4,6 +4,25 @@
 _min_copier_version: "9.10.0"
 _subdirectory: "project/{{ platform }}"
 
+# "copier update" leaves these files to the project, in their path once generated. The other ones are
+# tooling: the update merges their changes. A new template file goes here, or in the list of tooling
+# files of tests/template-update.test.sh.
+_exclude:
+  - "{% if _copier_operation == 'update' %}/app/{% endif %}"
+  - "{% if _copier_operation == 'update' %}/build.gradle.kts{% endif %}"
+  - "{% if _copier_operation == 'update' %}/settings.gradle.kts{% endif %}"
+  - "{% if _copier_operation == 'update' %}/gradle.properties{% endif %}"
+  - "{% if _copier_operation == 'update' %}/gradle/libs.versions.toml{% endif %}"
+  - "{% if _copier_operation == 'update' %}/gradle/wrapper/{% endif %}"
+  - "{% if _copier_operation == 'update' %}/gradlew{% endif %}"
+  - "{% if _copier_operation == 'update' %}/gradlew.bat{% endif %}"
+  - "{% if _copier_operation == 'update' %}/.gitignore{% endif %}"
+  - "{% if _copier_operation == 'update' %}/README.md{% endif %}"
+  - "{% if _copier_operation == 'update' %}/.gitleaks.toml{% endif %}"
+  - "{% if _copier_operation == 'update' %}/.mobsf{% endif %}"
+  - "{% if _copier_operation == 'update' %}/.semgrep-exceptions{% endif %}"
+  - "{% if _copier_operation == 'update' %}/osv-scanner.toml{% endif %}"
+
 platform:
   type: str
   help: Platform of the application

@@ -1,0 +1,21 @@
+# Runs "scripts/check.sh full" and the security tools, as described in the shared workflow.
+# "copier update" keeps this file up to date: put the workflows of the project in other files.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new commit cancels the previous run of its pull request. Each commit on main has its own group.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    uses: OlivierGuillet/sdlc-harness/.github/workflows/android-ci.yml@v1

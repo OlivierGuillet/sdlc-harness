@@ -274,6 +274,127 @@ REQ_android_template_1_7_holds_no_path_of_the_machine() {
   done
 }
 
+# The template updates quality.gradle.kts but not the catalog: a plugin named in the catalog would be
+# missing from it, or have another version, after an update.
+REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog() {
+  local p file name found; p="$(new_project)"
+  render "$p" navigation=true hilt=true room=true || fail "copier exited $?"
+  for file in gradle/libs.versions.toml settings.gradle.kts build.gradle.kts app/build.gradle.kts; do
+    [ -f "$p/$file" ] || fail "no $file"
+    found="$(grep -niE 'spotless|ktlint|detekt' "$p/$file")"
+    [ -z "$found" ] || fail "$file names a quality tool: $found"
+  done
+  for name in 'spotless-plugin-gradle:' 'ktlintVersion = "' 'detektVersion = "'; do
+    grep -qE "$name[0-9]+\.[0-9]+\.[0-9]+" "$p/gradle/quality.gradle.kts" || fail "no version after $name"
+  done
+}
+
+yaml() { # yaml <file> <jq arguments>: queries a YAML file. Ruby reads the key "on" as true.
+  local file="$1"; shift
+  ruby -ryaml -rjson -e 'puts JSON.dump(YAML.load_file(ARGV[0]))' "$file" | jq -c "$@"
+}
+
+expect_yaml() { # expect_yaml <file> <jq filter> <expected compact JSON>
+  local value; value="$(yaml "$1" "$2")" || fail "cannot read $(basename "$1")"
+  [ "$value" = "$3" ] || fail "$2 is $value"
+}
+
+REQ_android_template_5_1_calls_the_shared_workflow() {
+  local p ci; p="$(new_project)"; ci="$p/.github/workflows/ci.yml"
+  render "$p" || fail "copier exited $?"
+  expect_yaml "$ci" '.["true"]' '{"pull_request":{"branches":["main"]},"push":{"branches":["main"]}}'
+  expect_yaml "$ci" '[.jobs[]]' \
+    '[{"uses":"OlivierGuillet/sdlc-harness/.github/workflows/android-ci.yml@v1"}]'
+}
+
+REQ_android_template_5_10_requests_read_access_only() {
+  local p ci; p="$(new_project)"; ci="$p/.github/workflows/ci.yml"
+  render "$p" || fail "copier exited $?"
+  expect_yaml "$ci" .permissions '{"contents":"read"}'
+  expect_yaml "$ci" '[.jobs[] | .. | objects | select(has("permissions") or has("secrets"))]' '[]'
+}
+
+REQ_android_template_5_11_cancels_the_previous_run_of_a_pull_request() {
+  local p ci; p="$(new_project)"; ci="$p/.github/workflows/ci.yml"
+  render "$p" || fail "copier exited $?"
+  # On main there is no pull request number: each commit has its own group, and no run is cancelled.
+  yaml "$ci" -r .concurrency.group | grep -qF '${{ github.event.pull_request.number || github.sha }}' \
+    || fail "group: $(yaml "$ci" .concurrency.group)"
+  expect_yaml "$ci" '.concurrency["cancel-in-progress"]' true
+}
+
+# What Dependabot does with a dependency. "*" in a pattern stands for any text, as in the shell.
+matches() { # matches <name> <patterns, one per line>
+  local pattern
+  while IFS= read -r pattern; do
+    # shellcheck disable=SC2254
+    case "$1" in $pattern) return 0 ;; esac
+  done <<< "$2"
+  return 1
+}
+
+group_of() { # group_of <dependabot.yml> <Gradle dependency>: the first group that takes it
+  local group
+  for group in $(yaml "$1" -r "$GRADLE_UPDATES | .groups | keys_unsorted[]"); do
+    if matches "$2" "$(yaml "$1" -r --arg group "$group" "$GRADLE_UPDATES | .groups[\$group].patterns[]")"; then
+      echo "$group"; return
+    fi
+  done
+}
+
+ignored_versions() { # ignored_versions <dependabot.yml> <ecosystem> <dependency>: "all", a range, or nothing
+  local pattern versions
+  yaml "$1" -r --arg ecosystem "$2" '.updates[] | select(.["package-ecosystem"] == $ecosystem) | .ignore[]
+    | [.["dependency-name"], ((.versions // ["all"]) | join(" "))] | @tsv' |
+    while IFS=$'\t' read -r pattern versions; do
+      if matches "$3" "$pattern"; then echo "$versions"; fi
+    done
+}
+
+GRADLE_UPDATES='.updates[] | select(.["package-ecosystem"] == "gradle")'
+
+REQ_android_template_6_1_updates_gradle_and_actions_weekly() {
+  local p dependabot; p="$(new_project)"; dependabot="$p/.github/dependabot.yml"
+  render "$p" || fail "copier exited $?"
+  expect_yaml "$dependabot" .version 2
+  expect_yaml "$dependabot" \
+    '[.updates[] | [.["package-ecosystem"], .directory, .schedule.interval, .["open-pull-requests-limit"]]]' \
+    '[["gradle","/","weekly",5],["github-actions","/","weekly",5]]'
+}
+
+REQ_android_template_6_1_ignores_what_the_template_updates() {
+  local p dependabot name; p="$(new_project)"; dependabot="$p/.github/dependabot.yml"
+  render "$p" || fail "copier exited $?"
+  # Hilt does not support Kotlin 2.5 yet.
+  for name in org.jetbrains.kotlin.android org.jetbrains.kotlin.plugin.compose org.jetbrains.kotlin:kotlin-stdlib; do
+    [ "$(ignored_versions "$dependabot" gradle "$name")" = "[2.5,)" ] \
+      || fail "$name: ignored: $(ignored_versions "$dependabot" gradle "$name")"
+  done
+  for name in com.diffplug.spotless:spotless-plugin-gradle dev.detekt:detekt-cli; do
+    [ "$(ignored_versions "$dependabot" gradle "$name")" = all ] || fail "$name is not ignored"
+  done
+  name=OlivierGuillet/sdlc-harness/.github/workflows/android-ci.yml
+  [ "$(ignored_versions "$dependabot" github-actions "$name")" = all ] || fail "the shared workflow is not ignored"
+  for name in com.android.application com.google.devtools.ksp androidx.room:room-runtime; do
+    [ -z "$(ignored_versions "$dependabot" gradle "$name")" ] || fail "$name is ignored"
+  done
+}
+
+REQ_android_template_6_2_groups_kotlin_ksp_and_compose() {
+  local p dependabot name; p="$(new_project)"; dependabot="$p/.github/dependabot.yml"
+  render "$p" || fail "copier exited $?"
+  for name in org.jetbrains.kotlin.android org.jetbrains.kotlin.plugin.compose \
+    org.jetbrains.kotlin.plugin.serialization com.google.devtools.ksp; do
+    [ "$(group_of "$dependabot" "$name")" = kotlin ] || fail "$name is in the group: $(group_of "$dependabot" "$name")"
+  done
+  for name in androidx.room:room-runtime com.android.application org.jetbrains.kotlinx:kotlinx-serialization-core; do
+    [ "$(group_of "$dependabot" "$name")" = libraries ] \
+      || fail "$name is in the group: $(group_of "$dependabot" "$name")"
+  done
+  expect_yaml "$dependabot" "$GRADLE_UPDATES | .groups | map_values(.[\"update-types\"])" \
+    '{"kotlin":null,"libraries":["minor","patch"]}'
+}
+
 REQ_android_template_5_8_has_one_exception_file_per_security_tool() {
   local p file; p="$(new_project)"
   render "$p" || fail "copier exited $?"
@@ -298,5 +419,12 @@ run_case REQ_android_template_1_6_keeps_the_data_out_of_backups_and_transfers
 run_case REQ_android_template_1_6_lets_lint_accept_any_project_name
 run_case REQ_android_template_1_6_fits_the_minimum_sdk
 run_case REQ_android_template_1_7_holds_no_path_of_the_machine
+run_case REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog
+run_case REQ_android_template_5_1_calls_the_shared_workflow
 run_case REQ_android_template_5_8_has_one_exception_file_per_security_tool
+run_case REQ_android_template_5_10_requests_read_access_only
+run_case REQ_android_template_5_11_cancels_the_previous_run_of_a_pull_request
+run_case REQ_android_template_6_1_updates_gradle_and_actions_weekly
+run_case REQ_android_template_6_1_ignores_what_the_template_updates
+run_case REQ_android_template_6_2_groups_kotlin_ksp_and_compose
 finish
