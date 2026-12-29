@@ -153,3 +153,60 @@ deny_tool() { # deny_tool <reason>
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
+
+# Physical absolute path of an existing directory; prints nothing and returns 1 otherwise.
+real_dir() { # real_dir <dir>
+  [ -d "$1" ] || return 1
+  (cd "$1" 2>/dev/null && pwd -P) || return 1
+}
+
+# Physical git directory shared by a repository and all its worktrees; prints
+# nothing and returns 1 outside a repository.
+git_common_dir() { # git_common_dir <dir>
+  local common
+  common="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 1
+  case "$common" in /*) ;; *) common="$1/$common" ;; esac # relative to <dir>
+  real_dir "$common"
+}
+
+# Physical root of the checkout that holds <dir>: the project root, or the git
+# worktree of the project's own repository that lies inside it. Another
+# repository nested in the project (vendored code, a submodule) is not a
+# checkout: the project root stands for it.
+checkout_root() { # checkout_root <dir>
+  local proot top common
+  proot="$(real_dir "$ROOT")" || return 1
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  case "$top" in
+    "$proot"/*)
+      if common="$(git_common_dir "$proot")" && [ "$common" = "$(git_common_dir "$top")" ]; then
+        printf '%s' "$top"
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s' "$proot"
+}
+
+# Directory of the files the hooks keep for a project or checkout:
+# <git dir>/harness, or <git dir>/harness/<path> when it is the subdirectory
+# <path> of its repository. Prints nothing and returns 1 outside a repository.
+harness_state_dir() { # harness_state_dir <dir>
+  local git_dir prefix
+  git_dir="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  prefix="$(git -C "$1" rev-parse --show-prefix 2>/dev/null)" || return 1
+  printf '%s' "$git_dir/harness${prefix:+/${prefix%/}}"
+}
+
+# Status 0 when <checkout>/scripts/check.sh is a regular, executable file.
+check_script() { # check_script <checkout>
+  [ -f "$1/scripts/check.sh" ] && [ -x "$1/scripts/check.sh" ]
+}
+
+# Copy the last <n> characters of standard input to standard output.
+tail_chars() { # tail_chars <n>
+  local s len
+  s="$(cat)"
+  len=${#s}
+  if [ "$len" -le "$1" ]; then printf '%s' "$s"; else printf '%s' "${s:$((len - $1))}"; fi
+}

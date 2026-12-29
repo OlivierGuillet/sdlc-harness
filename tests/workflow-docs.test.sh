@@ -112,8 +112,28 @@ adr_skill_triggers_at_end_of_brainstorming() {
 plugin_json_has_no_cc_sdd() {
   local j="$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json"
   ! grep -qF 'cc-sdd' "$j" || fail "plugin.json still names cc-sdd"
-  [ "$(jq -r .version "$j")" = "0.5.0" ] || fail "plugin.json version is not 0.5.0"
 }
+plugin_version_is_0_6_0() {
+  [ "$(jq -r .version "$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json")" = "0.6.0" ] \
+    || fail "plugin.json version is not 0.6.0"
+}
+
+# The check script, the pre-push hook and the GitHub marketplace.
+readme_documents_the_check_script() {
+  local s; for s in 'scripts/check.sh format' 'scripts/check.sh fast' 'scripts/check.sh full' \
+    'format-file.sh' 'check-fast.sh' 'templates/android-setup.sh' '.githooks/pre-push' \
+    'claude plugin marketplace add OlivierGuillet/sdlc-harness' 'claude --plugin-dir plugins/harness-sdlc'; do
+    grep -qF "$s" "$REPO/README.md" || fail "README does not name: $s"
+  done
+  ! grep -qF 'HARNESS_ROOT' "$REPO/README.md" || fail "README still names HARNESS_ROOT"
+}
+rules_name_the_check_script_and_the_push_rule() { # rules_name_the_check_script_and_the_push_rule <file>
+  grep -qF 'scripts/check.sh' "$REPO/$1" || fail "$1: no check script rule"
+  grep -F -- '--no-verify' "$REPO/$1" | grep -qi 'never' || fail "$1: no rule against --no-verify"
+  grep -qi 'pull request' "$REPO/$1" || fail "$1: does not send main through pull requests"
+}
+global_rules_name_the_check_script_and_the_push_rule() { rules_name_the_check_script_and_the_push_rule dotfiles/CLAUDE.md; }
+project_template_names_the_check_script_and_the_push_rule() { rules_name_the_check_script_and_the_push_rule templates/project.CLAUDE.md; }
 
 run_case project_template_forbids_superpowers_dir
 run_case readme_forbids_superpowers_dir
@@ -144,4 +164,8 @@ run_case ears_skill_names_design_md
 run_case adr_template_names_design_md
 run_case adr_skill_triggers_at_end_of_brainstorming
 run_case plugin_json_has_no_cc_sdd
+run_case plugin_version_is_0_6_0
+run_case readme_documents_the_check_script
+run_case global_rules_name_the_check_script_and_the_push_rule
+run_case project_template_names_the_check_script_and_the_push_rule
 finish

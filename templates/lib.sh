@@ -31,7 +31,8 @@ backup_path() {
 }
 
 # merge_settings <project-dir> <template>: deep-merges the template over the
-# project's .claude/settings.json. The permission lists are added together. An
+# project's .claude/settings.json. The permission lists are added together, and
+# the harness marketplace source is replaced as a whole by the template's. An
 # existing file is backed up before it changes, and left alone when it is
 # invalid JSON (error) or already holds everything.
 merge_settings() {
@@ -51,7 +52,10 @@ merge_settings() {
     return 1
   fi
   if ! merged="$(jq -s '.[0] as $a | .[1] as $b | ($a.permissions.allow // []) as $mine
-      | ($a * $b) | .permissions.allow = ($mine + (($b.permissions.allow // []) - $mine))' \
+      | ($a * $b) | .permissions.allow = ($mine + (($b.permissions.allow // []) - $mine))
+      | if $b.extraKnownMarketplaces.harness.source then
+          .extraKnownMarketplaces.harness.source = $b.extraKnownMarketplaces.harness.source
+        else . end' \
       "$settings" "$template")"; then
     echo "error: cannot merge into $settings; it was left untouched" >&2
     return 1
@@ -72,4 +76,83 @@ create_marker_and_docs() {
   touch "$1/.harness"
   mkdir -p "$1/docs/specs" "$1/docs/adr"
   echo "created: .harness, docs/specs/, docs/adr/"
+}
+
+# install_pre_push <project-dir>: installs templates/githooks/pre-push as
+# <project>/.githooks/pre-push and sets core.hooksPath to .githooks. It installs
+# nothing, and warns, when the project does not own the repository, or when
+# another hooks path or an active hook of the repository would be shadowed.
+# Always returns 0.
+install_pre_push() {
+  local project="$1" source dest top current hooks_dir entry
+  source="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/githooks/pre-push"
+  dest="$project/.githooks/pre-push"
+
+  top="$(git -C "$project" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -z "$top" ] && { [ -e "$project/.git" ] || [ -L "$project/.git" ]; }; then
+    _pre_push_warning "$source" "git cannot read the repository in $project/.git"
+    return 0
+  fi
+  if [ -n "$top" ]; then
+    if [ "$(cd "$top" && pwd -P)" != "$(cd "$project" && pwd -P)" ]; then
+      _pre_push_warning "$source" "$project is inside the repository $top, not at its top level"
+      return 0
+    fi
+    if current="$(git -C "$project" config --get core.hooksPath)"; then
+      if [ "$current" != ".githooks" ]; then
+        _pre_push_warning "$source" "core.hooksPath is already set to '$current'"
+        return 0
+      fi
+    else
+      hooks_dir="$(git -C "$project" rev-parse --git-path hooks 2>/dev/null || true)"
+      case "$hooks_dir" in
+        '' | /*) ;;
+        *) hooks_dir="$project/$hooks_dir" ;;
+      esac
+      if [ -n "$hooks_dir" ] && [ -d "$hooks_dir" ]; then
+        for entry in "$hooks_dir"/*; do
+          if [ -f "$entry" ]; then
+            case "$entry" in
+              *.sample) ;;
+              *)
+                _pre_push_warning "$source" "the repository already has the hook $entry"
+                return 0
+                ;;
+            esac
+          fi
+        done
+      fi
+    fi
+    _pre_push_copy "$project" "$source" "$dest"
+    git -C "$project" config core.hooksPath .githooks
+    return 0
+  fi
+
+  _pre_push_copy "$project" "$source" "$dest"
+  echo "next: git init, then git config core.hooksPath .githooks"
+  return 0
+}
+
+_pre_push_warning() { # _pre_push_warning <source> <reason>
+  echo "warning: the pre-push hook was not installed: $2. Copy $1 next to your hooks and call it from your pre-push hook." >&2
+}
+
+_pre_push_copy() { # _pre_push_copy <project-dir> <source> <dest>
+  local project="$1" source="$2" dest="$3" backup
+  mkdir -p "$project/.githooks"
+  if [ -f "$dest" ] && [ ! -L "$dest" ] && cmp -s "$source" "$dest"; then
+    echo "up to date: .githooks/pre-push"
+  else
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+      backup="$(backup_path "$dest")"
+      # A working link keeps its content readable; a dangling one is kept as a link.
+      if [ -e "$dest" ]; then cp -p "$dest" "$backup"; else cp -P "$dest" "$backup"; fi
+      rm -f "$dest"
+      git_ignore "$project" '.githooks/pre-push.bak-*'
+      echo "backed up: .githooks/pre-push ($(basename "$backup"))"
+    fi
+    cp "$source" "$dest"
+    echo "installed: .githooks/pre-push"
+  fi
+  chmod +x "$dest"
 }

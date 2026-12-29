@@ -1,5 +1,5 @@
 {
-  "description": "harness-sdlc guardrails. Every script exits silently unless the project root contains a .harness marker file.",
+  "description": "harness-sdlc guardrails. Every script exits silently unless the project root contains a .harness marker file. format-file and check-fast also need an executable scripts/check.sh in the project.",
   "hooks": {
     "SessionStart": [
       {
@@ -29,14 +29,23 @@
       {
         "matcher": "Write|Edit|MultiEdit",
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/lint-ears.sh\"", "timeout": 10 }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/lint-ears.sh\"", "timeout": 10 },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/format-file.sh\"", "timeout": 120 }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/require-adr.sh\"", "timeout": 15 }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/require-adr.sh\"", "timeout": 15 },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/check-fast.sh\"", "timeout": 600 }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/check-fast.sh\"", "timeout": 600 }
         ]
       }
     ]
