@@ -114,7 +114,7 @@ When the harness calls it:
 
 - **After each edit by Claude**, `format` runs on the edited file. A failure is reported to Claude; the edit stays.
 - **At the end of a turn or of a subagent's run**, `fast` runs in the checkout of the session's working directory, if its content changed since the last run. Files that git ignores and the worktrees inside the project do not count. A failure blocks the end of the turn and gives Claude the end of the output.
-- **Before a push**, the [pre-push hook](#the-pre-push-hook) runs `fast`.
+- **Before a push**, the [pre-push hook](#the-pre-push-hook) runs `fast`, after its secret scan.
 
 Content that fails is reported once: the turn can then end, and `fast` runs again at the end of a turn only after a file changed. When `fast` reaches the 540 seconds, the turn ends with a warning to you, and that content is not checked again at the end of a turn until it changes. The environment variable `HARNESS_CHECK_FAST_TIMEOUT` sets another limit in seconds; keep it under 600, where Claude Code cancels the hook.
 
@@ -125,8 +125,12 @@ The full output of the last run is in `<git dir>/harness/check-fast.log`, where 
 The setup scripts install `templates/githooks/pre-push` in the project as `.githooks/pre-push`. It is a git hook that belongs to the project: it also applies to pushes made by hand, and needs neither the plugin nor the `.harness` marker.
 
 - It refuses a push that updates or deletes `main` or `master` on the remote: `main` moves there through pull requests. The first push of `main`, which creates the branch on the remote, is allowed.
-- On a push that sends a branch, it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
-- `git push --no-verify` bypasses both once. Claude uses it only when you ask for that bypass explicitly.
+- On a push that sends a branch, it scans the commits that the remote does not have yet with [gitleaks](https://github.com/gitleaks/gitleaks), and refuses the push when it finds a secret or when the scan fails. A push to a URL or a path, instead of a named remote, scans the whole history of the pushed commits. The message gives the file, the commit and the rule, never the secret. Without gitleaks (`brew install gitleaks`), one line says that the scan was skipped.
+  - Remove the secret from the commits, and revoke it if it was already pushed elsewhere.
+  - Declare a false positive in `.gitleaks.toml`, at the root of the repository. Keep `useDefault = true` under `[extend]` there: without it, the default rules do not run.
+  - gitleaks does not see what `git log -p` does not show: files that `.gitattributes` marks as binary or `-diff`, and changes made only in a merge commit.
+- Then it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
+- `git push --no-verify` bypasses the whole hook once. Claude uses it only when you ask for that bypass explicitly.
 
 Git runs the hook only when `core.hooksPath` is `.githooks`, a setting that is not cloned with the repository. The setup script sets it in the clone where you run it. On every fresh clone, run:
 

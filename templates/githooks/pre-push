@@ -2,8 +2,10 @@
 # pre-push hook of the harness quality gates.
 #
 # - Refuses a push that updates or deletes main or master on the remote (creating one is allowed).
-# - Before a push that sends a branch, runs `scripts/check.sh fast` when the project has that script
-#   as an executable file, and refuses the push when it fails.
+# - Before a push that sends a branch, scans the commits that the remote does not have with gitleaks,
+#   when it is installed, and refuses the push when it finds a secret or fails.
+# - Then runs `scripts/check.sh fast` when the project has that script as an executable file, and
+#   refuses the push when it fails.
 # Bypass once with: git push --no-verify
 #
 # The harness setup scripts install this file as .githooks/pre-push and set core.hooksPath.
@@ -11,7 +13,70 @@
 
 is_null() { case "$1" in '' | *[!0]*) return 1 ;; *) return 0 ;; esac; }
 
-send_branch=0
+# has_remote <name>: false for the URL or path of a push without a named remote, and for a name
+# with a character that would be an option or a pattern in the arguments of git log.
+has_remote() {
+  case "$1" in '' | *[!A-Za-z0-9._/-]*) return 1 ;; esac
+  git remote | grep -qxF -e "$1"
+}
+
+# Prints "  <file>:<line>, rule <rule>, commit <commit>" for each finding in a gitleaks report, and
+# nothing else of it: the rest quotes the scanned text.
+finding_places() {
+  LC_ALL=C sed -n 's/^Fingerprint: *\([0-9a-f]*\):\(.*\):\([^:]*\):\([0-9]*\)$/  \2:\4, rule \3, commit \1/p'
+}
+
+# Hides what may be a secret in the errors of gitleaks, which quote its configuration file. The
+# messages of git are kept: they hold commits and paths.
+mask_errors() {
+  LC_ALL=C sed -E -e '/^[^ ]* ERR \[git\] /b' -e 's/`[^`]*`/`REDACTED`/g' -e 's/[A-Za-z0-9_+=-]{20,}/REDACTED/g'
+}
+
+# run_gitleaks <commit>: prints the places of the findings, then the errors. Returns 42 for a
+# finding and another status for an error.
+run_gitleaks() (
+  range="$1"
+  if has_remote "$remote"; then range="$range --not --remotes=$remote"; fi
+  config=()
+  # Given explicitly, because the GITLEAKS_CONFIG of the user would replace it.
+  if [ -f "$top/.gitleaks.toml" ]; then config=(--config "$top/.gitleaks.toml"); fi
+  # gitleaks reads the output of git log. Some settings of the user would hide findings or their commit.
+  git_settings=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=color.diff GIT_CONFIG_VALUE_0=false
+    GIT_CONFIG_KEY_1=log.showRoot GIT_CONFIG_VALUE_1=true GIT_CONFIG_KEY_2=format.pretty GIT_CONFIG_VALUE_2=medium)
+  cd "$top" || exit 1
+  exec 3>&1
+  env ${unset_args[@]+"${unset_args[@]}"} "${git_settings[@]}" gitleaks git --redact --verbose --no-banner --no-color \
+    --log-level error --exit-code 42 ${config[@]+"${config[@]}"} --log-opts="$range" "$top" \
+    2>&3 < /dev/null | finding_places
+  exit "${PIPESTATUS[0]}"
+)
+
+scan_secrets() { # refuses the push when a pushed commit holds a secret
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-push: gitleaks is not installed, secret scan skipped" >&2
+    return
+  fi
+  for commit in $commits; do
+    status=0
+    output="$(run_gitleaks "$commit")" || status=$?
+    if [ "$status" = 42 ]; then
+      echo "pre-push: gitleaks found a secret in the pushed commits:" >&2
+      printf '%s\n' "$output" | grep '^  .*, rule .*, commit ' >&2
+      echo "Remove it from these commits, and revoke it if it was already pushed elsewhere. Declare a false positive in .gitleaks.toml. Bypass once with: git push --no-verify" >&2
+      exit 1
+    fi
+    # When git log fails, gitleaks prints an error and still exits with status 0.
+    if [ "$status" != 0 ] || [ -n "$output" ]; then
+      echo "pre-push: the secret scan failed (gitleaks exit $status):" >&2
+      printf '%s\n' "$output" | mask_errors >&2
+      echo "Fix it, or bypass once with: git push --no-verify" >&2
+      exit 1
+    fi
+  done
+}
+
+remote="${1:-}"
+commits='' # the commits that the push sends as branches, each once
 # Read all of standard input first, as git expects.
 while read -r local_ref local_sha remote_ref remote_sha || [ -n "${local_ref:-}${remote_ref:-}" ]; do
   case "$remote_ref" in
@@ -24,17 +89,23 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${local_ref:-}$
       ;;
   esac
   case "$remote_ref" in
-    refs/heads/*) is_null "$local_sha" || send_branch=1 ;;
+    refs/heads/*)
+      case " $commits " in
+        *" $local_sha "*) ;;
+        *) is_null "$local_sha" || commits="$commits $local_sha" ;;
+      esac
+      ;;
   esac
   local_ref=''; remote_ref=''
 done
 
-if [ "$send_branch" = 1 ]; then
+if [ -n "$commits" ]; then
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+  unset_args=()
+  for var in $(git rev-parse --local-env-vars); do unset_args+=(-u "$var"); done
+  scan_secrets
   script="$top/scripts/check.sh"
   if [ -f "$script" ] && [ -x "$script" ]; then
-    unset_args=()
-    for var in $(git rev-parse --local-env-vars); do unset_args+=(-u "$var"); done
     status=0
     (cd "$top" && env ${unset_args[@]+"${unset_args[@]}"} "$script" fast < /dev/null) || status=$?
     if [ "$status" != 0 ]; then
