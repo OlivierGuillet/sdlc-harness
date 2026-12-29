@@ -41,11 +41,13 @@ java_candidates() { # prints a directory per line, JDK 21 first
     "/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home"
 }
 
-sdk_candidates() { # prints a directory per line
+sdk_candidates() { # prints a directory per line, local.properties first as the Android plugin does
   # A properties file: spaces around "=" are ignored and "\" escapes the next character.
+  # printf ends the value with a newline, which the last line of the file may lack.
   [ ! -f "$ROOT/local.properties" ] ||
-    sed -n 's/^[[:space:]]*sdk\.dir[[:space:]]*[=:][[:space:]]*//p' "$ROOT/local.properties" |
-      tr -d '\r' | sed 's/\\\(.\)/\1/g'
+    printf '%s\n' "$(sed -n 's/^[[:space:]]*sdk\.dir[[:space:]]*[=:][[:space:]]*//p' "$ROOT/local.properties" |
+      tr -d '\r' | sed 's/\\\(.\)/\1/g')"
+  printf '%s\n' "${ANDROID_HOME:-}"
   if [ -n "${CHECK_SDK_CANDIDATES+set}" ]; then
     printf '%s\n' "$CHECK_SDK_CANDIDATES" | tr ':' '\n'
   else
@@ -74,7 +76,7 @@ find_sdk() { # sets ANDROID_HOME
   local directory
   while IFS= read -r directory; do
     if [ -n "$directory" ] && [ -d "$directory" ]; then export ANDROID_HOME="$directory"; return 0; fi
-  done < <(printf '%s\n' "${ANDROID_HOME:-}"; sdk_candidates)
+  done < <(sdk_candidates)
   error 'no Android SDK was found. Install it with Android Studio, or set ANDROID_HOME to its directory.'
   return 1
 }

@@ -425,8 +425,9 @@ version lifts the limit in every project.
 
 - **Java and SDK.** It uses `JAVA_HOME` when it is a JDK 21 or later, then
   `/usr/libexec/java_home`, then the usual Homebrew and Android Studio locations.
-  The SDK comes from `ANDROID_HOME`, `local.properties` or the default location of
-  the system. It stops with a message that names what is missing.
+  The SDK comes from `local.properties`, `ANDROID_HOME` or the default location of
+  the system, in the order of the Android plugin, so that `env` names the SDK the build
+  uses. It stops with a message that names what is missing.
 - **`format`** keeps the existing `.kt` and `.kts` files among its arguments, exits
   if none is left, and calls `spotlessApply` with `-PspotlessIdeHook`. It reads the
   report on standard error to decide the exit status. Without a file, it runs

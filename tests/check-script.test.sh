@@ -161,17 +161,16 @@ REQ_android_template_3_10_names_what_is_missing() {
   done
 }
 
-REQ_android_template_3_10_prefers_the_environment() {
+REQ_android_template_3_10_prefers_the_environment_to_the_usual_locations() {
   new_android_project; mkdir "$P/../sdk of the environment"
   fake_jdk "$P/../jdk 25" 25; fake_jdk "$P/../jdk 17" 17.0.9
   export JAVA_HOME="$P/../jdk 25" ANDROID_HOME="$P/../sdk of the environment"
-  echo "sdk.dir=$SDK" > "$P/local.properties"
   check env
   assert_success
   [ "$OUT" = "JAVA_HOME=$P/../jdk 25
 ANDROID_HOME=$P/../sdk of the environment" ] || fail "output: $OUT"
   # Unusable values are replaced.
-  export JAVA_HOME="$P/../jdk 17" ANDROID_HOME="$P/../none"; rm "$P/local.properties"
+  export JAVA_HOME="$P/../jdk 17" ANDROID_HOME="$P/../none"
   export CHECK_JAVA_CANDIDATES="$P/../jdk 17:$JDK" CHECK_SDK_CANDIDATES="$P/../none:$SDK"
   check env
   assert_success
@@ -197,6 +196,27 @@ REQ_android_template_3_10_reads_the_sdk_from_local_properties() {
   done
 }
 
+REQ_android_template_3_10_reads_local_properties_without_a_final_newline() {
+  new_android_project; mkdir "$P/../local sdk"
+  printf 'sdk.dir=%s' "$P/../local sdk" > "$P/local.properties"
+  check env
+  assert_success
+  printf '%s\n' "$OUT" | grep -qxF "ANDROID_HOME=$P/../local sdk" || fail "output: $OUT"
+}
+
+# As the Android plugin does: env has to name the SDK that the build uses.
+REQ_android_template_3_10_prefers_local_properties_to_the_environment() {
+  new_android_project; mkdir "$P/../local sdk" "$P/../sdk of the environment"
+  export ANDROID_HOME="$P/../sdk of the environment"
+  echo "sdk.dir=$P/../local sdk" > "$P/local.properties"
+  check env
+  assert_success
+  printf '%s\n' "$OUT" | grep -qxF "ANDROID_HOME=$P/../local sdk" || fail "output: $OUT"
+  echo "sdk.dir=$P/../none" > "$P/local.properties"; check env
+  assert_success
+  printf '%s\n' "$OUT" | grep -qxF "ANDROID_HOME=$ANDROID_HOME" || fail "output with an unusable sdk.dir: $OUT"
+}
+
 REQ_android_template_3_11_prints_its_usage() {
   new_android_project
   check; assert_failure; assert_error "Usage: scripts/check.sh"
@@ -220,9 +240,11 @@ run_case REQ_android_template_3_5_fast_checks_format_lint_and_tests
 run_case REQ_android_template_3_8_full_adds_detekt_and_the_release_build
 run_case REQ_android_template_3_9_detekt_does_not_fail_the_check
 run_case REQ_android_template_3_10_names_what_is_missing
-run_case REQ_android_template_3_10_prefers_the_environment
+run_case REQ_android_template_3_10_prefers_the_environment_to_the_usual_locations
 run_case REQ_android_template_3_10_gives_gradle_a_single_sdk
 run_case REQ_android_template_3_10_reads_the_sdk_from_local_properties
+run_case REQ_android_template_3_10_reads_local_properties_without_a_final_newline
+run_case REQ_android_template_3_10_prefers_local_properties_to_the_environment
 run_case REQ_android_template_3_11_prints_its_usage
 need_copier
 run_case REQ_android_template_3_5_is_executable_in_a_generated_project
