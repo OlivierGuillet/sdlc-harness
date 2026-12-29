@@ -71,6 +71,17 @@ fun Project.configureLint() {
     }
 }
 
+/**
+ * Lint reads the code that KSP generates, but the Android plugin does not make it wait for the task that
+ * generates the one of the tests. When both run at the same time, lint crashes on a file that is gone.
+ */
+fun Project.runLintAfterKsp() {
+    tasks.named { it.startsWith("lintAnalyze") }.configureEach {
+        val component = name.removePrefix("lintAnalyze")
+        mustRunAfter(project.tasks.named { it == "ksp${component}Kotlin" })
+    }
+}
+
 fun Project.registerDetekt() {
     val detektCli = configurations.create("detektCli")
     // Not consumable: Gradle would otherwise offer it to the unit tests instead of the application.
@@ -118,6 +129,7 @@ subprojects {
     listOf("com.android.application", "com.android.library").forEach { plugin ->
         plugins.withId(plugin) {
             configureLint()
+            runLintAfterKsp()
             registerDetekt()
         }
     }

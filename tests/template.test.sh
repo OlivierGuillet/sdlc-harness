@@ -288,6 +288,13 @@ REQ_android_template_1_7_renders_without_the_git_configuration_of_the_user() {
   [ -f "$p/settings.gradle.kts" ] || fail "no project was generated"
 }
 
+# Lint reads the test code that KSP generates and crashes on a file that is being rewritten. The real order
+# of the tasks is checked in tests/android/defects.sh.
+REQ_android_template_3_5_lint_runs_after_the_code_generation() {
+  local p; p="$(new_project)"; render "$p" hilt=true room=true || fail "copier failed"
+  grep -v '^ *//' "$p/gradle/quality.gradle.kts" | grep -qF 'mustRunAfter' || fail "no order between lint and KSP"
+}
+
 # The template updates quality.gradle.kts but not the catalog: a plugin named in the catalog would be
 # missing from it, or have another version, after an update.
 REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog() {
@@ -425,6 +432,7 @@ run_case REQ_android_template_1_6_lets_lint_accept_any_project_name
 run_case REQ_android_template_1_6_fits_the_minimum_sdk
 run_case REQ_android_template_1_7_holds_no_path_of_the_machine
 run_case REQ_android_template_1_7_renders_without_the_git_configuration_of_the_user
+run_case REQ_android_template_3_5_lint_runs_after_the_code_generation
 run_case REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog
 run_case REQ_android_template_5_1_calls_the_shared_workflow
 run_case REQ_android_template_5_8_has_one_exception_file_per_security_tool

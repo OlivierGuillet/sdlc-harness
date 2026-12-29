@@ -278,6 +278,9 @@ Measured on 2026-12-29 with a throwaway application that holds the three feature
   reports six missing hardening measures (`INFO`) and one `ERROR`,
   `android_task_hijacking2`, which its own text says is fixed by a target SDK of 29 or
   more. mobsfscan reads the manifest only and does not see that the target is 37.
+- Lint reads the code that KSP generates for the tests, but the Android plugin does not make
+  it wait for that task: at the same time, lint crashed about once in five runs.
+  `gradle/quality.gradle.kts` sets the order.
 - mobsfscan needs its own Semgrep on the `PATH`. Without it, it scans less and only says
   so in the `errors` field of its report.
 - `copier update` leaves changed project files as they are, creates no new project
