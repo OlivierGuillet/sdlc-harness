@@ -1,0 +1,177 @@
+# The CI of this repository. "Tests" runs on every pull request. The other jobs build generated projects,
+# only when the pull request changes the template, the shared workflow or the CI.
+#
+# No job here keeps a cache: all pull requests share only the caches of main, where this workflow never runs.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Not the name that the generated projects use: they call the same shared workflow.
+concurrency:
+  group: sdlc-harness-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  COPIER_VERSION: 9.19.3
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tests need gitleaks only, but this script knows its version and its checksum.
+      - name: Install gitleaks
+        run: |
+          ci/install-security-tools.sh "$RUNNER_TEMP/security-tools"
+          echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      - name: Run the tests
+        run: |
+          status=0
+          for file in tests/*.test.sh; do
+            echo "== $file"
+            "$file" || status=1
+          done
+          exit "$status"
+
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      template: ${{ steps.changes.outputs.template }}
+    steps:
+      # The full history holds both commits and their common ancestor.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Look for changes to the template
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          template="$(tests/android/changed.sh "$BASE_SHA" "$HEAD_SHA")"
+          echo "template=$template" >> "$GITHUB_OUTPUT"
+
+  # The condition of this job and of the next ones: GitHub counts a skipped job as passed, so only a clear
+  # "false" skips them. They run when a job they need has failed.
+  combinations:
+    name: Combination ${{ matrix.combination }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The eighth combination is the one of the job "archive". Lint refuses version checks that the
+        # minimum SDK makes useless: hence the two other values.
+        include:
+          - combination: base
+          - combination: navigation
+          - combination: hilt
+            min_sdk: 26
+          - combination: room
+            min_sdk: 31
+          - combination: navigation-hilt
+          - combination: navigation-room
+          - combination: hilt-room
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      - name: Generate the project and check it
+        env:
+          COMBINATION: ${{ matrix.combination }}
+          MIN_SDK: ${{ matrix.min_sdk }}
+        run: tests/android/combination.sh "$COMBINATION" "$MIN_SDK"
+
+  archive:
+    name: Archive
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      # An archive keeps the .git directory and the executable files, which an artifact would lose.
+      - name: Generate the project
+        run: |
+          tests/android/generate.sh navigation-hilt-room "$RUNNER_TEMP/project"
+          tar -cf "$RUNNER_TEMP/project.tar" -C "$RUNNER_TEMP/project" .
+
+      - name: Upload the project
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-project
+          path: ${{ runner.temp }}/project.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  shared-workflow:
+    name: Shared workflow
+    needs: [changes, archive]
+    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    uses: ./.github/workflows/android-ci.yml
+    with:
+      artifact: generated-project
+
+  defects:
+    name: Defects
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      - name: Check that each defect is refused
+        run: tests/android/defects.sh
