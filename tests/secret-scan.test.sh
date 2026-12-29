@@ -67,7 +67,7 @@ REQ_android_template_7_1_scans_the_commits_the_remote_does_not_have() {
   [ "$(scans)" = 2 ] || fail "log: $(cat "$CHECK_LOG")"
   local branch line
   for branch in feat/x feat/y; do
-    line="$(grep -F "|--log-opts=--no-textconv $(sha $branch) --not --remotes=origin|" "$CHECK_LOG")" || fail "$branch: $(cat "$CHECK_LOG")"
+    line="$(grep -F "|--log-opts=--no-textconv --text --diff-merges=remerge $(sha $branch) --not --remotes=origin|" "$CHECK_LOG")" || fail "$branch: $(cat "$CHECK_LOG")"
     case "$line" in *'|--redact|'*) ;; *) fail "not redacted: $line" ;; esac
     case "$line" in *'|--exit-code|42|'*) ;; *) fail "exit code: $line" ;; esac
     case "$line" in *"|$(real "$P")|GIT_DIR=unset") ;; *) fail "repository: $line" ;; esac
@@ -118,7 +118,7 @@ REQ_android_template_7_1_a_remote_name_adds_no_option() {
     git -C "$P" config "remote.$name.url" "$R"
     push "$name" "main:feat/$RANDOM$RANDOM"
     assert_accepted
-    grep -qF "|--log-opts=--no-textconv $(sha main)|" "$CHECK_LOG" || fail "$name: $(cat "$CHECK_LOG")"
+    grep -qF "|--log-opts=--no-textconv --text --diff-merges=remerge $(sha main)|" "$CHECK_LOG" || fail "$name: $(cat "$CHECK_LOG")"
   done
 }
 
@@ -154,6 +154,57 @@ REQ_android_template_7_1_finds_a_secret_behind_a_textconv_filter() { # real
   echo '*.txt diff=hidden' > "$P/.gitattributes"; git -C "$P" config diff.hidden.textconv true
   push origin main
   assert_refused; output_has "$LEAK"
+}
+
+REQ_android_template_7_1_finds_a_secret_in_a_file_marked_as_binary() { # real
+  local attribute
+  for attribute in binary -diff; do
+    new_pair; commit_secret
+    echo "*.txt $attribute" > "$P/.gitattributes"
+    push origin main
+    assert_refused; output_has "$LEAK"; assert_secret_hidden
+  done
+}
+
+merge_with_secret() { # merge_with_secret <text of the branch>: a merge commit whose own change holds the secret
+  local text="my text.txt"
+  printf 'one\n' > "$P/$text"; commit_all "$P" base
+  git -C "$P" switch -q -c side; printf '%s\n' "$1" > "$P/$text"; commit_all "$P" side
+  git -C "$P" switch -q main; printf 'main\n' > "$P/other.txt"; [ "$1" != conflict ] || printf 'two\n' > "$P/$text"
+  commit_all "$P" main
+  git -C "$P" -c user.name=t -c user.email=t@t merge -q --no-commit side > /dev/null 2>&1
+  printf 'token = "%s"\n' "$SECRET" > "$P/$text"; commit_all "$P" merge
+  [ "$(git -C "$P" rev-list --merges --count HEAD)" = 1 ] || fail "no merge commit"
+}
+
+REQ_android_template_7_1_finds_a_secret_that_only_a_merge_commit_adds() { # real
+  local text
+  for text in side conflict; do
+    new_pair; merge_with_secret "$text"; push origin main
+    assert_refused; output_has "$(sha HEAD)"; output_has 'my text.txt'
+  done
+}
+
+REQ_android_template_7_1_accepts_binary_files_and_merges_without_a_secret() { # real
+  new_pair
+  head -c 200000 /dev/urandom > "$P/image.png"; cp "$REPO/project/android/gradle/wrapper/gradle-wrapper.jar" "$P/"; commit_all "$P" binary
+  git -C "$P" switch -q -c side; echo a > "$P/a"; commit_all "$P" side; git -C "$P" switch -q main; echo b > "$P/b"; commit_all "$P" main
+  git -C "$P" -c user.name=t -c user.email=t@t merge -q -m merge side
+  push origin main
+  assert_accepted
+}
+
+# git knows remerge since 2.35. The hook goes on without it, because it is installed on every machine.
+REQ_android_template_7_1_scans_with_an_older_git() {
+  fake_gitleaks; new_pair
+  local bin="$TMP_ROOT/old git"; mkdir "$bin"
+  printf '#!/usr/bin/env bash\ncase "$*" in *--diff-merges=remerge*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$bin/git"
+  chmod +x "$bin/git"
+  # Called directly, because git puts itself first on the PATH of its hooks.
+  STATUS=0; OUT="$(cd "$P" && printf 'refs/heads/main %s refs/heads/main %s\n' "$(sha main)" 0000000000000000000000000000000000000000 |
+    PATH="$bin:$PATH" .githooks/pre-push origin "$R" 2>&1)" || STATUS=$?
+  assert_accepted
+  grep -qF "|--log-opts=--no-textconv --text $(sha main) --not --remotes=origin|" "$CHECK_LOG" || fail "$(cat "$CHECK_LOG")"
 }
 
 REQ_android_template_7_1_scans_the_pushed_commit_not_its_replacement() { # real
@@ -204,7 +255,7 @@ REQ_android_template_7_2_says_how_to_find_a_place_it_cannot_read() { # real: a l
   new_pair; printf 'token = "%s"\n' "$SECRET" > "$P/$(printf 'my\nconfig')"; commit_all "$P" one
   push origin main
   assert_refused; assert_secret_hidden
-  output_has "gitleaks git --redact --verbose --log-opts=\"--no-textconv $(sha HEAD) --not --remotes=origin\""
+  output_has "gitleaks git --redact --verbose --log-opts=\"--no-textconv --text --diff-merges=remerge $(sha HEAD) --not --remotes=origin\""
   case "$OUT" in *Fingerprint*) fail "the report is shown: $OUT" ;; esac
 }
 
@@ -258,10 +309,6 @@ REQ_android_template_7_5_applies_the_project_configuration() { # real
   assert_accepted
 }
 
-run_real_case() { # run_real_case <function name>: run_case, or a message without gitleaks
-  if command -v gitleaks >/dev/null 2>&1; then run_case "$1"; else echo "skip $1: gitleaks is not installed"; fi
-}
-
 run_case REQ_android_template_7_1_scans_the_commits_the_remote_does_not_have
 run_case REQ_android_template_7_1_scans_a_commit_pushed_twice_once
 run_real_case REQ_android_template_7_1_accepts_a_branch_the_remote_already_has
@@ -271,6 +318,10 @@ run_case REQ_android_template_7_1_a_remote_name_adds_no_option
 run_real_case REQ_android_template_7_1_finds_a_secret_whatever_the_git_configuration
 run_real_case REQ_android_template_7_1_accepts_a_signed_commit_when_git_shows_signatures
 run_real_case REQ_android_template_7_1_finds_a_secret_behind_a_textconv_filter
+run_real_case REQ_android_template_7_1_finds_a_secret_in_a_file_marked_as_binary
+run_real_case REQ_android_template_7_1_finds_a_secret_that_only_a_merge_commit_adds
+run_real_case REQ_android_template_7_1_accepts_binary_files_and_merges_without_a_secret
+run_case REQ_android_template_7_1_scans_with_an_older_git
 run_real_case REQ_android_template_7_1_scans_the_pushed_commit_not_its_replacement
 run_case REQ_android_template_7_1_says_that_nothing_is_scanned_without_a_working_tree
 run_case REQ_android_template_7_1_does_not_scan_a_deletion_or_a_tag

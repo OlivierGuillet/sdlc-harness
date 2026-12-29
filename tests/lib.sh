@@ -36,6 +36,10 @@ run_case() { # run_case <function name>; the case runs in a subshell
   fi
 }
 
+run_real_case() { # run_real_case <function name>: run_case, or a message when gitleaks is not installed
+  if command -v gitleaks >/dev/null 2>&1; then run_case "$1"; else echo "skip $1: gitleaks is not installed"; fi
+}
+
 fail() { echo "$*"; exit 1; } # aborts the current case
 
 finish() { exit "$FAILED"; }

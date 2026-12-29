@@ -128,7 +128,7 @@ The setup scripts install `templates/githooks/pre-push` in the project as `.gith
 - On a push that sends a branch, it scans the commits that the remote does not have yet with [gitleaks](https://github.com/gitleaks/gitleaks), and refuses the push when it finds a secret or when the scan fails. A push to a URL or a path, instead of a named remote, scans the whole history of the pushed commits. The message gives the file, the commit and the rule, never the secret. Without gitleaks (`brew install gitleaks`), or in a repository without a working tree, one line says that the scan was skipped.
   - Remove the secret from the commits, and revoke it if it was already pushed elsewhere.
   - Declare a false positive in `.gitleaks.toml`, at the root of the repository. Keep `useDefault = true` under `[extend]` there: without it, the default rules do not run.
-  - gitleaks does not see what `git log -p` does not show: files that `.gitattributes` marks as binary or `-diff`, and changes made only in a merge commit.
+  - gitleaks does not see a change made only in a merge of three or more branches or, with a git older than 2.35, in any merge commit. When a merge had a conflict in the file, the path it gives starts with `b/`.
 - Then it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
 - `git push --no-verify` bypasses the whole hook once. Claude uses it only when you ask for that bypass explicitly.
 

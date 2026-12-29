@@ -33,9 +33,12 @@ mask_errors() {
 }
 
 # log_options <commit>: the options of git log that select what the remote does not have, or the whole
-# history when nothing is known of the remote. Without --no-textconv, a filter could hide a secret.
+# history when nothing is known of the remote. Without --no-textconv and --text, the .gitattributes of the
+# project could hide a secret. remerge shows what a merge commit changes itself; git knows it since 2.35.
 log_options() {
-  printf '%s' "--no-textconv $1"
+  printf '%s' "--no-textconv --text"
+  if git log --diff-merges=remerge --max-count=0 "$1" >/dev/null 2>&1; then printf '%s' " --diff-merges=remerge"; fi
+  printf '%s' " $1"
   if has_remote "$remote"; then printf '%s' " --not --remotes=$remote"; fi
 }
 
