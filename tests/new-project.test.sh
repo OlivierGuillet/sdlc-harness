@@ -118,8 +118,6 @@ printed_commands() { # the commands that the script tells to run
 
 REQ_android_template_8_1_creates_a_committed_project() {
   local project file; new_case; project="$WORK/new apps/my app"
-  # A default answer of the user must not add a feature that was not asked for.
-  printf 'defaults:\n  room: true\n  min_sdk: 30\n' > "$COPIER_SETTINGS_PATH"
   create_app --with navigation,hilt --min-sdk 26 --local "new apps/my app"
   assert_success
   assert_answer "$project" "project_name: My App"; assert_answer "$project" "application_id: $ID"
@@ -147,6 +145,14 @@ REQ_android_template_8_1_takes_the_template_from_github() {
   (cd "$WORK" && "$REPO/new-project.sh" --name "My App" --id "$ID" --local app >/dev/null 2>&1) && fail "status 0"
   grep -qxF https://github.com/OlivierGuillet/sdlc-harness.git "$CALLS" || fail "copier: $(cat "$CALLS")"
   ! grep -q -e '^--vcs-ref' "$CALLS" || fail "a version is asked for: $(cat "$CALLS")"
+}
+
+REQ_android_template_8_1_ignores_the_copier_settings_of_the_user() {
+  new_case
+  printf 'defaults:\n  room: true\n  min_sdk: 30\n  package_path: wrong\n' > "$COPIER_SETTINGS_PATH"
+  create_app --local app
+  assert_success; assert_answer "$WORK/app" "min_sdk: 24"; assert_answer "$WORK/app" "room: false"
+  [ -d "$WORK/app/app/src/main/kotlin/com/example/myapp" ] || fail "the code is elsewhere: $(cd "$WORK/app" && find app -name '*.kt')"
 }
 
 REQ_android_template_8_1_creates_a_repository_inside_another_one() {
@@ -193,6 +199,20 @@ REQ_android_template_8_2_creates_a_private_repository_and_pushes() {
   create_app "third app"
   assert_success; assert_pushed "$WORK/third app" third-app
   ! grep -q -e --no-verify "$CALLS" || fail "a hook was bypassed"
+}
+
+assert_pushed_with_gh() { # assert_pushed_with_gh <project>: git asked gh, and nothing else, for the credentials
+  grep -qF -e "|-C $1 -c credential.helper= -c credential.helper=!gh auth git-credential push -u origin main" "$CALLS" \
+    || fail "pushes: $(grep ' push ' "$CALLS")"
+}
+
+# The user can be signed in to gh with a token that git does not know.
+REQ_android_template_8_2_pushes_with_the_account_of_gh() {
+  new_case
+  create_app app; assert_success; assert_pushed_with_gh "$WORK/app"
+  GRADLE_EXIT=1 create_app "red app"
+  assert_output "gh auth setup-git" # for the next pushes, which the user makes
+  : > "$CALLS"; resume; assert_pushed_with_gh "$WORK/red app"
 }
 
 REQ_android_template_8_3_stays_local() {
@@ -299,6 +319,16 @@ REQ_android_template_8_5_leaves_a_used_directory_alone() {
   assert_pushed "$WORK/here" here
 }
 
+REQ_android_template_8_5_leaves_a_directory_used_meanwhile_alone() {
+  new_case
+  mv "$BIN/copier" "$BIN/real-copier"
+  fake_tool copier <<< 'real-copier "$@" && mkdir -p "$TARGET" && echo mine > "$TARGET/README.md"'
+  TARGET="$WORK/app" create_app app
+  [ "$STATUS" != 0 ] || fail "status 0: $OUT"
+  assert_output "is not empty"
+  [ "$(ls -A "$WORK/app")$(cat "$WORK/app/README.md")" = README.mdmine ] || fail "content: $(ls -A "$WORK/app")"
+}
+
 resume() { # runs the commands that the script printed, from another directory
   local commands; commands="$(printed_commands)"
   [ -n "$commands" ] || fail "no command to run next: $OUT"
@@ -333,6 +363,36 @@ REQ_android_template_8_6_keeps_the_project_when_the_commit_fails() {
   resume; assert_committed "$WORK/an app"; assert_pushed "$WORK/an app" an-app
 }
 
+REQ_android_template_8_6_keeps_the_project_when_git_or_the_setup_fails() {
+  new_case
+  mv "$BIN/git" "$BIN/real-git"
+  fake_tool git <<< 'case "$*" in *"/my app init "*) echo "no repository today" >&2; exit 1 ;; esac; exec real-git "$@"'
+  create_app "my app"
+  [ "$STATUS" != 0 ] || fail "status 0: $OUT"
+  assert_output "no repository today"
+  [ ! -e "$WORK/my app/.git" ] && [ -f "$WORK/my app/gradlew" ] || fail "content: $(ls -A "$WORK/my app")"
+  mv "$BIN/real-git" "$BIN/git"
+  resume; assert_committed "$WORK/my app"; assert_pushed "$WORK/my app" my-app
+
+  fake_tool touch <<< 'echo "no marker today" >&2; exit 1'
+  create_app second
+  [ "$STATUS" != 0 ] || fail "status 0: $OUT"
+  assert_output "no marker today"
+  ! printed_commands | grep -q ' init ' || fail "the git repository exists already: $OUT"
+  rm "$BIN/touch"
+  resume; assert_committed "$WORK/second"; assert_pushed "$WORK/second" second
+  git -C "$WORK/second" cat-file -e HEAD:.harness || fail "the harness is not in the commit"
+}
+
+REQ_android_template_8_6_prints_commands_that_can_be_copied() {
+  local utf8; new_case
+  utf8="$(locale -a | grep -i 'utf-\{0,1\}8$' | sed -n 1p)" || fail "no UTF-8 locale"
+  GH_CREATE_ERROR="no" LC_ALL="$utf8" create_app "Mon École"
+  [ "$STATUS" != 0 ] || fail "status 0: $OUT"
+  ! printed_commands | LC_ALL=C grep -q '[^ -~]' || fail "not plain ASCII: $(printed_commands)"
+  resume; assert_pushed "$WORK/Mon École" Mon-cole
+}
+
 REQ_android_template_8_7_never_waits() {
   local pid tries=0; new_case
   export TYPED="$WORK/../typed"
@@ -361,17 +421,22 @@ REQ_android_template_8_7_never_waits() {
 run_case REQ_android_template_8_1_creates_a_committed_project
 run_case REQ_android_template_8_1_uses_the_latest_version
 run_case REQ_android_template_8_1_takes_the_template_from_github
+run_case REQ_android_template_8_1_ignores_the_copier_settings_of_the_user
 run_case REQ_android_template_8_1_creates_a_repository_inside_another_one
 run_case REQ_android_template_8_1_commits_what_the_user_ignores_elsewhere
 run_case REQ_android_template_8_1_prints_its_usage
 run_case REQ_android_template_8_2_creates_a_private_repository_and_pushes
+run_case REQ_android_template_8_2_pushes_with_the_account_of_gh
 run_case REQ_android_template_8_3_stays_local
 run_case REQ_android_template_8_4_checks_everything_before_creating
 run_case REQ_android_template_8_4_accepts_the_name_that_git_finds
 run_case REQ_android_template_8_4_refuses_wrong_arguments
 run_case REQ_android_template_8_4_keeps_the_reason_of_copier
 run_case REQ_android_template_8_5_leaves_a_used_directory_alone
+run_case REQ_android_template_8_5_leaves_a_directory_used_meanwhile_alone
 run_case REQ_android_template_8_6_keeps_the_project_when_github_fails
 run_case REQ_android_template_8_6_keeps_the_project_when_the_commit_fails
+run_case REQ_android_template_8_6_keeps_the_project_when_git_or_the_setup_fails
+run_case REQ_android_template_8_6_prints_commands_that_can_be_copied
 run_case REQ_android_template_8_7_never_waits
 finish

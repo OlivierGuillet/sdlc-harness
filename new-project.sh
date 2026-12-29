@@ -47,6 +47,12 @@ add_features() { # add_features <list separated by commas>: adds them to $featur
   done
 }
 
+refuse_used_directory() { # exits when $directory holds something
+  local content
+  content="$(ls -A "$directory")" || fail "$directory cannot be read"
+  [ -z "$content" ] || fail "$directory is not empty. Give another directory, or an empty one"
+}
+
 is_repository_name() ( # is_repository_name <name>: accepts "name" and "owner/name"
   LC_ALL=C
   case "$1" in '' | -* | /* | */ | */*/* | . | .. | */. | */.. | *[!A-Za-z0-9._/-]*) exit 1 ;; esac
@@ -88,8 +94,9 @@ done
 # 1. Checks, which create nothing
 
 missing=""
-for tool in git jq copier ${is_local:-gh}; do
-  [ "$tool" != 1 ] || continue # --local
+tools="git jq copier"
+if [ -z "$is_local" ]; then tools="$tools gh"; fi
+for tool in $tools; do
   command -v "$tool" >/dev/null 2>&1 && continue
   printf 'error: %s is not installed. Install it, for example with: brew install %s\n' "$tool" "$tool" >&2
   missing=1
@@ -113,8 +120,7 @@ done
 
 case "$directory" in /*) ;; *) directory="$PWD/$directory" ;; esac
 if [ -d "$directory" ]; then
-  content="$(ls -A "$directory")" || fail "$directory cannot be read"
-  [ -z "$content" ] || fail "$directory is not empty. Give another directory, or an empty one"
+  refuse_used_directory
   directory="$(cd "$directory" && pwd)"
 elif [ -e "$directory" ] || [ -L "$directory" ]; then
   fail "$directory exists and is not a directory"
@@ -140,7 +146,9 @@ trap 'rm -rf "$work"' EXIT
 
 # Copier needs the absolute path of a local template.
 [ ! -d "$template" ] || template="$(cd "$template" && pwd -P)"
-# Every feature has an answer, because the settings of Copier can hold other default ones.
+# The settings of the user can hold other default answers.
+echo "{}" > "$work/copier-settings.yml"
+export COPIER_SETTINGS_PATH="$work/copier-settings.yml"
 answers=(--data platform=android --data "project_name=$name" --data "application_id=$id")
 for feature in $FEATURES; do
   case "$features " in *" $feature "*) included=true ;; *) included=false ;; esac
@@ -159,13 +167,16 @@ awk '/^Traceback / { trace = 1; next } trace && /^ / { next } { trace = 0; print
 
 # 2. The local project
 
-mkdir -p "$directory" && directory="$(cd "$directory" && pwd)" && cp -R "$work/project/." "$directory/" ||
+mkdir -p "$directory" && directory="$(cd "$directory" && pwd)" || fail "$directory could not be created"
+refuse_used_directory # again: it may have been used since the first time
+cp -R "$work/project/." "$directory/" ||
   fail "the project could not be written. Delete what is in $directory, then run this script again"
 
 # stop <step> <message>: keeps the project, and prints the commands of this step and of the next ones
 stop() {
   local step="$1" path setup
-  path="$(printf '%q' "$directory")"; setup="$(printf '%q' "$SETUP")"
+  # In a UTF-8 locale, bash 3.2 cuts the characters that are not ASCII.
+  path="$(LC_ALL=C; printf '%q' "$directory")"; setup="$(LC_ALL=C; printf '%q' "$SETUP")"
   {
     printf 'error: %s\nThe project is kept in %s. When the cause is fixed, run:\n\n' "$2" "$directory"
     [ "$step" -gt 1 ] || echo "  git -C $path init -b main"
@@ -174,7 +185,7 @@ stop() {
     [ "$step" -gt 3 ] || echo "  git -C $path commit -m \"$COMMIT_MESSAGE\""
     if [ -z "$is_local" ]; then
       [ "$step" -gt 4 ] || echo "  gh repo create $repository --private --source $path --remote origin"
-      echo "  git -C $path push -u origin main"
+      echo "  git -C $path -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin main"
     fi
   } >&2
   exit 1
@@ -197,8 +208,9 @@ if [ -z "$is_local" ]; then
     stop 4 "the GitHub repository $repository could not be created. If the name is taken, change it in the command below."
   echo "Pushing main. The pre-push hook first builds the project and runs its tests, which takes several minutes."
   echo "If it fails, the project and its repository are kept, and the command to run next is printed."
-  git -C "$directory" push -u origin main ||
-    stop 5 "main could not be pushed. If the check of the project failed, fix the project and commit first."
+  # With the account of gh, as "gh repo create --push" does: git may not know it. An SSH remote ignores this.
+  git -C "$directory" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin main ||
+    stop 5 "main could not be pushed. If the check of the project failed, fix the project and commit first. If git could not sign in to GitHub, run \"gh auth setup-git\", which your next pushes need too."
   echo "Pushed: main, to the private repository $repository"
 fi
 echo "Next: open $directory in Android Studio, or start Claude Code from there."
