@@ -274,6 +274,20 @@ REQ_android_template_1_7_holds_no_path_of_the_machine() {
   done
 }
 
+REQ_android_template_1_7_renders_without_the_git_configuration_of_the_user() {
+  # The template repository is made once per script: another root makes a new one.
+  local p; TMP_ROOT="$(mktemp -d "$TMP_ROOT/signing.XXXXXX")" || fail "no temporary directory"
+  export GIT_CONFIG_GLOBAL="$TMP_ROOT/gitconfig"
+  git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign true
+  git config --file "$GIT_CONFIG_GLOBAL" gpg.program false
+  git init -q "$TMP_ROOT/signed"
+  ! git -C "$TMP_ROOT/signed" -c user.name=t -c user.email=t@t commit -q --allow-empty -m signed 2>/dev/null \
+    || fail "this configuration does not stop a commit"
+  p="$(new_project)"
+  render "$p" || fail "render exited $?"
+  [ -f "$p/settings.gradle.kts" ] || fail "no project was generated"
+}
+
 # The template updates quality.gradle.kts but not the catalog: a plugin named in the catalog would be
 # missing from it, or have another version, after an update.
 REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog() {
@@ -375,7 +389,8 @@ REQ_android_template_6_1_ignores_what_the_template_updates() {
   done
   name=OlivierGuillet/sdlc-harness/.github/workflows/android-ci.yml
   [ "$(ignored_versions "$dependabot" github-actions "$name")" = all ] || fail "the shared workflow is not ignored"
-  for name in com.android.application com.google.devtools.ksp androidx.room:room-runtime; do
+  for name in com.android.application com.google.devtools.ksp androidx.room:room-runtime \
+    org.jetbrains.kotlinx:kotlinx-serialization-core; do
     [ -z "$(ignored_versions "$dependabot" gradle "$name")" ] || fail "$name is ignored"
   done
 }
@@ -419,6 +434,7 @@ run_case REQ_android_template_1_6_keeps_the_data_out_of_backups_and_transfers
 run_case REQ_android_template_1_6_lets_lint_accept_any_project_name
 run_case REQ_android_template_1_6_fits_the_minimum_sdk
 run_case REQ_android_template_1_7_holds_no_path_of_the_machine
+run_case REQ_android_template_1_7_renders_without_the_git_configuration_of_the_user
 run_case REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog
 run_case REQ_android_template_5_1_calls_the_shared_workflow
 run_case REQ_android_template_5_8_has_one_exception_file_per_security_tool

@@ -83,8 +83,10 @@ need_copier() { # call it before the first case that needs Copier: skips the res
 }
 
 # template_repository: prints a temporary repository whose only commit holds the template as it
-# is in the working tree, uncommitted files included. It is made once per test script.
+# is in the working tree, uncommitted files included. It is made once per test script. Call it in a
+# subshell, because it isolates git.
 template_repository() {
+  isolate_git
   local template="$TMP_ROOT/template repository" file
   if [ ! -d "$template" ]; then
     git init -q -b main "$template" || return 1

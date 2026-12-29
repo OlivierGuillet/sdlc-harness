@@ -23,7 +23,9 @@ updates:
           - patch
     ignore:
       # Hilt cannot read the metadata of Kotlin 2.5 yet. A later version of the template lifts this limit.
-      - dependency-name: "org.jetbrains.kotlin*"
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions: ["[2.5,)"]
+      - dependency-name: "org.jetbrains.kotlin:*"
         versions: ["[2.5,)"]
       # Their versions are in gradle/quality.gradle.kts, which "copier update" keeps up to date.
       - dependency-name: "com.diffplug.spotless*"
