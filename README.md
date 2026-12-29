@@ -429,7 +429,7 @@ tests/android/defects.sh
 
 They stop the Gradle daemons at the end, also those of your other projects that use the same Gradle version.
 
-On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects when the pull request changes the template, the setup of the harness (`templates/`), the shared workflow or the CI. Its last job, `Result`, sums up all the others.
+On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects when the pull request changes the template, the setup of the harness (`templates/`), the shared workflow or the CI. Its last job, `Result`, sums up all the others. On a push to `main` with such a change, it runs only the jobs that save a cache of the downloaded files, which the next pull requests restore.
 
 ### Shipping a change
 

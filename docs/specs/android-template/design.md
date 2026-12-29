@@ -296,6 +296,10 @@ Measured on 2026-12-29 with a throwaway application that holds the three feature
   time limit of the job. This is accepted: the run would fail anyway, and only the output of
   `combination.sh` is lost. Robolectric 4.18.1, which ignores this setting, turns to Google's
   mirror of Maven Central instead.
+- The build of the project with the three features downloads 2,132 files, of which 900 MB
+  come from Maven Central. The cache holds 1.2 GB. With it, the other combinations still
+  download 5 to 52 files each, at most 7 MB from Maven Central. The defects, which try other
+  library versions, download 168 files, 37 MB of them from there.
 
 ## Approaches
 
@@ -590,6 +594,11 @@ On each pull request to `main`:
 - `changes`: whether the pull request touches `copier.yml`, `project/`, `ci/`,
   `.github/workflows/`, `tests/android/`, or `templates/` and `tests/lib.sh`, which
   the build tests use. The jobs that build depend on it.
+- `dependencies`: keeps in a cache the files that a build downloads: libraries, Gradle and
+  the Android image of Robolectric, never what a build makes. When there is no cache for
+  the versions of the template, it builds the project with the three features and saves
+  one; otherwise it ends at once. `combinations`, `defects` and `shared-workflow` wait for
+  it, and the first two restore the cache. A cache that cannot be read or saved fails no job.
 - `combinations`: seven generated projects run `scripts/check.sh full`. Most use the
   default minimum SDK, one uses 26 and one 31, because lint refuses version checks
   that the minimum SDK makes useless.
@@ -602,6 +611,12 @@ On each pull request to `main`:
   build. Its check, `Result`, is the only one to require on `main`. GitHub accepts a
   skipped check as passed, and a skipped matrix job or call of a shared workflow does
   not have the name it has when it runs, so the others cannot be required.
+
+On each push to `main` that changes the same files, only `changes`, `dependencies`,
+`archive` and `shared-workflow` run. GitHub shares between pull requests only the caches of
+the default branch, and the cache of `android-ci.yml` is saved only there. A pull request
+that changes a version of the template finds none of them: `dependencies` then downloads
+everything once, and `shared-workflow` once more, because its cache is its own.
 
 ## Tests
 

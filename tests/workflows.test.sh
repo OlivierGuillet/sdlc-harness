@@ -59,7 +59,7 @@ REQ_android_template_5_2_waits_for_a_repository_that_refuses() {
   local options="-Dorg.gradle.internal.repository.max.tentatives=8"
   expect_yaml "$SHARED" "$GRADLE_STEPS" "[[\"Check the project\",\"$options\"],[\"Check the security\",\"$options\"]]"
   expect_yaml "$OWN" "$GRADLE_STEPS" \
-    "[[\"Generate the project and check it\",\"$options\"],[\"Check that each defect is refused\",\"$options\"]]"
+    "[[\"Download them with a build\",\"$options\"],[\"Generate the project and check it\",\"$options\"],[\"Check that each defect is refused\",\"$options\"]]"
 }
 
 REQ_android_template_5_2_runs_the_steps_in_order() {
@@ -217,8 +217,8 @@ RUN_THE_TESTS='.jobs.tests.steps | map(select(.name == "Run the tests"))'
 
 REQ_android_template_9_1_runs_the_tests_on_pull_requests() {
   local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
-  expect_yaml "$OWN" '.["true"]' '{"pull_request":{"branches":["main"]}}'
-  expect_yaml "$OWN" '.jobs.tests | [.needs, .if]' '[null,null]'
+  expect_yaml "$OWN" '.["true"].pull_request' '{"branches":["main"]}'
+  expect_yaml "$OWN" .jobs.tests.needs null
   export CALLS="$workspace/calls"
   fake_script "$workspace/tests/a.test.sh" 0
   fake_script "$workspace/tests/b.test.sh" 1
@@ -273,26 +273,28 @@ REQ_android_template_9_1_gives_nothing_to_a_pull_request() {
 REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request() {
   local template="$REPO/project/android/.github/workflows/ci.yml"
   expect_yaml "$OWN" '.concurrency["cancel-in-progress"]' true
-  expect_yaml "$OWN" .concurrency.group '"sdlc-harness-${{ github.event.pull_request.number }}"'
+  # Each commit on main has its own group.
+  expect_yaml "$OWN" .concurrency.group '"sdlc-harness-${{ github.event.pull_request.number || github.sha }}"'
   expect_yaml "$OWN" '[.jobs[] | select(has("concurrency"))]' '[]'
   # The workflow of a generated project, which also calls the shared workflow, has another group.
   expect_yaml "$template" '.concurrency.group | startswith("sdlc-harness-")' false
 }
 
 REQ_android_template_9_2_builds_the_eight_combinations() {
-  local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
+  local WORKFLOW="$OWN" workspace step='.jobs.combinations.steps | map(select(.run // "" | contains("combination.sh")))'
+  workspace="$(new_project)"
   expect_yaml "$OWN" '.jobs.combinations.strategy | [.["fail-fast"], (.matrix | keys)]' '[false,["include"]]'
   expect_yaml "$OWN" '.jobs.combinations.strategy.matrix.include | map([.combination, .min_sdk] | map(values))' \
     '[["base"],["navigation"],["hilt",26],["room",31],["navigation-hilt"],["navigation-room"],["hilt-room"]]'
   # The eighth is the one that the shared workflow checks.
   expect_yaml "$OWN" '[.jobs.archive.steps[].run // "" | scan("generate[.]sh ([^ ]+)")[0]]' '["navigation-hilt-room"]'
 
-  expect_steps 'running("combination.sh") | map(.env)' \
+  expect_yaml "$OWN" "$step | map(.env)" \
     '[{"COMBINATION":"${{ matrix.combination }}","MIN_SDK":"${{ matrix.min_sdk }}"}]'
   export CALLS="$workspace/calls"
   fake_script "$workspace/tests/android/combination.sh" 0
-  COMBINATION=hilt MIN_SDK=26 run_steps 'running("combination.sh")' "$workspace" || fail "the step failed"
-  COMBINATION=base MIN_SDK='' run_steps 'running("combination.sh")' "$workspace" || fail "the step failed"
+  COMBINATION=hilt MIN_SDK=26 run_steps "$step" "$workspace" || fail "the step failed"
+  COMBINATION=base MIN_SDK='' run_steps "$step" "$workspace" || fail "the step failed"
   [ "$(cat "$CALLS")" = "combination.sh|hilt|26
 combination.sh|base|" ] || fail "calls: $(cat "$CALLS")"
 }
@@ -300,16 +302,16 @@ combination.sh|base|" ] || fail "calls: $(cat "$CALLS")"
 REQ_android_template_9_2_prepares_the_tools_of_the_builds() {
   local WORKFLOW="$OWN"
   expect_yaml "$OWN" '[.jobs | to_entries[] | select([.value.steps[]?.run // ""]
-    | any(contains("pipx install \"copier==$COPIER_VERSION\""))) | .key]' '["tests","combinations","archive","defects"]'
+    | any(contains("pipx install \"copier==$COPIER_VERSION\""))) | .key]' '["tests","dependencies","combinations","archive","defects"]'
   expect_yaml "$OWN" '[.jobs | to_entries[] | select([.value.steps[]?.uses // ""]
-    | any(startswith("actions/setup-java@"))) | .key]' '["combinations","defects"]'
+    | any(startswith("actions/setup-java@"))) | .key]' '["dependencies","combinations","defects"]'
   expect_steps 'using("actions/setup-java") | map(.with) | unique' '[{"distribution":"temurin","java-version":"21"}]'
 }
 
 REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request() {
   local WORKFLOW="$OWN"
   expect_yaml "$OWN" '[.jobs[] | select(has("uses")) | [.uses, .with, .needs]]' \
-    '[["./.github/workflows/android-ci.yml",{"artifact":"generated-project"},["changes","archive"]]]'
+    '[["./.github/workflows/android-ci.yml",{"artifact":"generated-project"},["changes","dependencies","archive"]]]'
   expect_steps 'using("actions/upload-artifact") | map(.with | [.name, .path, .["if-no-files-found"]])' \
     '[["generated-project","${{ runner.temp }}/project.tar","error"]]'
   expect_steps 'running("defects.sh") | map(.run)' '["tests/android/defects.sh"]'
@@ -357,7 +359,8 @@ REQ_android_template_9_4_builds_nothing_for_other_changes() {
     tests/x.test.sh tests/x/lib.sh projects/x copier.yml.bak .github/dependabot.yml; do
     expect_changed false "$repository" "$file"
   done
-  expect_yaml "$OWN" '.jobs | keys' '["archive","changes","combinations","defects","result","shared-workflow","tests"]'
+  expect_yaml "$OWN" '.jobs | keys' \
+    '["archive","changes","combinations","defects","dependencies","result","shared-workflow","tests"]'
   expect_yaml "$OWN" '[.jobs | del(.tests, .changes, .result)[] | [.needs] | flatten | index("changes") | type] | unique' '["number"]'
 }
 
@@ -395,20 +398,97 @@ REQ_android_template_9_4_builds_when_the_changes_are_unknown() {
   done
 
   expect_yaml "$OWN" '.jobs.changes.steps[] | select(.run) | [.id, .env]' \
-    '["changes",{"BASE_SHA":"${{ github.event.pull_request.base.sha }}","HEAD_SHA":"${{ github.event.pull_request.head.sha }}"}]'
+    '["changes",{"BASE_SHA":"${{ github.event.pull_request.base.sha || github.event.before }}","HEAD_SHA":"${{ github.event.pull_request.head.sha || github.sha }}"}]'
   expect_yaml "$OWN" .jobs.changes.outputs '{"template":"${{ steps.changes.outputs.template }}"}'
   # The two commits and their common ancestor must be there.
   expect_yaml "$OWN" '.jobs.changes.steps[0].with["fetch-depth"]' 0
-  expect_yaml "$OWN" '[.jobs | del(.tests, .changes, .result)[] | .if] | unique' \
-    "[\"\${{ !cancelled() && needs.changes.outputs.template != 'false' }}\"]"
+  expect_yaml "$OWN" "[.jobs | del(.tests, .changes, .result)[] | .if
+    | startswith(\"\${{ !cancelled() && needs.changes.outputs.template != 'false'\")] | unique" '[true]'
 }
 
-result_of() { # result_of <tests> <changes> <template> <the four building jobs>...: runs the job "result" on these results
+expect_jobs() { # expect_jobs <event> <output of "changes"> <the jobs that run, in alphabetical order>
+  # The conditions of the workflow use only operators that Ruby shares with GitHub.
+  local condition name found=""
+  yaml "$OWN" -r '.jobs | to_entries[] | "\(.key) \(.value.if // "true")"' | LC_ALL=C sort > "$TMP_ROOT/conditions"
+  while read -r name condition; do
+    condition="$(printf '%s\n' "$condition" | sed -e 's/^\${{ *//' -e 's/ *}}$//' -e "s/github\.event_name/'$1'/g" \
+      -e "s/needs\.changes\.outputs\.template/'$2'/g" -e 's/cancelled()/false/g' -e 's/always()/true/g')"
+    case "$(ruby -e 'p eval(ARGV[0])' "$condition" 2>&1)" in
+      true) found="$found $name" ;;
+      false) ;;
+      *) fail "$name: cannot evaluate $condition" ;;
+    esac
+  done < "$TMP_ROOT/conditions"
+  [ "$found" = " $3" ] || fail "$1, template=$2:$found"
+}
+
+# GitHub shares between pull requests only the caches of main: a commit there that changes the template
+# saves them, and does nothing else.
+REQ_android_template_9_4_builds_on_main_only_what_saves_a_cache() {
+  expect_yaml "$OWN" '.["true"] | [keys, .push]' '[["pull_request","push"],{"branches":["main"]}]'
+  local value
+  for value in true ""; do
+    expect_jobs pull_request "$value" "archive changes combinations defects dependencies result shared-workflow tests"
+    expect_jobs push "$value" "archive changes dependencies shared-workflow"
+  done
+  expect_jobs pull_request false "changes result tests"
+  expect_jobs push false changes
+}
+
+# The downloaded files that the jobs share. Without the cache, all of them ask Maven Central at once for
+# every dependency, and it refuses some.
+REQ_android_template_9_2_downloads_the_dependencies_once() {
+  local WORKFLOW="$OWN" file
+  expect_yaml "$OWN" '.jobs | [.dependencies, .combinations, .defects | .needs]' \
+    '["changes",["changes","dependencies"],["changes","dependencies"]]'
+  # It holds what was downloaded, and nothing that was built: every job must build. The files left out belong
+  # to a running Gradle: its documentation asks not to copy them.
+  expect_yaml "$OWN" '.env.DEPENDENCIES | split("\n") | map(select(. != ""))' "$(jq -nc '["~/.gradle/caches/modules-2/*",
+    "!~/.gradle/caches/modules-2/*.lock", "!~/.gradle/caches/modules-2/gc.properties", "~/.gradle/wrapper/dists",
+    "~/.m2/repository/org/robolectric"]')"
+  expect_yaml "$OWN" '[.jobs | to_entries[] | .key as $job | .value.steps[]? | (.uses // "")
+    | select(startswith("actions/cache")) | [$job, split("@")[0]]]' "$(jq -nc '[["dependencies", "actions/cache/restore"],
+      ["dependencies", "actions/cache/save"], ["combinations", "actions/cache/restore"], ["defects", "actions/cache/restore"]]')"
+  # GitHub finds a cache only with the same paths and the same key.
+  expect_steps 'steps | map(select((.uses // "") | startswith("actions/cache")) | .with.path) | unique' '["${{ env.DEPENDENCIES }}"]'
+  expect_steps 'using("actions/cache/restore") | map(.with.key) | unique' \
+    "[\"android-dependencies-\${{ hashFiles('project/android/**/*.gradle.kts*', 'project/android/gradle/**') }}\"]"
+  expect_steps 'using("actions/cache/save") | map(.with.key)' '["${{ steps.cache.outputs.cache-primary-key }}"]'
+  # The versions, the plugins, the SDK and the Gradle version are all in these files.
+  for file in app/build.gradle.kts.jinja build.gradle.kts.jinja settings.gradle.kts.jinja gradle/quality.gradle.kts \
+    gradle/libs.versions.toml.jinja gradle/wrapper/gradle-wrapper.properties; do
+    [ -f "$REPO/project/android/$file" ] || fail "no $file: correct the key of the cache"
+  done
+}
+
+REQ_android_template_9_2_builds_to_fill_the_cache_only_when_it_is_missing() {
+  local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
+  expect_yaml "$OWN" '.jobs.dependencies.steps | map([.name, .id, .if])' "$(jq -nc --arg missing \
+    "\${{ steps.cache.outputs.cache-hit != 'true' }}" '[["Check out the repository", null, null],
+      ["Look for the downloaded files", "cache", null], ["Set up the JDK", null, $missing], ["Install Copier", null, $missing],
+      ["Download them with a build", null, $missing], ["Save them", null, $missing]]')"
+  expect_yaml "$OWN" '.jobs.dependencies.steps[1].with["lookup-only"]' true
+  export CALLS="$workspace/calls"
+  fake_script "$workspace/tests/android/combination.sh" 0
+  run_steps '.jobs.dependencies.steps | map(select(.name == "Download them with a build"))' "$workspace" || fail "the step failed"
+  [ "$(cat "$CALLS")" = "combination.sh|navigation-hilt-room" ] || fail "calls: $(cat "$CALLS")"
+}
+
+# A cache only saves time: the jobs do the same without it. Every other failure must show.
+REQ_android_template_9_2_a_cache_never_fails_a_job() {
+  local WORKFLOW="$OWN"
+  expect_steps 'steps | map(select(((.uses // "") | startswith("actions/cache")) != (.["continue-on-error"] == true)) | .name)' '[]'
+  expect_steps 'steps | map(.with["fail-on-cache-miss"] // empty)' '[]'
+  expect_yaml "$OWN" '[.jobs[] | select(has("continue-on-error"))]' '[]'
+}
+
+result_of() { # result_of <tests> <changes> <template> <the five building jobs>...: runs the job "result" on these results
   local needs
   needs="$(jq -nc '$ARGS.positional as $r | {tests: {result: $r[0], outputs: {}},
     changes: {result: $r[1], outputs: (if $r[2] == "" then {} else {template: $r[2]} end)},
-    combinations: {result: $r[3], outputs: {}}, archive: {result: $r[4], outputs: {}},
-    "shared-workflow": {result: $r[5], outputs: {}}, defects: {result: $r[6], outputs: {}}}' --args "$@")"
+    dependencies: {result: $r[3], outputs: {}}, combinations: {result: $r[4], outputs: {}},
+    archive: {result: $r[5], outputs: {}}, "shared-workflow": {result: $r[6], outputs: {}},
+    defects: {result: $r[7], outputs: {}}}' --args "$@")"
   NEEDS="$needs" WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > "$TMP_ROOT/result" 2>&1
 }
 
@@ -416,33 +496,36 @@ result_of() { # result_of <tests> <changes> <template> <the four building jobs>.
 # has when it runs, and GitHub accepts a skipped check as passed.
 REQ_android_template_9_4_gives_a_single_result_to_require() {
   local ok=success no=skipped results bad job
-  expect_yaml "$OWN" '.jobs.result | [.name, .if]' '["Result","${{ always() }}"]'
+  expect_yaml "$OWN" '.jobs.result | [.name, .if]' "[\"Result\",\"\${{ always() && github.event_name == 'pull_request' }}\"]"
   expect_yaml "$OWN" '(.jobs | keys - ["result"]) - .jobs.result.needs' '[]' # a job left out could fail unseen
   expect_yaml "$OWN" '.jobs.result.steps | map([.uses, .env])' '[[null,{"NEEDS":"${{ toJSON(needs) }}"}]]'
 
-  result_of $ok $ok true $ok $ok $ok $ok || fail "refused when every job succeeded: $(cat "$TMP_ROOT/result")"
-  for job in tests changes combinations archive shared-workflow defects; do
+  result_of $ok $ok true $ok $ok $ok $ok $ok || fail "refused when every job succeeded: $(cat "$TMP_ROOT/result")"
+  for job in tests changes dependencies combinations archive shared-workflow defects; do
     grep -qxF "$job: success" "$TMP_ROOT/result" || fail "no result of $job: $(cat "$TMP_ROOT/result")"
   done
-  result_of $ok $ok false $no $no $no $no || fail "refused when nothing had to be built: $(cat "$TMP_ROOT/result")"
+  result_of $ok $ok false $no $no $no $no $no || fail "refused when nothing had to be built: $(cat "$TMP_ROOT/result")"
   while read -r results; do
     # shellcheck disable=SC2086
     if result_of $results; then fail "accepted: $results"; fi
     grep -q '^defects: ' "$TMP_ROOT/result" || fail "$results: refused without the results: $(cat "$TMP_ROOT/result")"
-  done <<< "$ok $ok true $no $no $no $no
-$ok $ok unknown $no $no $no $no
-$ok $ok false $no $no $no $ok
-$ok $ok true $ok $ok $no $ok"
+  done <<< "$ok $ok true $no $no $no $no $no
+$ok $ok unknown $no $no $no $no $no
+$ok $ok false $no $no $no $no $ok
+$ok $ok false $ok $no $no $no $no
+$ok $ok true $no $ok $ok $ok $ok
+$ok $ok true $ok $ok $ok $no $ok"
   for bad in failure cancelled skipped; do
-    for results in "$bad $ok true $ok $ok $ok $ok" "$ok $bad true $ok $ok $ok $ok" "$bad $ok false $no $no $no $no" \
-      "$ok $bad false $no $no $no $no" "$ok $ok true $bad $ok $ok $ok" "$ok $ok true $ok $bad $ok $ok" \
-      "$ok $ok true $ok $ok $bad $ok" "$ok $ok true $ok $ok $ok $bad"; do
+    for results in "$bad $ok true $ok $ok $ok $ok $ok" "$ok $bad true $ok $ok $ok $ok $ok" \
+      "$bad $ok false $no $no $no $no $no" "$ok $bad false $no $no $no $no $no" "$ok $ok true $bad $ok $ok $ok $ok" \
+      "$ok $ok true $ok $bad $ok $ok $ok" "$ok $ok true $ok $ok $bad $ok $ok" "$ok $ok true $ok $ok $ok $bad $ok" \
+      "$ok $ok true $ok $ok $ok $ok $bad"; do
       # shellcheck disable=SC2086
       if result_of $results; then fail "accepted: $results"; fi
     done
   done
   # "changes" gave no answer.
-  if result_of $ok $ok "" $no $no $no $no; then fail "accepted without the answer of changes"; fi
+  if result_of $ok $ok "" $no $no $no $no $no; then fail "accepted without the answer of changes"; fi
   if NEEDS='' WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > /dev/null 2>&1; then fail "accepted without results"; fi
 }
 
@@ -469,10 +552,14 @@ run_case REQ_android_template_9_1_gives_nothing_to_a_pull_request
 run_case REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request
 run_case REQ_android_template_9_2_builds_the_eight_combinations
 run_case REQ_android_template_9_2_prepares_the_tools_of_the_builds
+run_case REQ_android_template_9_2_downloads_the_dependencies_once
+run_case REQ_android_template_9_2_builds_to_fill_the_cache_only_when_it_is_missing
+run_case REQ_android_template_9_2_a_cache_never_fails_a_job
 run_case REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request
 run_case REQ_android_template_9_4_builds_nothing_for_other_changes
 run_case REQ_android_template_9_4_reads_only_what_the_pull_request_changes
 run_case REQ_android_template_9_4_builds_when_the_changes_are_unknown
+run_case REQ_android_template_9_4_builds_on_main_only_what_saves_a_cache
 run_case REQ_android_template_9_4_gives_a_single_result_to_require
 need_copier
 run_case REQ_android_template_9_3_archives_a_project_with_the_three_features
