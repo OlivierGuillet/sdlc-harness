@@ -61,6 +61,16 @@ FAKE
 # isolate_git: the current case ignores the global and system git configuration
 isolate_git() { export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; }
 
+yaml() { # yaml <file> <jq arguments>: queries a YAML file. Ruby reads the key "on" as true.
+  local file="$1"; shift
+  ruby -ryaml -rjson -e 'puts JSON.dump(YAML.load_file(ARGV[0]))' "$file" | jq -c "$@"
+}
+
+expect_yaml() { # expect_yaml <file> <jq filter> <expected compact JSON>
+  local value; value="$(yaml "$1" "$2")" || fail "cannot read $(basename "$1")"
+  [ "$value" = "$3" ] || fail "$(basename "$1"): $2 is $value"
+}
+
 git_repo() { # git_repo <dir>: repository on main with one empty commit
   git init -q -b main "$1"
   git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init

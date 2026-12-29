@@ -303,16 +303,6 @@ REQ_android_template_4_5_quality_plugins_are_not_in_the_catalog() {
   done
 }
 
-yaml() { # yaml <file> <jq arguments>: queries a YAML file. Ruby reads the key "on" as true.
-  local file="$1"; shift
-  ruby -ryaml -rjson -e 'puts JSON.dump(YAML.load_file(ARGV[0]))' "$file" | jq -c "$@"
-}
-
-expect_yaml() { # expect_yaml <file> <jq filter> <expected compact JSON>
-  local value; value="$(yaml "$1" "$2")" || fail "cannot read $(basename "$1")"
-  [ "$value" = "$3" ] || fail "$2 is $value"
-}
-
 REQ_android_template_5_1_calls_the_shared_workflow() {
   local p ci; p="$(new_project)"; ci="$p/.github/workflows/ci.yml"
   render "$p" || fail "copier exited $?"
