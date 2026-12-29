@@ -1,0 +1,28 @@
+package {{ application_id }}
+
+{% set imports -%}
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import {{ application_id }}.ui.MainScreen
+import {{ application_id }}.ui.theme.AppTheme
+{%- if hilt %}
+import dagger.hilt.android.AndroidEntryPoint
+{%- endif %}
+{%- endset -%}
+{{ imports.splitlines() | sort(case_sensitive=true) | join('\n') }}
+{% if hilt %}
+@AndroidEntryPoint
+{%- endif %}
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AppTheme {
+                MainScreen()
+            }
+        }
+    }
+}

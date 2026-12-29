@@ -135,6 +135,31 @@ rules_name_the_check_script_and_the_push_rule() { # rules_name_the_check_script_
 global_rules_name_the_check_script_and_the_push_rule() { rules_name_the_check_script_and_the_push_rule dotfiles/CLAUDE.md; }
 project_template_names_the_check_script_and_the_push_rule() { rules_name_the_check_script_and_the_push_rule templates/project.CLAUDE.md; }
 
+# The Android template and its release.
+readme_section() { # readme_section <title>: the lines under this heading, up to the next one of its level or above
+  awk -v title="$1" '
+    /^##+ / { level = index($0, " ") - 1
+      if (inside && level <= inside) inside = 0
+      if (substr($0, level + 2) == title) inside = level }
+    inside' "$REPO/README.md"
+}
+docs_describe_the_android_template() {
+  local title option options text
+  for title in 'Create an Android project' 'The shared Android workflow' 'Release'; do
+    [ -n "$(readme_section "$title")" ] || fail "README has no section: $title"
+  done
+  options="$("$REPO/new-project.sh" --help | sed -n 's/^  \(--[a-z-]*\).*/\1/p')"
+  printf '%s\n' "$options" | grep -qxF -e '--name' || fail "cannot read the options of new-project.sh: $options"
+  for option in $options; do
+    readme_section 'Create an Android project' | grep -qE -e "$option([^a-z-]|\$)" || fail "README does not name the option $option"
+  done
+  readme_section 'Create an Android project' | grep -qF 'copier update' || fail "README does not say how to update a project"
+  for text in 'vX.Y.Z' 'git push origin main:v1' 'no other tag' 'Protect `main`' 'Protect `v1`' \
+    'do not require a pull request' 'first release'; do
+    readme_section 'Release' | grep -qiF -e "$text" || fail "README, Release: does not say: $text"
+  done
+}
+
 run_case project_template_forbids_superpowers_dir
 run_case readme_forbids_superpowers_dir
 run_case global_rules_forbid_superpowers_dir
@@ -168,4 +193,5 @@ run_case plugin_version_is_0_6_0
 run_case readme_documents_the_check_script
 run_case global_rules_name_the_check_script_and_the_push_rule
 run_case project_template_names_the_check_script_and_the_push_rule
+run_case docs_describe_the_android_template
 finish

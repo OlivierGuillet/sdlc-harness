@@ -1,0 +1,40 @@
+package {{ application_id }}
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NavigationTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun `each destination shows its own screen`() {
+        compose.onNodeWithText("Hello Android!").assertIsDisplayed()
+        compose.onNodeWithText("Favorites").performClick()
+        compose.onNodeWithText("Your favorites").assertIsDisplayed()
+        compose.onNodeWithText("Hello Android!").assertDoesNotExist()
+        compose.onNodeWithText("Profile").performClick()
+        compose.onNodeWithText("Your profile").assertIsDisplayed()
+    }
+
+    @Test
+    fun `back returns to the first destination`() {
+        compose.onNodeWithText("Profile").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Hello Android!").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the destination survives the recreation of the activity`() {
+        compose.onNodeWithText("Favorites").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("Your favorites").assertIsDisplayed()
+    }
+}

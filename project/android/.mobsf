@@ -1,0 +1,13 @@
+# Exceptions of mobsfscan, which looks for insecure code and settings. Give the reason of each rule.
+# mobsfscan reads the first item of this list only: keep every key in it.
+---
+- ignore-rules:
+  # Fixed by Android for a target SDK of 29 or more. The target is 37, set in app/build.gradle.kts,
+  # which mobsfscan does not read.
+  - android_task_hijacking2
+
+  # The shared CI accepts by default the rules that only report a missing hardening measure, such as
+  # certificate pinning. To have one of them reported, name it with a severity. Example:
+  #
+  # severity-overrides:
+  #   android_ssl_pinning: WARNING

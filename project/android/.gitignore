@@ -1,0 +1,17 @@
+.gradle/
+.kotlin/
+build/
+# A package can be named "build" too.
+!**/src/**/build/
+local.properties
+
+# What signs a release
+*.jks
+*.keystore
+keystore.properties
+
+# Android Studio
+.idea/
+*.iml
+
+.DS_Store

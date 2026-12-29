@@ -1,7 +1,7 @@
 # Quality hooks, Android setup and GitHub marketplace
 
 Status: requirements and design approved on 2026-12-28. Implemented on
-2026-12-29 (harness 0.6.0), not released yet.
+2026-12-29 (harness 0.6.0) and merged in pull request 1 on 2026-12-29.
 
 This is step 1 of four. Steps 2 to 4 (Copier template for Android, then iOS,
 then Sonar, MobSF and DAST) each get their own design and plan.

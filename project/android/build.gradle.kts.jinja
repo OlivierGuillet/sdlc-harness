@@ -1,0 +1,17 @@
+plugins {
+    alias(libs.plugins.android.application) apply false
+    // Not applied by the modules: the Android plugin compiles Kotlin itself, with the version named here.
+    alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+{%- if navigation %}
+    alias(libs.plugins.kotlin.serialization) apply false
+{%- endif %}
+{%- if hilt or room %}
+    alias(libs.plugins.ksp) apply false
+{%- endif %}
+{%- if hilt %}
+    alias(libs.plugins.hilt) apply false
+{%- endif %}
+}
+
+apply(from = "gradle/quality.gradle.kts")

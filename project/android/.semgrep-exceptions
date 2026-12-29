@@ -1,0 +1,5 @@
+# Exceptions of Semgrep, which looks for insecure code: the full name of one rule per line,
+# with its reason in a comment above it. Example:
+#
+# The hash only names a file in the cache.
+# kotlin.lang.security.use-of-md5.use-of-md5

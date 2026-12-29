@@ -1,0 +1,116 @@
+# The CI of every project generated from project/android. Their ci.yml calls it at "@v1": a change here
+# reaches all of them. It checks out the project in "project" and this repository in "harness".
+#
+# The caller decides when it runs and which run it cancels. A concurrency group here, with the name the
+# caller uses, would cancel the run itself.
+name: Android CI
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: >-
+          For the CI of this repository: the name of an artifact of the same run, to check instead of the
+          calling repository. It holds project.tar, made at the root of a project, with its .git directory.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# With an empty cache, Gradle downloads everything from Maven Central, which sometimes refuses for a while
+# with the status 429. Gradle then tries each file 8 times, over 2 minutes, instead of 3 times, over 3
+# seconds. A refusal that lasts can therefore take the job to its time limit: each refused file waits in turn.
+# This setting is internal to Gradle, which may rename it: tests/android/defects.sh would then fail.
+env:
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The security checks read the full history.
+      - name: Check out the project
+        if: ${{ !inputs.artifact }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the project
+        if: ${{ inputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/artifact
+
+      # git refuses a repository that belongs to someone else.
+      - name: Unpack the project
+        if: ${{ inputs.artifact }}
+        run: |
+          mkdir project
+          tar -xf "$RUNNER_TEMP/artifact/project.tar" --no-same-owner -C project
+
+      # The repository and the commit of this file, not those of the caller. Only "ci" is needed, and the
+      # template would otherwise count in the key of the Gradle cache.
+      - name: Check out the harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          sparse-checkout: ci
+          persist-credentials: false
+
+      - name: Set up the JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The next step computes the key of its cache from the build files of all directories, but from the
+      # version catalogs of "gradle" at the root only.
+      - name: Show the version catalog to the Gradle cache
+        run: ln -s project/gradle gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+
+      # Robolectric downloads them outside the Gradle directory.
+      - name: Cache the Android images of Robolectric
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('project/gradle/libs.versions.toml') }}
+
+      - name: Check the project
+        working-directory: project
+        run: scripts/check.sh full
+
+      # First the path: the tools that could be installed run even when another one could not.
+      - name: Install the security tools
+        if: ${{ !cancelled() }}
+        run: |
+          echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
+          harness/ci/install-security-tools.sh "$RUNNER_TEMP/security-tools"
+
+      - name: Check the security
+        if: ${{ !cancelled() }}
+        run: harness/ci/android-security.sh project
+
+      # Never the reports of the security tools, which may quote a secret.
+      - name: Keep the lint and test reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-reports
+          path: |
+            project/**/build/reports/lint-results-*
+            project/**/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
