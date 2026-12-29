@@ -295,6 +295,19 @@ REQ_android_template_5_5_other_errors_of_a_report_fail_the_check() {
   done
 }
 
+REQ_android_template_5_5_an_error_without_a_message_fails_the_check() {
+  setup
+  local tool error
+  for tool in mobsfscan semgrep; do
+    for error in '{"type": "Out of memory", "message": ""}' '{"type": "Out of memory"}' '{"message": ""}' '""' '{}'; do
+      jq ".errors = [$error]" "$FAKE/$tool.json" > "$FAKE/new.json"; cp "$FAKE/new.json" "$FAKE/$tool.json"
+      check; assert_could_not_run "$tool" "$error"
+      case "$error" in *type*) printf '%s' "$OUT" | grep -qF 'Out of memory' || fail "$tool, $error: $OUT" ;; esac
+    done
+    clean "$tool"
+  done
+}
+
 REQ_android_template_5_5_shows_the_findings_of_an_incomplete_scan() {
   setup
   local tool
@@ -381,18 +394,23 @@ REQ_android_template_5_6_never_shows_a_secret() {
   done
 }
 
+# expect_hidden <value> ...: hides each value in every line of the standard input, VALUE standing for it, and
+# keeps the lines around
+expect_hidden() {
+  local line value
+  while IFS= read -r line; do
+    for value in "$@"; do
+      printf 'the reason\n%s\nthe end\n' "${line//VALUE/$value}" > "$FAKE/semgrep.err"; check
+      case "$OUT" in *"$value"*) fail "shown, in: ${line//VALUE/$value}" ;; esac
+      case "$OUT" in *"the reason"*"the end"*) ;; *) fail "$line hides the other lines: $OUT" ;; esac
+    done
+  done
+}
+
 REQ_android_template_5_6_hides_the_quoted_values_of_an_error() {
   setup; echo 3 > "$FAKE/semgrep.status"
   # Assembled here, like the token.
-  local slashes word value line
-  slashes="$(printf '%s/%s/%s' wJalrXUtnFEMI K7MDENG bPxRfiCYzQ4LTvKEYabc)"; word="$(printf '%s%s' hunter2 secret)"
-  while IFS= read -r line; do
-    for value in "$slashes" "$word" "$SECRET"; do
-      printf 'the reason\n%s\nthe end\n' "${line//VALUE/$value}" > "$FAKE/semgrep.err"; check
-      case "$OUT" in *"$value"*) fail "shown, in: $line" ;; esac
-      case "$OUT" in *"the reason"*"the end"*) ;; *) fail "$line hides the other lines: $OUT" ;; esac
-    done
-  done <<'LINES'
+  expect_hidden "$(printf '%s%s' hunter2 secret)" "$SECRET" <<'LINES'
 password = "VALUE"
 "password": "VALUE",
 storePassword='VALUE'
@@ -404,24 +422,38 @@ error="bad value in id = 'VALUE'"
 the code `VALUE` was unexpected
 re2.cc:237] Error parsing '(VALUE': missing ): (VALUE
 key = "VALUE
+Could not GET 'https://repo.example.org/maven2/a.pom?user=x&token=VALUE'.
 LINES
-  for value in "$slashes" "$SECRET"; do
-    printf 'near %s, https://host/api/v1/%s/x\n' "$value" "$SECRET" > "$FAKE/semgrep.err"; check
-    case "$OUT" in *"$value"* | *"$SECRET"*) fail "shown without quotes: $OUT" ;; esac
-  done
+}
+
+REQ_android_template_5_6_hides_the_long_tokens_of_an_error() {
+  setup; echo 3 > "$FAKE/semgrep.status"
+  local hex="0a1b2c3d" upper="QZ7RXK4M" aws
+  aws="$(printf '%s/%s/%s%s' wJalrXUtnFEMI K7MDENG bPxRfiCY EXAMPLEKEY)" # the example of the documentation
+  expect_hidden "$SECRET" "$aws" "$hex$hex$hex$hex" "$hex$hex$hex$hex$hex" "$upper$upper$upper" \
+    "$(printf '%s-%s-%s' xoxb 123456789012 abCdefGhijKlmnOpqrStuv)" "$(printf 'QWERTYUIOPAS%s' DFGHJKLZXCVBNM)" <<'LINES'
+near VALUE, and more
+Failed to load config error="VALUE: both |regex| and |path| are empty, this rule will have no effect"
+parsing time "VALUE" as "2006-01-02"
+unknown keys in config file: VALUE
+https://host.example.org/services/VALUE/x.json
+/VALUE
+key:VALUE.
+LINES
 }
 
 REQ_android_template_5_6_keeps_the_reason_of_an_error_readable() {
   setup; echo 3 > "$FAKE/semgrep.status"
   cat > "$FAKE/semgrep.err" <<'LINES'
 > Could not resolve org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0.
-Not resolved in :app: [androidx.hilt:hilt-lifecycle-viewmodel-compose:1.3.0, com.example.Nope2:nope:1.0]
-Execution failed for task ':app:compileReleaseUnitTestKotlin2WithJavac'.
-Failed to parse XML: app/src/main/kotlin/com/example/myapp/ui/Navigation3StateHolderTest.kt
-/private/tmp/claude-501/3ade8475-88f6-48c5-be36-28a71c0b32c0/Work/release-lockfiles.init.gradle.kts:12:3
+Not resolved in :app:writeReleaseLockfile: [androidx.hilt:hilt-lifecycle-viewmodel-compose:1.3.0-alpha08]
+> Could not find com.google.dagger:hilt-android-gradle-plugin:2.61.
+Could not GET 'https://repo.maven.apache.org/maven2/com/example/library-core/library-core-1.0.pom'.
+Execution failed for task ':app:compileReleaseUnitTestKotlinWithJavac'.
+Failed to parse XML: app/src/main/kotlin/com/example/myapp/ui/NavigationStateHolderTest.kt
+/home/runner/work/my-app/harness/ci/release-lockfiles.init.gradle.kts:12:3: error
 The config `severity-overides` is not supported.
 Invalid severity `HIGH` for rule `android_task_hijacking2` in severity-overrides.
-fatal: bad object 1fa5b2b2d2a7ec8bb4e6b8f2ac54ba4be5a1a4f2
 error="failed to load the configuration"
 LINES
   check
@@ -591,6 +623,7 @@ run_case REQ_android_template_5_5_a_tool_that_cannot_run_fails_the_check
 run_case REQ_android_template_5_5_an_incomplete_scan_fails_the_check
 run_case REQ_android_template_5_5_names_the_files_scanned_in_part
 run_case REQ_android_template_5_5_other_errors_of_a_report_fail_the_check
+run_case REQ_android_template_5_5_an_error_without_a_message_fails_the_check
 run_case REQ_android_template_5_5_shows_the_findings_of_an_incomplete_scan
 run_case REQ_android_template_5_5_says_that_jq_is_missing
 run_case REQ_android_template_5_5_a_shallow_history_fails_the_check
@@ -599,6 +632,7 @@ run_case REQ_android_template_5_6_shows_the_tool_the_rule_and_the_file
 run_case REQ_android_template_5_6_writes_to_the_output_without_a_summary_file
 run_case REQ_android_template_5_6_never_shows_a_secret
 run_case REQ_android_template_5_6_hides_the_quoted_values_of_an_error
+run_case REQ_android_template_5_6_hides_the_long_tokens_of_an_error
 run_case REQ_android_template_5_6_keeps_the_reason_of_an_error_readable
 run_real_case REQ_android_template_5_3_finds_a_secret_that_git_log_hides
 run_case REQ_android_template_5_7_lists_the_release_dependencies

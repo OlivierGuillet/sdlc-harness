@@ -33,28 +33,28 @@ say() { # say <line> ...: on the standard output and in the summary of the run
 }
 
 # mask_errors: hides what may be a secret in the errors of a tool, which quote the code or the
-# configuration: quoted code, the quoted values that follow "=" or ":", and long tokens that mix digits,
-# upper and lower case. Names of rules, paths and Gradle coordinates stay readable, to show the reason.
+# configuration: quoted code, the quoted values that follow "=" or ":", the parameters of a URL, and every
+# long token that is not made of plain words and version numbers. Such names, Gradle coordinates and paths
+# stay readable, to show the reason. When in doubt, it hides.
 mask_errors() {
   tail -n 200 | jq -Rrs '
-    def mixed: test("[0-9]") and test("[A-Z]") and test("[a-z]");
-    # A name is made of words: no lower case letter is alone in it, and it holds few numbers.
-    def name: (mixed | not) or ((test("(?<![a-z])[a-z](?![a-z])") | not) and ([scan("[0-9]+")] | length) <= 2);
-    def mask_token:
-      split("/") as $parts
-      | if (mixed | not) or all($parts[]; name) then .
-        elif ([$parts[] | select(test("^[a-z]{2,}$"))] | length) >= 2 then # a path or a URL
-          $parts | map(if length >= 16 and (name | not) then "REDACTED" else . end) | join("/")
-        else "REDACTED" end;
+    # Every part is empty, a word in one case or in camel case, a word and a short number, or a number.
+    def plain: all(splits("[-_./:]");
+      test("^([a-z]{1,19}|[A-Z]{1,19}|[a-z]{0,19}([A-Z][a-z]{1,19})+|[a-z]{4,19}[0-9]{1,2}|[0-9]{1,4})?$"));
+    # A token with a "/" may be a key, unless it starts like a path or ends with a file extension.
+    def path: test("^[.]?/|[.][a-z]{1,10}(:[0-9]+)*[.:]*$");
+    def mask_token: if plain and ((contains("/") | not) or path) then . else "REDACTED" end;
     gsub("\u001b\\[[0-9;]*m"; "")
-    | gsub("`(?<text>[^`]*)`"; if .text | test("^[a-z][a-z0-9]*([_-][a-z0-9]+)+$") then "`\(.text)`" else "`REDACTED`" end)
+    | gsub("`(?<text>[^`]*)`"; if .text | test("^[a-z0-9]+([_-][a-z0-9]+)+$") and plain then "`\(.text)`" else "`REDACTED`" end)
     # gitleaks quotes a wrong regular expression, then repeats it without quotes. The next line has the reason.
     | gsub("(?<text>Error parsing )\u0027[^\n]*"; "\(.text)REDACTED")
     # gitleaks gives its reason as error="...": the text inside is still searched.
     | gsub("(?<key>(?<!err)(?<!error)[=:]\\s*)(?<quote>\"\"\"|\u0027\u0027\u0027)(?:.|\\n)*?(?:\\k<quote>|\\z)"; "\(.key)REDACTED")
     | gsub("(?<key>(?<!err)(?<!error)[=:][ \\t]*)(?<quote>[\"\u0027])(?:\\\\.|[^\\\\\\n])*?(?:\\k<quote>|(?=\\n)|\\z)"; "\(.key)REDACTED")
     | gsub("(?<key>[=:]\\s*)\\[\\s*[\"\u0027][^\\]]*\\]?"; "\(.key)[REDACTED]")
-    | gsub("(?<token>[A-Za-z0-9_+/=-]{20,})"; .token | mask_token)
+    # Line by line, because gsub is slow on a long text with many matches.
+    | split("\n") | map(gsub("(?<key>[?&][^=&\\s]+=)[^&\\s\"\u0027]+"; "\(.key)REDACTED")
+        | gsub("(?<token>[A-Za-z0-9_+/=.:-]{20,})"; .token | mask_token)) | join("\n")
     | sub("\\n+$"; "")' 2>/dev/null | tail -n 40 || echo "Its errors could not be shown."
 }
 
@@ -102,7 +102,8 @@ write_rows() { # write_rows <jq filter> [jq option ...]: writes a table row per 
 other_errors() {
   local messages
   messages="$(read_report '.errors[] | select(scanned_in_part | not)
-    | if type == "object" then .message // .type else . end | tostring | gsub("[[:cntrl:]]+"; " ")')" || messages="unknown error"
+    | if type == "object" then [.message, .type] else [.] end
+    | map(select(. != null and . != "") | tostring | gsub("[[:cntrl:]]+"; " "))[0] // "an error without a message"')" || messages="unknown error"
   [ -n "$messages" ] && printf '%s\n' "$messages" >> "$errors"
 }
 
