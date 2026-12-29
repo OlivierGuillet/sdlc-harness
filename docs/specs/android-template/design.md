@@ -1,6 +1,8 @@
 # Android project template and shared CI
 
-Status: requirements and design approved on 2026-12-29.
+Status: requirements and design approved on 2026-12-29. Implemented on
+2026-12-29, not released yet: the merge, the first release and the pilot remain
+(see "Release and pilot").
 
 This is step 2 of four. Step 1 (`docs/specs/quality-hooks/`) made the harness
 run a project's `scripts/check.sh` at the right moments. Steps 3 and 4 (iOS
@@ -362,6 +364,7 @@ ci/release-lockfiles.init.gradle.kts  lists the release dependencies for OSV
 .github/workflows/ci.yml            the CI of this repository
 templates/githooks/pre-push         gains the secret scan
 tests/                              gains the tests of all the above
+tests/android/                      the tests that build generated projects
 ```
 
 `plugins/` and `dotfiles/` do not change.
@@ -433,9 +436,9 @@ version lifts the limit in every project.
   the system, in the order of the Android plugin, so that `env` names the SDK the build
   uses. It stops with a message that names what is missing.
 - **`format`** keeps the existing `.kt` and `.kts` files among its arguments, exits
-  if none is left, and calls `spotlessApply` with `-PspotlessIdeHook`. It reads the
-  report on standard error to decide the exit status. Without a file, it runs
-  `spotlessApply` on everything.
+  if none is left, and calls `spotlessApply` with `-PspotlessIdeHook`. It fails
+  when Gradle fails, or when Spotless reports a file that did not converge, which is no
+  error for Gradle. Without a file, it runs `spotlessApply` on everything.
 - **`fast`** runs `spotlessCheck`, `lintDebug` and `testDebugUnitTest` in one
   Gradle call with `--continue`, so that one run shows every failure.
 - **`full`** runs `fast`, then the `detekt` task with type information, whose failure becomes a warning,
@@ -446,7 +449,7 @@ version lifts the limit in every project.
 `AndroidGradlePluginVersion`, `OldTargetApi`.
 
 A fourth command, `env`, prints the JDK and the SDK the script would use, or fails like
-the others when one is missing. `new-project.sh` uses it.
+the others when one is missing. `new-project.sh` and `ci/android-security.sh` use it.
 
 ### Shared workflow
 
@@ -454,13 +457,20 @@ One job on `ubuntu-24.04`, limited to 30 minutes. A second job would repeat the
 checkout and the Gradle setup, and GitHub rounds each job up to a full minute.
 
 1. Check out the project with its full history, without keeping the credentials.
-2. Check out this repository at `job.workflow_sha`, in another directory.
+2. Check out this repository at `job.workflow_sha`, in another directory. A sparse
+   checkout takes `ci` only, because the build files of the template would otherwise
+   count in the key of the Gradle cache.
 3. Set up JDK 21, Gradle with the `basic` cache, and a cache for the Android
-   images Robolectric downloads outside the Gradle directory.
+   images Robolectric downloads outside the Gradle directory. Before Gradle, a link
+   `gradle` at the root of the workspace shows the version catalog of the project to
+   that cache, which looks for catalogs there only.
 4. Run `scripts/check.sh full`.
 5. Even if step 4 failed: install the security tools and run
    `ci/android-security.sh`.
-6. On failure, keep the lint and test reports for 7 days.
+6. On failure, keep the lint and test reports for 7 days. They quote lines of the
+   source code, so a committed secret could appear in them. This is accepted: whoever
+   can download them can read the repository. The reports of the security tools are
+   never kept.
 
 The project calls it on pull requests to `main` and on pushes to `main`, with
 `contents: read` and a concurrency group that cancels the previous run of the same
@@ -468,7 +478,8 @@ pull request.
 
 `ci/android-security.sh <project>` runs every tool, then fails if one of them
 reported something or could not run. It reads their JSON reports and writes one
-table per tool in the run summary: rule, file, line, never the matched text.
+table per tool in the run summary: rule, file and line, or package, version and
+vulnerability for OSV-Scanner, never the matched text.
 
 | Tool | Scans | Fails on | Exceptions |
 |---|---|---|---|
@@ -498,7 +509,8 @@ table per tool in the run summary: rule, file, line, never the matched text.
   `--exclude-rule`.
 - **OSV-Scanner** gets `osv-scanner.toml` through `--config`, because it would
   otherwise apply only to its own directory. It needs lock files. An init script of this repository makes Gradle
-  write them for `releaseRuntimeClasspath` during the run. Projects therefore hold
+  write them for `releaseRuntimeClasspath`, and for the one of each product flavor,
+  during the run. Projects therefore hold
   no lock file to keep up to date.
 - The Semgrep rules and the vulnerability database are downloaded at each run:
   they are not pinned, and a run can turn red without a change in the project.
@@ -550,14 +562,16 @@ message says that a secret already pushed elsewhere must be revoked, and names
    `--local`), the git identity and the target directory. Unless `--local`, check
    also that a JDK 21 and the Android SDK are found, with `check.sh env`: the push of step 4 needs them. Nothing is created before all of this
    passes.
-2. Run Copier with the latest `v` tag of this repository on GitHub.
+2. Run Copier with the latest `v` tag of this repository on GitHub, in a temporary
+   directory, then copy the result: Copier checks the answers, and a refused one leaves
+   nothing behind.
 3. Create the git repository, run `templates/android-setup.sh`, commit on `main`.
 4. Create the private repository with `gh` and push `main`. The pre-push hook allows
    the creation of `main` and runs the fast check, which is the first proof that the
    project builds.
 
-`--repo` defaults to the name of the directory. Every command runs without a
-terminal, so that none can wait for an answer. Options documented as "for tests"
+`--repo` defaults to the name of the directory. Every command runs without standard
+input, and git without its prompts, so that none can wait for an answer. Options documented as "for tests"
 replace the source and version of the template. No secret is handled in this step.
 
 ### CI of this repository
@@ -572,8 +586,8 @@ On each pull request to `main`:
 - `combinations`: seven generated projects run `scripts/check.sh full`. Most use the
   default minimum SDK, one uses 26 and one 31, because lint refuses version checks
   that the minimum SDK makes useless.
-- `shared-workflow`: the eighth, with the three features, goes through
-  `android-ci.yml` of the pull request as an archive.
+- `archive` and `shared-workflow`: the eighth, with the three features, is generated and
+  goes through `android-ci.yml` of the pull request as an archive.
 - `defects`: the same project receives one defect at a time, and the script checks
   that the right tool refuses it.
 - `result`: always runs, and passes only when `tests` and `changes` succeeded and the
@@ -588,7 +602,8 @@ Three levels, so that most of them stay quick:
 
 1. **Bash tests with fake tools** (`tests/*.test.sh`): arguments, order, exit
    statuses and messages of `check.sh`, `new-project.sh`, `android-security.sh` and
-   the pre-push hook. They need no JDK and no network.
+   the pre-push hook. They need no JDK and no network. The cases that need the real
+   gitleaks are skipped with a message where it is missing, and never in CI.
 2. **Rendering tests** with the real Copier: the questions, the content of the eight
    combinations, updates between two versions of a template in a temporary
    repository. They are skipped with a message where Copier is missing, and never in
@@ -633,11 +648,9 @@ the pilot only. The Android SDK is there with platform 37.0; the first build dow
   files.
 - The way `check.sh` groups Gradle calls, if the requirements still hold.
 
-## Decisions to record
+## Decisions
 
-Four ADRs, once this design is approved:
-
-1. Copier template that updates the tooling files only.
-2. Security tools in the shared workflow, gitleaks also before a push.
-3. Quality tools configured in one applied script, detekt from its command line.
-4. Android stack: Kotlin and SDK levels, Navigation 3, Hilt, Room, tests on the JVM.
+- ADR 0004: Copier template that updates the tooling files only.
+- ADR 0005: security tools in the shared workflow, gitleaks also before a push.
+- ADR 0006: quality tools configured in one applied script, detekt from its command line.
+- ADR 0007: Android stack: Kotlin and SDK levels, Navigation 3, Hilt, Room, tests on the JVM.

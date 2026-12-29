@@ -1,10 +1,15 @@
 # sdlc-harness
 
-Personal SDLC harness for Claude Code, shipped as a plugin marketplace plus dotfiles.
+Personal SDLC harness for Claude Code, shipped as a plugin marketplace plus dotfiles. It works in a project of any kind, in any language, and needs no project template:
 
 - **Specs and plans** with [superpowers](https://github.com/obra/superpowers) `brainstorming` and `writing-plans`: EARS requirements and design in `docs/specs/<feature>/design.md`, the plan in `docs/specs/<feature>/plan.md`.
 - **Execution** with superpowers: TDD, subagent-driven development, code review, verification.
 - **Guardrails** with the `harness-sdlc` plugin: EARS and ADR skills, plus hooks that enforce them in opted-in projects. When a project has an executable `scripts/check.sh`, hooks also run its formatter, lint and tests.
+
+To [add it to a project](#add-the-harness-to-a-project), you need nothing else. For Android only, this repository also offers two optional parts:
+
+- **A project template**: one command [creates an Android project](#create-an-android-project) with its checks, its CI and the harness in place.
+- **A shared CI workflow**, which the created projects [call from GitHub Actions](#the-shared-android-workflow).
 
 ```
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
@@ -19,7 +24,12 @@ dotfiles/install.sh                 links both files into ~/.claude
 templates/                          per-project settings (iOS, Android, web), setup scripts, project CLAUDE.md
   templates/ios-setup.sh, templates/android-setup.sh, templates/web-setup.sh
   templates/githooks/pre-push       git hook that the setup scripts install in projects
-tests/                              bash tests for the setup scripts and hooks
+new-project.sh                      creates an Android project from the template
+copier.yml, project/android/        the Android template: its questions and its files
+.github/workflows/android-ci.yml    the CI workflow that the Android projects share
+.github/workflows/ci.yml            the CI of this repository
+ci/                                 the security checks that the shared workflow runs
+tests/                              bash tests; those in tests/android/ build generated projects
 ```
 
 ## Install on a fresh machine
@@ -39,7 +49,7 @@ claude doctor
 
 `install.sh` ends by printing these plugin commands, next to the ones for a machine that already had the harness. Claude Code registers the `claude-plugins-official` marketplace the first time it starts in a terminal. If the superpowers install does not find it, run `claude plugin marketplace add anthropics/claude-plugins-official` and try again.
 
-The plugin is then read from GitHub. The clone is still needed for the linked `CLAUDE.md`, `install.sh` and the setup scripts in `templates/`.
+The plugin is then read from GitHub. The clone is still needed for the linked `CLAUDE.md`, `install.sh`, `new-project.sh` and the setup scripts in `templates/`.
 
 What `install.sh` does:
 
@@ -94,7 +104,7 @@ Remove `.harness` to turn the guardrails off for a project. Skills stay availabl
 
 ## The check script
 
-A project can provide one entry point for its formatter, lint and tests: an executable file `scripts/check.sh` at its root. The project owns it and the harness does not install one. Any project can write its own, in any language, as long as it follows this contract:
+A project can provide one entry point for its formatter, lint and tests: an executable file `scripts/check.sh` at its root. The project owns it, and the setup scripts do not install one. A project made from the [Android template](#create-an-android-project) already has one. Any project can write its own, in any language, as long as it follows this contract:
 
 | Call | Does | Exit status |
 |---|---|---|
@@ -190,6 +200,8 @@ It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.
 
 ### Android
 
+This recipe is for a project that already exists. For a new application, [create the project](#create-an-android-project) instead: it already holds the harness.
+
 ```bash
 ~/sdlc-harness/templates/android-setup.sh /path/to/project
 ```
@@ -253,6 +265,84 @@ git config core.hooksPath .githooks
 ```
 
 Whatever the recipe, commit `.harness`, `CLAUDE.md`, `.gitignore`, `docs/`, and `.githooks/` and `.claude/settings.json` when they exist. Do not commit the `*.bak-*` backups.
+
+## Create an Android project
+
+`new-project.sh` creates an Android application with Kotlin and Jetpack Compose. It holds a [check script](#the-check-script), tests, a CI and the harness. The script commits it, creates a private GitHub repository and pushes `main` there.
+
+You need the harness, [installed](#install-on-a-fresh-machine) from a clone of this repository, and:
+
+- `git`, with your name and email address set, and `jq`;
+- [Copier](https://copier.readthedocs.io), version 9.10 or later;
+- `gh`, signed in with `gh auth login`;
+- a JDK 21 or later;
+- the Android SDK, installed with Android Studio, with its licenses accepted;
+- gitleaks, recommended: without it, the pre-push hook skips its secret scan.
+
+On macOS, Homebrew installs all of them but the SDK:
+
+```bash
+brew install git jq copier gh openjdk@21 gitleaks
+```
+
+Then, from the clone of the harness:
+
+```bash
+cd ~/sdlc-harness
+./new-project.sh --name "My App" --id com.example.myapp --with navigation,hilt,room ~/projects/my-app
+```
+
+| Option | Meaning |
+|---|---|
+| `--name <name>` | name of the application. Required |
+| `--id <application id>` | application ID, also the package of the code. Required |
+| `--with <features>` | features to include, separated by commas: `navigation` (Navigation 3), `hilt`, `room`. None by default |
+| `--min-sdk <number>` | minimum SDK, from 24 to 37. 24 by default |
+| `--repo <name>` | name of the GitHub repository, `name` or `owner/name`. By default, the name of the directory |
+| `--local` | creates no GitHub repository. `gh` is not needed, and the JDK and the SDK only when you build |
+| `--help` | prints the options |
+
+`--template <source>` and `--template-ref <ref>` are for tests: they take the template from another place or at another git reference.
+
+- The script takes the latest released version of the template from GitHub, not the files of your clone.
+- It asks no question. When something is missing, it says what to install and creates nothing.
+- The directory must be empty, or not exist yet.
+- The push first runs `scripts/check.sh fast`, which takes several minutes. If it fails, the project and its GitHub repository are kept, and the script prints the commands to run next.
+
+The `README.md` of the new project describes its checks and its files for security exceptions.
+
+### Update a project
+
+A project can receive the improvements made to the template since its creation. Commit your work first: Copier refuses to run in a git repository with uncommitted changes. Then, on a new branch of the project:
+
+```bash
+copier update --defaults       # --defaults keeps your answers and asks nothing
+```
+
+- Only the tooling files change: `scripts/check.sh`, `gradle/quality.gradle.kts`, `config/detekt.yml`, `lint.xml`, `.editorconfig`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`. The application code, the library versions and every other file stay as they are.
+- Your own changes to the tooling files are kept. Where you and the template changed the same lines, Copier leaves conflict markers (`<<<<<<<`), as git does. Solve them before you commit.
+- Do not edit `.copier-answers.yml`: Copier records there the version of the template and your answers.
+- The files of the harness (`CLAUDE.md`, `.claude/settings.json`, the pre-push hook) do not come from the template. To update them, run `templates/android-setup.sh` again.
+
+## The shared Android workflow
+
+The projects made from the template have almost no CI code. Their `.github/workflows/ci.yml` calls `.github/workflows/android-ci.yml` of this repository at `@v1`, for each pull request to `main` and each commit on `main`. When `v1` changes, every project gets the change at its next run, without a commit or an update in the project. This also means that the CI of a project runs code that the owner of this repository controls.
+
+In one job on Linux, the workflow runs `scripts/check.sh full`, then four security tools, even when the first part failed:
+
+| Tool | Looks for | Exceptions, in the project |
+|---|---|---|
+| gitleaks | secrets in the history of the commit | `.gitleaks.toml` |
+| mobsfscan | insecure Android code and settings | `.mobsf` |
+| Semgrep | insecure code | `.semgrep-exceptions` |
+| OSV-Scanner | known vulnerabilities in the dependencies of the release application | `osv-scanner.toml` |
+
+- Any finding fails the run. Fix it, or add an exception with its reason to the file of the tool. The mobsfscan rules that only report a missing hardening measure, such as certificate pinning, are accepted by default.
+- The findings are in the summary of the run, which never shows the value of a secret.
+- When a run fails, its lint and test reports are kept for 7 days.
+- The workflow needs no secret and only reads the repository.
+- The Semgrep rules and the list of vulnerabilities are downloaded at each run, so a run can fail without a change in the project.
+- On GitHub Free, a failed run does not prevent the merge of a pull request in a private repository. Look at the result before you merge.
 
 ## Daily workflow
 
@@ -328,9 +418,22 @@ The "plugin directory" findings (license, icon) only concern a submission to Ant
 for t in tests/*.test.sh; do "$t" || echo "FAILED: $t"; done
 ```
 
-Plain bash, no framework. Each case runs against a temporary project directory whose name contains a space. `workflow-docs.test.sh` checks that the README, the global rules and the project template describe the same workflow steps. `layering.test.sh` checks that the plugin and the dotfiles do not depend on the tooling of one kind of project.
+Plain bash, no framework. Some tests need Copier or gitleaks: without them they are skipped, and fail in CI. Each case runs against a temporary project directory whose name contains a space. `workflow-docs.test.sh` checks that the README, the global rules and the project template describe the same workflow steps. `layering.test.sh` checks that the plugin and the dotfiles do not depend on the tooling of one kind of project.
+
+The tests in `tests/android/` generate Android projects, build them and plant defects in them. They need Copier, a JDK 21, the Android SDK, Python 3.10 or later and the network, and take several minutes each. Run one at a time:
+
+```bash
+tests/android/combination.sh navigation-hilt-room    # or base, or other features in this order
+tests/android/defects.sh
+```
+
+They stop the Gradle daemons at the end, also those of your other projects that use the same Gradle version.
+
+On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects when the pull request changes the template, the shared workflow or the CI. Its last job, `Result`, sums up all the others.
 
 ### Shipping a change
+
+This section is about the plugin and the files used from the clone. For the Android template and the shared workflow, see [Release](#release).
 
 Installed plugins are cached by version: a change to `plugins/harness-sdlc/` reaches the projects only when `version` changes.
 
@@ -352,3 +455,36 @@ claude --plugin-dir plugins/harness-sdlc
 ```
 
 From another project, give the full path of that directory.
+
+### Release
+
+The Android template and the shared workflow are released separately, from a commit of `main` whose pull request passed the CI:
+
+| What | Released by | Who gets it |
+|---|---|---|
+| Template (`copier.yml`, `project/android/`) | a new tag `vX.Y.Z` on `main` | new projects, and the others when they run `copier update` |
+| Shared workflow (`android-ci.yml`, `ci/`) | moving the branch `v1` to `main` | every project, at its next CI run |
+
+Get the merged commit first:
+
+```bash
+git switch main && git pull
+```
+
+To release the template, with the next version number:
+
+```bash
+git tag vX.Y.Z
+git push origin vX.Y.Z
+```
+
+To release the workflow:
+
+```bash
+git push origin main:v1
+```
+
+- **Create no other tag in this repository**, for the plugin or for anything else. Copier reads the tags as versions of the template and takes the latest one.
+- Moving `v1` acts on all the projects at once. A change that existing projects could not follow goes to a new branch `v2` instead.
+- When a template version needs a change of the workflow, release the workflow first.
+- `main` and `v1` are protected on GitHub. `Result` is the only required check on `main`: the jobs that build are skipped when there is nothing to build, so they cannot be required themselves.
