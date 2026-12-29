@@ -145,7 +145,7 @@ pilot project. The old generator can then be retired.
 1. When a pull request to `main` of this repository is opened or updated, the CI shall run the tests of `tests/`.
 2. When such a pull request changes the template or the shared workflow, the CI shall generate the eight combinations and run `scripts/check.sh full` on each.
 3. When such a pull request changes the template or the shared workflow, the CI shall run the security part of the shared workflow, as changed by the pull request, on a generated project that includes the three features.
-4. When such a pull request changes neither the template, the shared workflow nor the CI of this repository, the CI shall build no generated project.
+4. When such a pull request changes neither the template, the setup of the harness, the shared workflow nor the CI of this repository, the CI shall build no generated project.
 
 ## Goals
 
