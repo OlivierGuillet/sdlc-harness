@@ -1,0 +1,57 @@
+{% set always_dynamic = min_sdk >= 31 -%}
+package {{ application_id }}.ui.theme
+
+{% if not always_dynamic -%}
+import android.os.Build
+{% endif -%}
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+{% if not always_dynamic -%}
+import androidx.compose.material3.darkColorScheme
+{% endif -%}
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+{% if not always_dynamic -%}
+import androidx.compose.material3.lightColorScheme
+{% endif -%}
+import androidx.compose.runtime.Composable
+{% if not always_dynamic -%}
+import androidx.compose.ui.graphics.Color
+{% endif -%}
+import androidx.compose.ui.platform.LocalContext
+
+{% if not always_dynamic -%}
+private val DarkColors =
+    darkColorScheme(
+        primary = Color(0xFFD0BCFF),
+        secondary = Color(0xFFCCC2DC),
+        tertiary = Color(0xFFEFB8C8)
+    )
+private val LightColors =
+    lightColorScheme(
+        primary = Color(0xFF6650A4),
+        secondary = Color(0xFF625B71),
+        tertiary = Color(0xFF7D5260)
+    )
+
+{% endif -%}
+@Composable
+fun AppTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+{%- if always_dynamic %}
+    val context = LocalContext.current
+    val colors = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+{%- else %}
+    val colors =
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                val context = LocalContext.current
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+
+            darkTheme -> DarkColors
+
+            else -> LightColors
+        }
+{%- endif %}
+    MaterialTheme(colorScheme = colors, content = content)
+}

@@ -1,0 +1,51 @@
+# {{ project_name }}
+
+Android application, written in Kotlin with Jetpack Compose.
+
+## Requirements
+
+- JDK 21 or later
+- The Android SDK, installed with Android Studio or named by `ANDROID_HOME`. The first build downloads
+  the missing platform once its license is accepted.
+
+## Checks
+
+| Command | What it does |
+|---|---|
+| `scripts/check.sh format [file ...]` | formats the given Kotlin files, or all of them |
+| `scripts/check.sh fast` | checks the formatting, runs Android Lint and the unit tests |
+| `scripts/check.sh full` | the same, then detekt, then the release build |
+
+The unit tests run on the JVM: no device or emulator is needed. detekt only warns.
+
+## Security exceptions
+
+The CI also runs four security tools. When one of them reports something that does not apply to this
+project, add an exception, with its reason, to the file of the tool:
+
+| Tool | Looks for | Exceptions |
+|---|---|---|
+| gitleaks | secrets in the history | `.gitleaks.toml` |
+| mobsfscan | insecure Android code and settings | `.mobsf` |
+| Semgrep | insecure code | `.semgrep-exceptions` |
+| OSV-Scanner | known vulnerabilities in the dependencies | `osv-scanner.toml` |
+
+## Template updates
+
+This project was generated with [Copier](https://copier.readthedocs.io). To get the latest version of
+its check script, CI and tool configuration, commit your work, then run:
+
+```
+copier update
+```
+
+The application code, the library versions and this file are not changed. Review the result, solve
+the conflicts if there are any, and commit.
+
+## After a clone
+
+Git does not enable the hooks of a repository by itself. Run this once in each new clone:
+
+```
+git config core.hooksPath .githooks
+```

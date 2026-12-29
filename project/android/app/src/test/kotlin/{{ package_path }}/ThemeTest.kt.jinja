@@ -1,0 +1,54 @@
+package {{ application_id }}
+
+{% set imports -%}
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import {{ application_id }}.ui.theme.AppTheme
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+{%- endset -%}
+{{ imports.splitlines() | sort(case_sensitive=true) | join('\n') }}
+
+@RunWith(AndroidJUnit4::class)
+class ThemeTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun `the application starts on the first screen`() {
+        compose.onNodeWithText("Hello Android!").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the background is light by default`() {
+        val luminance = themeBackground().luminance()
+        assertTrue("luminance: $luminance", luminance > 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun `the background is dark when the system is in dark mode`() {
+        val luminance = themeBackground().luminance()
+        assertTrue("luminance: $luminance", luminance < 0.5f)
+    }
+
+    private fun themeBackground(): Color {
+        var background = Color.Unspecified
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                AppTheme { background = MaterialTheme.colorScheme.background }
+            }
+        }
+        compose.waitForIdle()
+        return background
+    }
+}

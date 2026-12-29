@@ -1,0 +1,23 @@
+package {{ application_id }}
+
+{% set imports -%}
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import {{ application_id }}.ui.MainScreen
+import {{ application_id }}.ui.theme.AppTheme
+{%- endset -%}
+{{ imports.splitlines() | sort(case_sensitive=true) | join('\n') }}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AppTheme {
+                MainScreen()
+            }
+        }
+    }
+}

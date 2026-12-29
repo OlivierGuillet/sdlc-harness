@@ -1,0 +1,8 @@
+plugins {
+    alias(libs.plugins.android.application) apply false
+    // Not applied by the modules: the Android plugin compiles Kotlin itself, with the version named here.
+    alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+}
+
+apply(from = "gradle/quality.gradle.kts")

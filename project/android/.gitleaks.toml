@@ -1,0 +1,11 @@
+# Exceptions of gitleaks, which looks for secrets in the history of this repository.
+# Only for a false positive: a real secret must be revoked, even after its removal.
+
+[extend]
+# Keep this line: without it, the default rules do not run and nothing is ever found.
+useDefault = true
+
+# Example:
+# [[allowlists]]
+# description = "Public sample key of the test server"
+# paths = ['''app/src/test/resources/sample-key\.json$''']

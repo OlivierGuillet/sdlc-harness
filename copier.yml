@@ -1,0 +1,70 @@
+# Questions and settings of the project template. The files are in project/<platform>/;
+# only those that end in .jinja are rendered, the others are copied as they are.
+
+_min_copier_version: "9.10.0"
+_subdirectory: "project/{{ platform }}"
+
+platform:
+  type: str
+  help: Platform of the application
+  choices:
+    - android
+  default: android
+
+project_name:
+  type: str
+  help: Name of the application, also shown under its icon
+  placeholder: My App
+  validator: >-
+    {% if not (project_name | regex_search('^[\\w-]([\\w -]*[\\w-])?\\Z')) %}
+    project_name: use letters, digits, spaces, "-" and "_", with no space at either end
+    {% endif %}
+
+application_id:
+  type: str
+  help: Application ID, also the package of the code
+  placeholder: com.example.myapp
+  validator: >-
+    {% set reserved = [
+      'abstract', 'as', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class', 'const',
+      'continue', 'default', 'do', 'double', 'else', 'enum', 'extends', 'false', 'final', 'finally', 'float',
+      'for', 'fun', 'goto', 'if', 'implements', 'import', 'in', 'instanceof', 'int', 'interface', 'is', 'long',
+      'native', 'new', 'null', 'object', 'package', 'private', 'protected', 'public', 'return', 'short',
+      'static', 'strictfp', 'super', 'switch', 'synchronized', 'this', 'throw', 'throws', 'transient', 'true',
+      'try', 'typealias', 'typeof', 'val', 'var', 'void', 'volatile', 'when', 'while'
+    ] %}
+    {% if not (application_id | regex_search('^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+\\Z')) %}
+    application_id: use at least two parts separated by dots, each made of lowercase letters and digits and starting with a letter
+    {% elif application_id.split('.') | select('in', reserved) | list %}
+    application_id: "{{ application_id.split('.') | select('in', reserved) | first }}" is a reserved word of Java or Kotlin
+    {% endif %}
+
+min_sdk:
+  type: int
+  help: Minimum SDK, from 24 (Android 7.0) to 37
+  default: 24
+  validator: >-
+    {% if min_sdk < 24 or min_sdk > 37 %}
+    min_sdk: use a number from 24 to 37
+    {% endif %}
+
+navigation:
+  type: bool
+  help: Include Navigation 3, with three destinations?
+  default: false
+
+hilt:
+  type: bool
+  help: Include Hilt?
+  default: false
+
+room:
+  type: bool
+  help: Include Room, with a sample database?
+  default: false
+
+# Computed, never asked.
+package_path:
+  type: str
+  default: "{{ application_id | replace('.', '/') }}"
+  when: false

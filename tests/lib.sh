@@ -74,3 +74,40 @@ real() { # real <dir>: physical path
 calls() { # number of calls logged by the fake check script
   if [ -f "${CHECK_LOG:-}" ]; then wc -l < "$CHECK_LOG" | tr -d ' '; else echo 0; fi
 }
+
+need_copier() { # call it before the first case that needs Copier: skips the rest of the script, or fails in CI
+  command -v copier >/dev/null 2>&1 && return 0
+  if [ -n "${CI:-}" ]; then echo "FAIL $(basename "$0"): copier is not installed"; exit 1; fi
+  echo "skip $(basename "$0"): copier is not installed"
+  exit "$FAILED"
+}
+
+# template_repository: prints a temporary repository whose only commit holds the template as it
+# is in the working tree, uncommitted files included. It is made once per test script.
+template_repository() {
+  local template="$TMP_ROOT/template repository" file
+  if [ ! -d "$template" ]; then
+    git init -q -b main "$template" || return 1
+    git -C "$REPO" ls-files -z --cached --others --exclude-standard -- copier.yml project |
+      while IFS= read -r -d '' file; do
+        [ -e "$REPO/$file" ] || continue # deleted, not committed yet
+        mkdir -p "$template/$(dirname "$file")" && cp -p "$REPO/$file" "$template/$file" || return 1
+      done || return 1
+    git -C "$template" add -A &&
+      git -C "$template" -c user.name=t -c user.email=t@t commit -q --allow-empty -m template || return 1
+  fi
+  printf '%s' "$template"
+}
+
+# render <directory> [question=value ...]: generates a project from the template of the working
+# tree and returns Copier's status. The name and the application ID have a default value.
+render() (
+  isolate_git
+  directory="$1"; shift
+  template="$(template_repository)" || exit 1
+  echo "{}" > "$TMP_ROOT/copier-settings.yml" # not the settings of the user
+  export COPIER_SETTINGS_PATH="$TMP_ROOT/copier-settings.yml"
+  data=(--data project_name="My App" --data application_id=com.example.myapp)
+  for answer in "$@"; do data+=(--data "$answer"); done
+  copier copy --defaults --quiet --vcs-ref HEAD "${data[@]}" "$template" "$directory" </dev/null
+)
