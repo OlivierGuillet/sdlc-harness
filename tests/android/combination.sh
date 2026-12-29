@@ -60,6 +60,8 @@ REQ_android_template_2_5_stores_the_sample_entity() {
 
 REQ_android_template_2_6_injects_the_sample_dao() {
   expect_passed InjectionTest "the sample DAO is injected"
+  ! grep -q 'A resource was acquired at attached stack trace but never released' "$REPORTS"/TEST-*.xml ||
+    fail "a test leaves its database open"
 }
 
 REQ_android_template_2_7_runs_every_test_on_the_jvm() {

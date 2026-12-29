@@ -210,6 +210,10 @@ REQ_android_template_1_6_tracks_the_sources_of_a_package_named_build() {
     buildSrc/build/x .gradle/x buildSrc/.gradle/x .kotlin/x .idea/x app/app.iml local.properties .DS_Store; do
     git -C "$p" check-ignore -q "$file" || fail "git does not ignore $file"
   done
+  # What signs a release. gitleaks does not see that a keystore is a secret.
+  for file in upload.jks app/release.keystore keystore.properties app/keystore.properties; do
+    git -C "$p" check-ignore -q "$file" || fail "git does not ignore $file"
+  done
   # Spotless takes no exception to an exclusion, so this pattern would hide the sources too.
   ! grep -v '^ *//' "$p/gradle/quality.gradle.kts" | grep -qF '"**/build/**"' || fail "Spotless skips the package"
 }

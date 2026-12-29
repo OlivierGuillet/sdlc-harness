@@ -2,6 +2,7 @@ package {{ application_id }}
 
 {% set imports -%}
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import {{ application_id }}.data.AppDatabase
 import {{ application_id }}.data.SampleDao
 import {{ application_id }}.data.SampleEntity
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -9,6 +10,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -25,7 +27,13 @@ class InjectionTest {
     val hilt = HiltAndroidRule(this)
 
     @Inject
+    lateinit var database: AppDatabase
+
+    @Inject
     lateinit var dao: SampleDao
+
+    @After
+    fun close() = database.close()
 
     @Test
     fun `the sample DAO is injected`(): Unit = runBlocking {
