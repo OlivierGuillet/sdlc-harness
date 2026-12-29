@@ -32,11 +32,30 @@ say() { # say <line> ...: on the standard output and in the summary of the run
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"
 }
 
-# Hides what may be a secret in the errors of a tool, which quote the code or the configuration.
-# A quotation may hold line breaks, so they are replaced while it is searched.
+# mask_errors: hides what may be a secret in the errors of a tool, which quote the code or the
+# configuration: quoted code, the quoted values that follow "=" or ":", and long tokens that mix digits,
+# upper and lower case. Names of rules, paths and Gradle coordinates stay readable, to show the reason.
 mask_errors() {
-  LC_ALL=C tr '\n' '\001' | LC_ALL=C sed -E -e 's/`[^`]*`/`REDACTED`/g' -e 's/[A-Za-z0-9_+=-]{20,}/REDACTED/g' |
-    LC_ALL=C tr '\001' '\n' | tail -n 40
+  tail -n 200 | jq -Rrs '
+    def mixed: test("[0-9]") and test("[A-Z]") and test("[a-z]");
+    # A name is made of words: no lower case letter is alone in it, and it holds few numbers.
+    def name: (mixed | not) or ((test("(?<![a-z])[a-z](?![a-z])") | not) and ([scan("[0-9]+")] | length) <= 2);
+    def mask_token:
+      split("/") as $parts
+      | if (mixed | not) or all($parts[]; name) then .
+        elif ([$parts[] | select(test("^[a-z]{2,}$"))] | length) >= 2 then # a path or a URL
+          $parts | map(if length >= 16 and (name | not) then "REDACTED" else . end) | join("/")
+        else "REDACTED" end;
+    gsub("\u001b\\[[0-9;]*m"; "")
+    | gsub("`(?<text>[^`]*)`"; if .text | test("^[a-z][a-z0-9]*([_-][a-z0-9]+)+$") then "`\(.text)`" else "`REDACTED`" end)
+    # gitleaks quotes a wrong regular expression, then repeats it without quotes. The next line has the reason.
+    | gsub("(?<text>Error parsing )\u0027[^\n]*"; "\(.text)REDACTED")
+    # gitleaks gives its reason as error="...": the text inside is still searched.
+    | gsub("(?<key>(?<!err)(?<!error)[=:]\\s*)(?<quote>\"\"\"|\u0027\u0027\u0027)(?:.|\\n)*?(?:\\k<quote>|\\z)"; "\(.key)REDACTED")
+    | gsub("(?<key>(?<!err)(?<!error)[=:][ \\t]*)(?<quote>[\"\u0027])(?:\\\\.|[^\\\\\\n])*?(?:\\k<quote>|(?=\\n)|\\z)"; "\(.key)REDACTED")
+    | gsub("(?<key>[=:]\\s*)\\[\\s*[\"\u0027][^\\]]*\\]?"; "\(.key)[REDACTED]")
+    | gsub("(?<token>[A-Za-z0-9_+/=-]{20,})"; .token | mask_token)
+    | sub("\\n+$"; "")' 2>/dev/null | tail -n 40 || echo "Its errors could not be shown."
 }
 
 could_not_run() { # could_not_run <tool> <reason>
@@ -58,30 +77,55 @@ installed() { # installed <tool> <command>: false, after saying so, without the 
   command -v "$2" > /dev/null 2>&1 || { could_not_run "$1" "it is not installed"; return 1; }
 }
 
-# write_rows <jq filter> [jq option ...]: writes a table row per finding of the report. Fails unless the
-# report is a JSON document of the expected form.
-write_rows() {
+# read_report <jq filter> [jq option ...]: applies the filter to the report. Fails unless the report is
+# a JSON document of the form the filter expects.
+read_report() {
   local filter="$1"; shift
   jq -nr --arg root "$commit/" "$@" '
     def cell: if . == null or . == "" then "-" else tostring | gsub("[[:cntrl:]]+"; " ") | gsub("\\|"; "\\|") end;
     def row: "| " + (map(cell) | join(" | ")) + " |";
     def place: if type == "string" then ltrimstr($root) | ltrimstr("./") else . end;
     def expect($type): if type == $type then . else error("unexpected form") end;
-    input | '"$filter" "$report" > "$rows" 2>/dev/null
+    # An error of Semgrep about code it does not understand. It scans the rest of the file.
+    def scanned_in_part: type == "object" and (.path | type) == "string"
+      and ((.type | if type == "array" then .[0] else . end) as $type
+        | any("PartialParsing", "Syntax error", "Lexical error", "Other syntax error", "AST builder error"; . == $type));
+    input | '"$filter" "$report" 2>/dev/null
 }
 
-unread_files() { # prints the files whose code the tool did not understand, according to its report
-  write_rows '[.errors[] | objects | .path // empty | place | cell] | unique | select(length > 0) | join(", ")' && cat "$rows"
+write_rows() { # write_rows <jq filter> [jq option ...]: writes a table row per finding of the report
+  read_report "$@" > "$rows" || { : > "$rows"; return 1; }
 }
 
-show_rows() { # show_rows <columns> <advice>
-  if [ ! -s "$rows" ]; then say "" "Nothing to report."; return; fi
-  say "" "| $1 |" "|$(printf '%s' "$1" | sed -e 's/[^|]*/---/g')|" "$(cat "$rows")" "" "$2"
-  failed=1
+# other_errors: adds the errors of a Semgrep report to $errors, except those about code it does not
+# understand. False when there is none.
+other_errors() {
+  local messages
+  messages="$(read_report '.errors[] | select(scanned_in_part | not)
+    | if type == "object" then .message // .type else . end | tostring | gsub("[[:cntrl:]]+"; " ")')" || messages="unknown error"
+  [ -n "$messages" ] && printf '%s\n' "$messages" >> "$errors"
+}
+
+note_files_scanned_in_part() { # note_files_scanned_in_part <tool>
+  local files
+  files="$(read_report '[.errors[] | select(scanned_in_part) | .path | place | cell] | unique | join(", ")')"
+  [ -z "$files" ] || say "" "$1 scanned these files only in part, because it does not understand all their code: $files"
+}
+
+# conclude <tool> <problem> <columns> <advice>: says what the tool found and, when there is a problem, that
+# it could not run
+conclude() {
+  [ -z "$2" ] || could_not_run "$1" "$2"
+  if [ -s "$rows" ]; then
+    say "" "| $3 |" "|$(printf '%s' "$3" | sed -e 's/[^|]*/---/g')|" "$(cat "$rows")" "" "$4"
+    failed=1
+  elif [ -z "$2" ]; then
+    say "" "Nothing to report."
+  fi
 }
 
 run_gitleaks() {
-  local tool=gitleaks setting count=0 config=() git_env=(GIT_NO_REPLACE_OBJECTS=1)
+  local tool=gitleaks problem="" setting count=0 config=() git_env=(GIT_NO_REPLACE_OBJECTS=1)
   installed "$tool" gitleaks || return
   if [ "$(git -C "$project" rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
     could_not_run "$tool" "the project is not a git repository with its full history"
@@ -90,7 +134,8 @@ run_gitleaks() {
   # Given explicitly, because the environment would replace it.
   [ ! -f "$project/.gitleaks.toml" ] || config=(--config "$project/.gitleaks.toml")
   # gitleaks reads the output of git log. Other values of these settings hide findings or their commit.
-  # The pre-push hook, templates/githooks/pre-push, does the same.
+  # Without --no-textconv and --text, the .gitattributes of the project could hide a secret. remerge shows
+  # what a merge commit changes itself. The pre-push hook, templates/githooks/pre-push, does the same.
   for setting in color.diff=false format.pretty=medium log.abbrevCommit=false log.date=default \
     log.showRoot=true log.showSignature=false; do
     git_env+=("GIT_CONFIG_KEY_$count=${setting%%=*}" "GIT_CONFIG_VALUE_$count=${setting#*=}")
@@ -100,20 +145,19 @@ run_gitleaks() {
   run "$project" env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML "${git_env[@]}" GIT_CONFIG_COUNT="$count" \
     gitleaks git --redact --no-banner --no-color --log-level error --exit-code 42 \
     --report-format json --report-path "$work/gitleaks.json" ${config[@]+"${config[@]}"} \
-    "--log-opts=--no-textconv HEAD" "$project"
+    "--log-opts=--no-textconv --text --diff-merges=remerge HEAD" "$project"
   mv "$work/gitleaks.json" "$report" 2>/dev/null
+  write_rows 'expect("array") | .[] | [.RuleID, .File, .StartLine, .Commit] | row' ||
+    problem="its report is missing or not valid"
   if [ "$status" != 0 ] && [ "$status" != 42 ]; then
-    could_not_run "$tool" "exit status $status"
-  elif ! write_rows 'expect("array") | .[] | [.RuleID, .File, .StartLine, .Commit] | row'; then
-    could_not_run "$tool" "its report is missing or not valid"
-  elif [ "$status" = 42 ] && [ ! -s "$rows" ]; then
-    could_not_run "$tool" "it found something that its report does not hold"
-  elif [ "$status" = 0 ] && [ -s "$errors" ]; then
-    could_not_run "$tool" "the scan is incomplete" # gitleaks exits with 0 when its git log fails
-  else
-    show_rows "Rule | File | Line | Commit" \
-      'Revoke a real secret, even when a later commit removes it. Declare a false positive in `.gitleaks.toml`.'
+    problem="exit status $status"
+  elif [ -z "$problem" ] && [ "$status" = 42 ] && [ ! -s "$rows" ]; then
+    problem="it found something that its report does not hold"
+  elif [ -z "$problem" ] && [ -s "$errors" ]; then
+    problem="the scan is incomplete" # gitleaks does not fail when its git log does
   fi
+  conclude "$tool" "$problem" "Rule | File | Line | Commit" \
+    'Revoke a real secret, even when a later commit removes it. Declare a false positive in `.gitleaks.toml`.'
 }
 
 # export_commit: writes the files of the commit in $commit, without what git ignores or does not know.
@@ -148,37 +192,34 @@ overridden_rules() {
 }
 
 run_mobsfscan() {
-  local tool=mobsfscan scan_errors files
+  local tool=mobsfscan problem=""
   installed "$tool" mobsfscan && exported "$tool" || return
   run "$commit" mobsfscan --type android --json .
   # The status says nothing more: it is 1 for a finding of severity ERROR and for a crash.
-  if ! write_rows '(.errors | expect("array")) as $errors | .results | expect("object") | to_entries[]
+  write_rows '(.errors | expect("array")) as $errors | .results | expect("object") | to_entries[]
       | .key as $rule
       | select((($accepted | split("\n")) - ($overridden | split("\n"))) | index($rule) | not)
       | (.value.metadata.severity) as $severity
       | (.value.files // [] | if length == 0 then [{}] else . end)[]
       | [$rule, $severity, (.file_path | place), (.match_lines // [])[0]] | row' \
     --arg accepted "$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$here/mobsfscan-accepted.txt")" \
-    --arg overridden "$(overridden_rules)"; then
-    could_not_run "$tool" "its report is missing or not valid (exit status $status)"
-    return
+    --arg overridden "$(overridden_rules)" ||
+    problem="its report is missing or not valid (exit status $status)"
+  # It only warns about a file or a .mobsf that it cannot read. A .mobsf without any exception left gives
+  # the two warnings that are left out here.
+  if [ -z "$problem" ] && other_errors; then
+    problem="the scan is incomplete"
+  elif [ -z "$problem" ] && grep -vE 'Invalid YAML, ignoring|The value `None` for the config' "$errors" |
+    grep -qE 'Failed to |checks failed|Error parsing|Invalid severity|is invalid|not supported'; then
+    problem="it could not read a file or its configuration"
   fi
-  scan_errors="$(jq -r '.errors[] | if type == "object" then .message // .type else . end | tostring | gsub("[[:cntrl:]]+"; " ")' "$report" 2>/dev/null)" ||
-    scan_errors="unknown error"
-  if [ -n "$scan_errors" ]; then
-    printf '%s\n' "$scan_errors" >> "$errors"
-    files="$(unread_files)"
-    could_not_run "$tool" "the scan is incomplete${files:+, it did not understand all the code of: $files}"
-  # It only warns about a file or a .mobsf that it cannot read.
-  elif grep -qE 'Failed to |checks failed|[Ii]nvalid |not supported' "$errors"; then
-    could_not_run "$tool" "it could not read a file or its configuration"
-  else
-    show_rows "Rule | Severity | File | Line" 'Fix them, or declare an exception with its reason in `.mobsf`.'
-  fi
+  conclude "$tool" "$problem" "Rule | Severity | File | Line" \
+    'Fix them, or declare an exception with its reason in `.mobsf`.'
+  note_files_scanned_in_part "$tool"
 }
 
 run_semgrep() {
-  local tool=Semgrep line files exceptions=()
+  local tool=Semgrep problem="" line exceptions=()
   installed "$tool" semgrep && exported "$tool" || return
   if [ -f "$project/.semgrep-exceptions" ]; then
     while IFS= read -r line; do
@@ -187,17 +228,17 @@ run_semgrep() {
   fi
   run "$commit" semgrep scan --metrics=off --disable-version-check --json \
     --config p/kotlin --config p/security-audit ${exceptions[@]+"${exceptions[@]}"} .
+  write_rows '(.errors | expect("array")) as $errors | .results | expect("array") | .[]
+      | [.check_id, .extra.severity, (.path | place), .start.line] | row' ||
+    problem="its report is missing or not valid"
   if [ "$status" != 0 ]; then
-    could_not_run "$tool" "exit status $status"
-  elif ! write_rows '.results | expect("array") | .[]
-      | [.check_id, .extra.severity, (.path | place), .start.line] | row'; then
-    could_not_run "$tool" "its report is missing or not valid"
-  else
-    show_rows "Rule | Severity | File | Line" 'Fix them, or name the rule with its reason in `.semgrep-exceptions`.'
-    # Its parser may not know a recent syntax. The rest of the file is scanned.
-    files="$(unread_files)"
-    [ -z "$files" ] || say "" "$tool did not understand all the code of: $files."
+    problem="exit status $status"
+  elif [ -z "$problem" ] && other_errors; then
+    problem="the scan is incomplete"
   fi
+  conclude "$tool" "$problem" "Rule | Severity | File | Line" \
+    'Fix them, or name the rule with its reason in `.semgrep-exceptions`.'
+  note_files_scanned_in_part "$tool"
 }
 
 # list_release_dependencies: writes a gradle.lockfile per module under $work/lockfiles. It runs in the
@@ -217,7 +258,7 @@ list_release_dependencies() {
 }
 
 run_osv_scanner() {
-  local tool=OSV-Scanner lockfile lockfiles=() config=()
+  local tool=OSV-Scanner problem="" lockfile lockfiles=() config=()
   installed "$tool" osv-scanner || return
   if ! list_release_dependencies; then
     could_not_run "$tool" "Gradle could not list the release dependencies"
@@ -232,22 +273,25 @@ run_osv_scanner() {
   fi
   [ ! -f "$project/osv-scanner.toml" ] || config=(--config "$project/osv-scanner.toml")
   run "$work" osv-scanner scan source --format json ${config[@]+"${config[@]}"} "${lockfiles[@]}"
+  write_rows '[.results | expect("array") | .[].packages[] | .package as $package | .vulnerabilities[]?
+      | [$package.name, $package.version, ([.id] + (.aliases // []) | join(", "))]] | unique[] | row' ||
+    problem="its report is missing or not valid"
   if [ "$status" != 0 ] && [ "$status" != 1 ]; then
-    could_not_run "$tool" "exit status $status"
-  elif ! write_rows '[.results | expect("array") | .[].packages[] | .package as $package | .vulnerabilities[]?
-      | [$package.name, $package.version, ([.id] + (.aliases // []) | join(", "))]] | unique[] | row'; then
-    could_not_run "$tool" "its report is missing or not valid"
-  elif [ "$status" = 1 ] && [ ! -s "$rows" ]; then
-    could_not_run "$tool" "it found something that its report does not hold"
-  else
-    show_rows "Package | Version | Vulnerability" \
-      'Update the library, or the one that brings it, or declare an exception with its reason in `osv-scanner.toml`.'
+    problem="exit status $status"
+  elif [ -z "$problem" ] && [ "$status" = 1 ] && [ ! -s "$rows" ]; then
+    problem="it found something that its report does not hold"
   fi
+  conclude "$tool" "$problem" "Package | Version | Vulnerability" \
+    'Update the library, or the one that brings it, or declare an exception with its reason in `osv-scanner.toml`.'
 }
 
 if export_error="$(export_commit 2>&1)"; then export_error=""; else export_error="${export_error:-unknown error}"; fi
 
 say "## Security checks"
+if ! command -v jq > /dev/null 2>&1; then
+  say "" "**The security checks could not run**: jq is not installed."
+  exit 1
+fi
 say "" "### gitleaks"; run_gitleaks
 say "" "### mobsfscan"; run_mobsfscan
 say "" "### Semgrep"; run_semgrep

@@ -126,7 +126,7 @@ REQ_android_template_5_3_runs_the_four_tools() {
   local tool; for tool in $TOOLS; do [ "$(calls_of "$tool")" = 1 ] || fail "$tool: $(cat "$FAKE/log")"; done
   assert_call gitleaks 'gitleaks|git|'
   for tool in '|--redact|' '|--no-banner|' '|--exit-code|42|' '|--report-format|json|' '|--log-level|error|' \
-    '|--log-opts=--no-textconv HEAD|' "|--config|$(real "$P")/.gitleaks.toml|"; do assert_call gitleaks "$tool"; done
+    '|--log-opts=--no-textconv --text --diff-merges=remerge HEAD|' "|--config|$(real "$P")/.gitleaks.toml|"; do assert_call gitleaks "$tool"; done
   assert_call mobsfscan 'mobsfscan|--type|android|--json|'
   assert_call semgrep 'semgrep|scan|--metrics=off|--disable-version-check|--json|--config|p/kotlin|--config|p/security-audit|'
   assert_call osv-scanner "osv-scanner|scan|source|--format|json|--config|$(real "$P")/osv-scanner.toml|-L|"
@@ -204,6 +204,19 @@ REQ_android_template_5_4_reads_only_the_severity_overrides() {
   commit_all "$P" override; check; assert_status 0
 }
 
+# What mobsfscan prints for a .mobsf without any exception left.
+REQ_android_template_5_4_accepts_a_mobsf_file_without_exceptions() {
+  setup
+  local warning ignored='\033[33mInvalid YAML, ignoring config from .mobsf\033[0m\n'
+  for warning in "" '\033[33mThe value `None` for the config `ignore-rules` is invalid. Only list of value(s) are supported.\033[0m\n'; do
+    printf "$warning$ignored" > "$FAKE/mobsfscan.err"; check; assert_status 0 "$warning"
+  done
+  for warning in '\033[31mFailed to parse YAML\033[0m\n' '\033[33mThe config `ignore-rule` is not supported.\033[0m\n' \
+    '\033[33mThe value `x` for the config `ignore-rules` is invalid. Only list\033[0m\n'; do
+    printf "$warning$ignored" > "$FAKE/mobsfscan.err"; check; assert_could_not_run mobsfscan "$warning"
+  done
+}
+
 REQ_android_template_5_4_passes_semgrep_exceptions() {
   setup
   printf '# A reason\nfirst.rule\n\n  # Another reason\n  second.rule  # inline\r\nlast.rule' > "$P/.semgrep-exceptions"
@@ -250,17 +263,60 @@ REQ_android_template_5_5_an_incomplete_scan_fails_the_check() {
   tool_reports osv-scanner 1 '{"results": []}'; check; assert_could_not_run osv-scanner "a finding that is not in the report"
 }
 
-REQ_android_template_5_5_names_the_files_semgrep_could_not_read() {
+# Their parsers refuse some valid Kotlin code, for example a guard in a when in the Semgrep of mobsfscan.
+REQ_android_template_5_5_names_the_files_scanned_in_part() {
   setup
-  tool_reports semgrep 0 '{"errors": [{"level": "warn", "path": "app/src/Main.kt", "message": "`'"$SECRET"'` was unexpected"}], "results": []}'
-  check; assert_status 0; assert_shows app/src/Main.kt
+  local tool type results
+  for tool in mobsfscan semgrep; do
+    [ "$tool" = semgrep ] && results='[]' || results='{}'
+    for type in '["PartialParsing", []]' '"Syntax error"'; do
+      tool_reports "$tool" 0 '{"errors": [{"type": '"$type"', "path": "@ROOT@/app/src/AFileWithALongNameInKotlin.kt",
+        "message": "`'"$SECRET"'` was unexpected"}], "results": '"$results"'}'
+      check; assert_status 0 "$tool, $type"
+      assert_shows "$(display_name "$tool") scanned these files only in part, because it does not understand all their code: app/src/AFileWithALongNameInKotlin.kt"
+      assert_shows "Nothing to report."
+    done
+    clean "$tool"
+  done
 }
 
-# Its Semgrep refuses Kotlin code that is valid, for example a guard in a when.
-REQ_android_template_5_5_names_the_files_mobsfscan_could_not_read() {
+REQ_android_template_5_5_other_errors_of_a_report_fail_the_check() {
   setup
-  tool_reports mobsfscan 0 '{"errors": [{"path": "app/src/AFileWithALongNameInKotlin.kt", "message": "`'"$SECRET"'` was unexpected"}, "other"], "results": {}}'
-  check; assert_could_not_run mobsfscan "code it does not understand"; assert_shows app/src/AFileWithALongNameInKotlin.kt
+  local tool error results
+  for tool in mobsfscan semgrep; do
+    [ "$tool" = semgrep ] && results='[]' || results='{}'
+    for error in '{"type": "Out of memory", "message": "the reason"}' '{"type": "Syntax error", "message": "the reason"}' \
+      '{"type": "Timeout", "path": "app/src/Main.kt", "message": "the reason"}' '"the reason"'; do
+      tool_reports "$tool" 0 '{"errors": [{"type": ["PartialParsing", []], "path": "a.kt"}, '"$error"'], "results": '"$results"'}'
+      check; assert_could_not_run "$tool" "$error"
+      printf '%s' "$OUT" | grep -qF 'the reason' || fail "$tool: the reason is not shown: $OUT"
+    done
+    clean "$tool"
+  done
+}
+
+REQ_android_template_5_5_shows_the_findings_of_an_incomplete_scan() {
+  setup
+  local tool
+  for tool in $TOOLS; do finding "$tool"; done
+  echo 'ERR [git] fatal: bad object' > "$FAKE/gitleaks.err"
+  for tool in mobsfscan semgrep; do
+    jq '.errors = ["no more memory"]' "$FAKE/$tool.json" > "$FAKE/new.json" && mv "$FAKE/new.json" "$FAKE/$tool.json"
+  done
+  echo 127 > "$FAKE/osv-scanner.status"
+  check; assert_status 1
+  for tool in $TOOLS; do assert_shows "$(display_name "$tool") could not run"; done
+  for tool in github-pat android_logging kotlin.use-of-md5 GHSA-0000; do assert_shows "$tool"; done
+}
+
+REQ_android_template_5_5_says_that_jq_is_missing() {
+  setup
+  local command path="$FAKE/no jq"; mkdir "$path"
+  for command in bash env git sed grep awk tr find sort cat mktemp dirname basename rm mkdir tail; do
+    ln -s "$(command -v "$command")" "$path/$command"
+  done
+  PATH="$FAKE/bin:$path" check
+  assert_status 1; assert_shows 'jq is not installed'
 }
 
 REQ_android_template_5_5_a_shallow_history_fails_the_check() {
@@ -325,6 +381,72 @@ REQ_android_template_5_6_never_shows_a_secret() {
   done
 }
 
+REQ_android_template_5_6_hides_the_quoted_values_of_an_error() {
+  setup; echo 3 > "$FAKE/semgrep.status"
+  # Assembled here, like the token.
+  local slashes word value line
+  slashes="$(printf '%s/%s/%s' wJalrXUtnFEMI K7MDENG bPxRfiCYzQ4LTvKEYabc)"; word="$(printf '%s%s' hunter2 secret)"
+  while IFS= read -r line; do
+    for value in "$slashes" "$word" "$SECRET"; do
+      printf 'the reason\n%s\nthe end\n' "${line//VALUE/$value}" > "$FAKE/semgrep.err"; check
+      case "$OUT" in *"$value"*) fail "shown, in: $line" ;; esac
+      case "$OUT" in *"the reason"*"the end"*) ;; *) fail "$line hides the other lines: $OUT" ;; esac
+    done
+  done <<'LINES'
+password = "VALUE"
+"password": "VALUE",
+storePassword='VALUE'
+regex = '''(VALUE'''
+key = """VALUE"""
+key = "a \" VALUE"
+ids = ["other", 'VALUE']
+error="bad value in id = 'VALUE'"
+the code `VALUE` was unexpected
+re2.cc:237] Error parsing '(VALUE': missing ): (VALUE
+key = "VALUE
+LINES
+  for value in "$slashes" "$SECRET"; do
+    printf 'near %s, https://host/api/v1/%s/x\n' "$value" "$SECRET" > "$FAKE/semgrep.err"; check
+    case "$OUT" in *"$value"* | *"$SECRET"*) fail "shown without quotes: $OUT" ;; esac
+  done
+}
+
+REQ_android_template_5_6_keeps_the_reason_of_an_error_readable() {
+  setup; echo 3 > "$FAKE/semgrep.status"
+  cat > "$FAKE/semgrep.err" <<'LINES'
+> Could not resolve org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0.
+Not resolved in :app: [androidx.hilt:hilt-lifecycle-viewmodel-compose:1.3.0, com.example.Nope2:nope:1.0]
+Execution failed for task ':app:compileReleaseUnitTestKotlin2WithJavac'.
+Failed to parse XML: app/src/main/kotlin/com/example/myapp/ui/Navigation3StateHolderTest.kt
+/private/tmp/claude-501/3ade8475-88f6-48c5-be36-28a71c0b32c0/Work/release-lockfiles.init.gradle.kts:12:3
+The config `severity-overides` is not supported.
+Invalid severity `HIGH` for rule `android_task_hijacking2` in severity-overrides.
+fatal: bad object 1fa5b2b2d2a7ec8bb4e6b8f2ac54ba4be5a1a4f2
+error="failed to load the configuration"
+LINES
+  check
+  local line
+  while IFS= read -r line; do
+    # Not a rule name: any other quotation is hidden.
+    line="${line//\`HIGH\`/\`REDACTED\`}"
+    printf '%s' "$OUT" | grep -qF -e "$line" || fail "changed: $line in: $OUT"
+  done < "$FAKE/semgrep.err"
+}
+
+REQ_android_template_5_3_finds_a_secret_that_git_log_hides() { # real gitleaks
+  local real; real="$(command -v gitleaks)"
+  setup; ln -sf "$real" "$FAKE/bin/gitleaks"
+  printf '[extend]\nuseDefault = true\n' > "$P/.gitleaks.toml"; commit_all "$P" rules
+  check; assert_status 0 "no secret"
+  printf '*.json binary\n' > "$P/.gitattributes"; printf '{"key": "%s"}\n' "$SECRET" > "$P/config.json"; commit_all "$P" binary
+  check; assert_status 1 binary; assert_shows '| github-pat | config.json | 1 |'
+  git -C "$P" reset -q --hard HEAD~1; git -C "$P" switch -q -c side; echo a > "$P/a"; commit_all "$P" side
+  git -C "$P" switch -q -; echo b > "$P/b"; commit_all "$P" other
+  git -C "$P" -c user.name=t -c user.email=t@t merge -q --no-commit side > /dev/null 2>&1
+  printf 'key = "%s"\n' "$SECRET" > "$P/merged.txt"; commit_all "$P" merge
+  check; assert_status 1 merge; assert_shows '| github-pat | merged.txt | 1 |'
+}
+
 REQ_android_template_5_7_lists_the_release_dependencies() {
   setup
   mkdir -p "$P/build/old"; echo "group:stale:1.0=releaseRuntimeClasspath" > "$P/build/old/gradle.lockfile"
@@ -359,8 +481,11 @@ case "$1" in
   -m)
     [ "$2" = venv ] || { echo "$*" >> "$FAKE/pip"; exit 0; }
     mkdir -p "$3/bin"; cp "$0" "$3/bin/python"
-    printf '#!/bin/sh\ncommand -v semgrep; printf "%%s|" "$@"\n' > "$3/bin/mobsfscan"; cp "$3/bin/mobsfscan" "$3/bin/semgrep"
-    chmod +x "$3/bin/mobsfscan" "$3/bin/semgrep" ;;
+    # The start of mobsfscan calls the Semgrep of the PATH, as mobsfscan does.
+    printf '#!/bin/sh\n[ "$1" != -I ] || shift 2\nexec semgrep "$@"\n' > "$3/bin/python.start"
+    printf '#!/bin/sh\necho "$0"; printf "%%s|" "$@"\n' > "$3/bin/semgrep"
+    chmod +x "$3/bin/python.start" "$3/bin/semgrep" ;;
+  -I) exec "$0.start" "$@" ;;
 esac
 PYTHON
   chmod +x "$FAKE/bin/uname" "$FAKE/bin/curl" "$FAKE/bin/python3.12"
@@ -410,11 +535,45 @@ REQ_android_template_5_9_refuses_another_platform() {
 
 # mobsfscan scans less, and only says so in its report, with a Semgrep that is not its own.
 REQ_android_template_5_9_mobsfscan_uses_its_own_semgrep() {
-  fake_download Linux x86_64
-  accept_downloads; install_tools; [ "$STATUS" = 0 ] || fail "$OUT"
+  fake_download Linux x86_64; accept_downloads; install_tools; [ "$STATUS" = 0 ] || fail "$OUT"
   # From another directory, with the Semgrep of the other environment first on the PATH.
   local out; out="$(cd / && PATH="$D/bin:$PATH" mobsfscan "a b" c)"
-  case "$out" in "$D/bin/"*) fail "mobsfscan uses the other Semgrep: $out" ;; */semgrep*'a b|c|') ;; *) fail "$out" ;; esac
+  [ "$out" = "$(real "$D")/environments/mobsfscan/bin/semgrep
+a b|c|" ] || fail "$out"
+}
+
+# mobsfscan takes a Semgrep that stops without a word for a Semgrep that found nothing.
+REQ_android_template_5_5_the_semgrep_of_mobsfscan_never_fails_silently() {
+  fake_download Linux x86_64; accept_downloads; install_tools; [ "$STATUS" = 0 ] || fail "$OUT"
+  local end status err
+  for end in 'kill -9 $$' 'exit 0' 'echo "{}"; exit 2'; do
+    printf '#!/bin/sh\n%s\n' "$end" > "$D/environments/mobsfscan/bin/semgrep"
+    status=0; err="$("$D/bin/mobsfscan" x 2>&1 >"$FAKE/out")" || status=$?
+    [ "$status" != 0 ] && [ ! -s "$FAKE/out" ] || fail "$end: status $status: $(cat "$FAKE/out")"
+    case "$err" in *"Semgrep stopped without a report"*) ;; *) fail "$end: message: $err" ;; esac
+  done
+}
+
+# mobsfscan skips the paths that hold one of these words, such as "spec" in AspectRatio.kt.
+REQ_android_template_5_3_mobsfscan_ignores_no_path_by_itself() {
+  fake_download Linux x86_64; accept_downloads; install_tools; [ "$STATUS" = 0 ] || fail "$OUT"
+  # A package with the names that the start script uses, in place of the real one.
+  local package="$FAKE/package/mobsfscan" status
+  start() {
+    python3 -B -I -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")' \
+      "$FAKE/package" "$D/environments/mobsfscan/start-mobsfscan.py" "$@"
+  }
+  mkdir -p "$package"; : > "$package/__init__.py"
+  echo "IGNORE_PATHS = {'spec'}" > "$package/settings.py"
+  printf 'from mobsfscan import settings\ndef get_config(paths, config):\n    return {"ignore_paths": set(settings.IGNORE_PATHS)}\n' > "$package/utils.py"
+  printf 'import sys\nfrom mobsfscan import utils\ndef main():\n    print(sorted(utils.get_config(["."], False)["ignore_paths"]), sys.argv[1:])\n' > "$package/__main__.py"
+  [ "$(start --json . 2>&1)" = "[] ['--json', '.']" ] || fail "$(start --json . 2>&1)"
+  # Another version: without the setting, then with a setting that nothing reads any more.
+  echo "OTHER = 1" > "$package/settings.py"; status=0; start . > "$FAKE/out" 2>/dev/null || status=$?
+  [ "$status" != 0 ] && [ ! -s "$FAKE/out" ] || fail "it runs without the setting: $(cat "$FAKE/out")"
+  echo "IGNORE_PATHS = {'spec'}" > "$package/settings.py"
+  sed -i.bak 's/set(settings.IGNORE_PATHS)/{"spec"}/' "$package/utils.py"; status=0; start . > "$FAKE/out" 2>/dev/null || status=$?
+  [ "$status" != 0 ] && [ ! -s "$FAKE/out" ] || fail "it runs with a setting that has no effect: $(cat "$FAKE/out")"
 }
 
 run_case REQ_android_template_5_3_runs_the_four_tools
@@ -425,20 +584,28 @@ run_case REQ_android_template_5_3_the_git_configuration_does_not_change_the_scan
 run_case REQ_android_template_5_4_fails_on_any_finding
 run_case REQ_android_template_5_4_accepts_the_default_hardening_rules
 run_case REQ_android_template_5_4_reads_only_the_severity_overrides
+run_case REQ_android_template_5_4_accepts_a_mobsf_file_without_exceptions
 run_case REQ_android_template_5_4_passes_semgrep_exceptions
 run_case REQ_android_template_5_5_runs_every_tool_after_a_failure
 run_case REQ_android_template_5_5_a_tool_that_cannot_run_fails_the_check
 run_case REQ_android_template_5_5_an_incomplete_scan_fails_the_check
-run_case REQ_android_template_5_5_names_the_files_semgrep_could_not_read
-run_case REQ_android_template_5_5_names_the_files_mobsfscan_could_not_read
+run_case REQ_android_template_5_5_names_the_files_scanned_in_part
+run_case REQ_android_template_5_5_other_errors_of_a_report_fail_the_check
+run_case REQ_android_template_5_5_shows_the_findings_of_an_incomplete_scan
+run_case REQ_android_template_5_5_says_that_jq_is_missing
 run_case REQ_android_template_5_5_a_shallow_history_fails_the_check
 run_case REQ_android_template_5_5_a_dependency_list_that_fails_fails_the_check
 run_case REQ_android_template_5_6_shows_the_tool_the_rule_and_the_file
 run_case REQ_android_template_5_6_writes_to_the_output_without_a_summary_file
 run_case REQ_android_template_5_6_never_shows_a_secret
+run_case REQ_android_template_5_6_hides_the_quoted_values_of_an_error
+run_case REQ_android_template_5_6_keeps_the_reason_of_an_error_readable
+run_real_case REQ_android_template_5_3_finds_a_secret_that_git_log_hides
 run_case REQ_android_template_5_7_lists_the_release_dependencies
 run_case REQ_android_template_5_9_installs_exact_versions
 run_case REQ_android_template_5_9_refuses_a_wrong_checksum
 run_case REQ_android_template_5_9_refuses_another_platform
 run_case REQ_android_template_5_9_mobsfscan_uses_its_own_semgrep
+run_case REQ_android_template_5_5_the_semgrep_of_mobsfscan_never_fails_silently
+run_case REQ_android_template_5_3_mobsfscan_ignores_no_path_by_itself
 finish

@@ -60,25 +60,56 @@ download() { # download <URL> <file> <SHA-256>
   }
 }
 
-# install_python_tool <name> <version>: gives the tool an environment of its own, and a command that puts
-# this environment first on the PATH. mobsfscan calls the semgrep it finds there, needs the version it
-# was released with, and scans less without an error with another one.
+# install_python_tool <name> <version>: gives the tool an environment of its own
 install_python_tool() {
-  local environment="$directory/environments/$1"
-  "$python" -m venv "$environment" < /dev/null
-  "$environment/bin/python" -m pip install --quiet --no-input --no-cache-dir --disable-pip-version-check \
+  "$python" -m venv "$environments/$1" < /dev/null
+  "$environments/$1/bin/python" -m pip install --quiet --no-input --no-cache-dir --disable-pip-version-check \
     "$1==$2" < /dev/null
-  {
-    echo '#!/usr/bin/env bash'
-    printf 'PATH=%q:"$PATH" exec %q "$@"\n' "$environment/bin" "$environment/bin/$1"
-  } > "$work/$1"
-  chmod +x "$work/$1"
-  mv -f "$work/$1" "$directory/bin/$1"
+}
+
+install_command() { # install_command <file>: makes the standard input an executable file
+  cat > "$work/command"
+  chmod +x "$work/command"
+  mv -f "$work/command" "$1"
+}
+
+# start_mobsfscan: prints the program that starts mobsfscan
+start_mobsfscan() {
+  cat <<'PYTHON'
+# Written by install-security-tools.sh. mobsfscan skips, without saying so, every file whose path holds
+# one of the words of IGNORE_PATHS, such as "spec" in AspectRatio.kt. Only the .mobsf of the project
+# decides what is not scanned.
+import sys
+
+from mobsfscan import settings, utils
+from mobsfscan.__main__ import main
+
+settings.IGNORE_PATHS.clear()  # fails with a version that no longer has this setting
+if utils.get_config(["/dev/null"], False)["ignore_paths"]:
+    sys.exit("start-mobsfscan.py: this version of mobsfscan still ignores paths")
+main()
+PYTHON
+}
+
+# semgrep_of_mobsfscan: prints the semgrep that mobsfscan calls. mobsfscan takes a Semgrep that stops
+# without a word, for example killed for lack of memory, for one that found nothing.
+semgrep_of_mobsfscan() {
+  printf '#!/usr/bin/env bash\nsemgrep=%q\n' "$environments/mobsfscan/bin/semgrep"
+  cat <<'BASH'
+status=0
+report="$("$semgrep" "$@")" || status=$?
+if [ "$status" != 0 ] || [ -z "$report" ]; then
+  echo "Semgrep stopped without a report (exit status $status)" >&2
+  exit 1
+fi
+printf '%s\n' "$report"
+BASH
 }
 
 python="$(find_python)"
 mkdir -p "$1/bin"
 directory="$(cd "$1" && pwd -P)"
+environments="$directory/environments"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -91,5 +122,17 @@ tar -xzf "$work/gitleaks.tar.gz" -C "$work" gitleaks
 chmod +x "$work/gitleaks" "$work/osv-scanner"
 mv -f "$work/gitleaks" "$work/osv-scanner" "$directory/bin/"
 
+# Each command puts its own environment first on the PATH. mobsfscan calls the semgrep it finds there, needs
+# the version it was released with, and scans less without an error with another one.
 install_python_tool semgrep "$SEMGREP"
+printf '#!/usr/bin/env bash\nPATH=%q:"$PATH" exec %q "$@"\n' \
+  "$environments/semgrep/bin" "$environments/semgrep/bin/semgrep" | install_command "$directory/bin/semgrep"
+
 install_python_tool mobsfscan "$MOBSFSCAN"
+start_mobsfscan > "$environments/mobsfscan/start-mobsfscan.py"
+mkdir -p "$environments/mobsfscan/checked"
+semgrep_of_mobsfscan | install_command "$environments/mobsfscan/checked/semgrep"
+# -I: Python must not load a module from the scanned project, which is the current directory.
+printf '#!/usr/bin/env bash\nPATH=%q:%q:"$PATH" exec %q -I %q "$@"\n' \
+  "$environments/mobsfscan/checked" "$environments/mobsfscan/bin" "$environments/mobsfscan/bin/python" \
+  "$environments/mobsfscan/start-mobsfscan.py" | install_command "$directory/bin/mobsfscan"

@@ -481,6 +481,12 @@ table per tool in the run summary: rule, file, line, never the matched text.
   that a new rule of this kind does not turn every project red. A project asks for
   one of them by naming it under `severity-overrides` in its `.mobsf`. The generated
   `.mobsf` holds one exception, `android_task_hijacking2`, with its reason.
+  By itself, mobsfscan skips every path that holds a word such as `spec`, and takes a
+  Semgrep that died for one that found nothing. The command that the installer writes
+  corrects both.
+- **Code that a parser does not know**, such as a guard in a `when`: Semgrep and
+  mobsfscan scan the rest of the file. The summary names the file, and this alone does
+  not fail the run. Any other error of a tool does.
 - **gitleaks** reads only the history that leads to the checked commit. A secret on
   another branch does not turn `main` red.
 - **Semgrep** has no file for exceptions by rule. `.semgrep-exceptions` holds one rule
@@ -513,10 +519,13 @@ sends, the hook runs:
 ```
 gitleaks git --redact --verbose --no-banner --no-color --log-level error \
   --exit-code 42 [--config <top level>/.gitleaks.toml] \
-  --log-opts="--no-textconv <local sha> [--not --remotes=<remote>]" <top level>
+  --log-opts="--no-textconv --text --diff-merges=remerge <local sha> [--not --remotes=<remote>]" \
+  <top level>
 ```
 
-`--config` needs the file, `--not` a named remote. The hook also neutralizes the git
+`--config` needs the file, `--not` a named remote. `--text` shows the files that
+`.gitattributes` marks as binary, `--diff-merges=remerge` what a merge commit changes
+itself; it is left out with a git older than 2.35. The hook also neutralizes the git
 settings and replace references that would hide something from gitleaks.
 
 Status 42 is a finding. Any other failure, or an error printed with status 0, is a
