@@ -20,6 +20,8 @@ concurrency:
 
 env:
   COPIER_VERSION: 9.19.3
+  # The same as in android-ci.yml, which says why. A called workflow does not receive this one.
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
 
 jobs:
   tests:

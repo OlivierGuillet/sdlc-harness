@@ -168,6 +168,47 @@ REQ_android_template_4_5_finds_the_quality_plugins_with_other_library_versions()
   expect_accepted
 }
 
+# The workflows make Gradle try 8 times, over 2 minutes. Gradle does not document this setting: a version
+# that renames it would give up after 3 tries, without a word.
+REQ_android_template_5_2_tries_again_when_a_repository_refuses() {
+  local directory="$TMP_ROOT/refused" options
+  options="$(yaml "$REPO/.github/workflows/android-ci.yml" -r '.env.GRADLE_OPTS // ""')" || fail "cannot read the workflow"
+  mkdir "$directory"
+  # A repository that refuses every request, and writes them in a file.
+  python3 - "$directory" > /dev/null 2>&1 <<'PYTHON' &
+import http.server, os, sys
+class Refuse(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(sys.argv[1] + "/requests", "a") as requests:
+            print(self.path, file=requests)
+        self.send_response(429)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_HEAD = do_GET
+server = http.server.HTTPServer(("127.0.0.1", 0), Refuse)
+with open(sys.argv[1] + "/port.new", "w") as port:
+    print(server.server_port, file=port)
+os.rename(sys.argv[1] + "/port.new", sys.argv[1] + "/port")
+server.serve_forever()
+PYTHON
+  # shellcheck disable=SC2064
+  trap "kill $!" EXIT
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$directory/port" ] || sleep 1; done
+  [ -f "$directory/port" ] || fail "the repository did not start"
+  : > "$directory/settings.gradle.kts"
+  cat > "$directory/build.gradle.kts" <<KOTLIN
+repositories { maven("http://127.0.0.1:$(cat "$directory/port")") { isAllowInsecureProtocol = true } }
+val refused = configurations.create("refused")
+dependencies { refused("com.example:library:1") }
+KOTLIN
+  # The first wait lasts 1 ms instead of 1 s.
+  GRADLE_OPTS="$options -Dorg.gradle.internal.repository.initial.backoff=1" ./gradlew --console=plain \
+    -p "$directory" dependencies --configuration refused > "$LOG" 2>&1 < /dev/null ||
+    fail_with_log "Gradle could not run" "$LOG"
+  [ "$(grep -c . "$directory/requests")" = 8 ] ||
+    fail_with_log "not 8 tries: $(cat "$directory/requests")" "$LOG"
+}
+
 # Without it, a refusal below could have another cause than the defect.
 REQ_android_template_5_4_accepts_a_project_without_a_defect() {
   check_security
@@ -240,6 +281,7 @@ try REQ_android_template_3_6_fast_refuses_a_lint_warning
 try REQ_android_template_3_6_fast_accepts_an_older_library
 try REQ_android_template_3_9_full_only_warns_about_a_detekt_finding
 try REQ_android_template_4_5_finds_the_quality_plugins_with_other_library_versions
+try REQ_android_template_5_2_tries_again_when_a_repository_refuses
 try REQ_android_template_5_4_accepts_a_project_without_a_defect
 try REQ_android_template_5_4_refuses_a_committed_secret
 try REQ_android_template_5_4_refuses_a_web_view_that_ignores_certificate_errors

@@ -47,6 +47,21 @@ REQ_android_template_5_2_prepares_the_tools_of_the_check() {
   expect_steps "using(\"actions/cache\")[].with.key | contains(\"hashFiles('project/gradle/libs.versions.toml')\")" true
 }
 
+# Each step that runs Gradle, with the GRADLE_OPTS that its workflow, its job and itself give it.
+GRADLE_STEPS='. as $workflow | [.jobs[] | . as $job | .steps[]?
+  | select((.run // "") | test("(check|android-security|combination|defects)[.]sh"))
+  | [.name, ($workflow.env + $job.env + .env).GRADLE_OPTS]]'
+
+# With an empty cache, a run downloads everything from Maven Central, which sometimes refuses for a while
+# with the status 429. By default, Gradle gives up after 3 tries, in 3 seconds. tests/android/defects.sh
+# checks that Gradle obeys this setting.
+REQ_android_template_5_2_waits_for_a_repository_that_refuses() {
+  local options="-Dorg.gradle.internal.repository.max.tentatives=8"
+  expect_yaml "$SHARED" "$GRADLE_STEPS" "[[\"Check the project\",\"$options\"],[\"Check the security\",\"$options\"]]"
+  expect_yaml "$OWN" "$GRADLE_STEPS" \
+    "[[\"Generate the project and check it\",\"$options\"],[\"Check that each defect is refused\",\"$options\"]]"
+}
+
 REQ_android_template_5_2_runs_the_steps_in_order() {
   expect_steps 'steps | map(.name)' "$(jq -nc '["Check out the project", "Download the project", "Unpack the project",
     "Check out the harness", "Set up the JDK", "Show the version catalog to the Gradle cache", "Set up Gradle",
@@ -219,7 +234,7 @@ REQ_android_template_9_1_runs_the_tests_on_pull_requests() {
 
 REQ_android_template_9_1_installs_the_tools_of_the_tests() {
   local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
-  expect_yaml "$OWN" .env '{"COPIER_VERSION":"9.19.3"}'
+  expect_yaml "$OWN" .env.COPIER_VERSION '"9.19.3"'
   expect_yaml "$OWN" '.jobs.tests.steps[-1].name' '"Run the tests"'
   export CALLS="$workspace/calls" RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path"
   export COPIER_VERSION=9.19.3
@@ -433,6 +448,7 @@ $ok $ok true $ok $ok $no $ok"
 
 run_case REQ_android_template_5_2_runs_the_full_check_on_linux
 run_case REQ_android_template_5_2_prepares_the_tools_of_the_check
+run_case REQ_android_template_5_2_waits_for_a_repository_that_refuses
 run_case REQ_android_template_5_2_runs_the_steps_in_order
 run_case REQ_android_template_5_2_checks_the_calling_project_or_the_one_of_an_artifact
 run_case REQ_android_template_5_2_unpacks_the_project_of_an_artifact

@@ -289,6 +289,10 @@ Measured on 2026-12-29 with a throwaway application that holds the three feature
 - `copier update` leaves changed project files as they are, creates no new project
   file, merges the tooling files, leaves conflict markers on a real conflict and records
   the tag.
+- When a repository answers with the status 429, Gradle 9.9.4 gives up after 3 tries, in 3
+  seconds. Both workflows set `org.gradle.internal.repository.max.tentatives` to 8 through
+  `GRADLE_OPTS`, which holds for about 2 minutes. Robolectric 4.18.1, which ignores this
+  setting, turns to Google's mirror of Maven Central instead.
 
 ## Approaches
 
