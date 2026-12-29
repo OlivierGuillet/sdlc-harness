@@ -598,7 +598,8 @@ On each pull request to `main`:
   the Android image of Robolectric, never what a build makes. When there is no cache for
   the versions of the template, it builds the project with the three features and saves
   one; otherwise it ends at once. `combinations`, `defects` and `shared-workflow` wait for
-  it, and the first two restore the cache. A cache that cannot be read or saved fails no job.
+  it, and the first two restore the cache. A cache that cannot be read or saved, or that
+  takes too long, fails no job.
 - `combinations`: seven generated projects run `scripts/check.sh full`. Most use the
   default minimum SDK, one uses 26 and one 31, because lint refuses version checks
   that the minimum SDK makes useless.
@@ -617,6 +618,12 @@ On each push to `main` that changes the same files, only `changes`, `dependencie
 the default branch, and the cache of `android-ci.yml` is saved only there. A pull request
 that changes a version of the template finds none of them: `dependencies` then downloads
 everything once, and `shared-workflow` once more, because its cache is its own.
+
+When the cache of the shared workflow is warm, it may take results from Gradle's build
+cache, as in real projects: this is accepted, because the seven combinations and the defects
+always build. `setup-gradle` also saves after a failed job, so a refusal of Maven Central
+during a cold run on `main` can store an incomplete cache under the final key, where it stays
+incomplete. The only effect is more downloads; `gh cache delete <key>` removes it.
 
 ## Tests
 

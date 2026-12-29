@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Says whether a pull request changes what the tests of this directory check, in the current repository:
+# Says whether a pull request, or a push to main, changes what the tests of this directory check, in the
+# current repository:
 #
 #   tests/android/changed.sh <base> <head>
 #
-# prints "true" when it touches the template, the setup of the harness, the shared workflow or the CI,
+# <base> and <head> are those of the pull request, or the commits of main before and after the push. It
+# prints "true" when the change touches the template, the setup of the harness, the shared workflow or the CI,
 # "false" otherwise. When git cannot compare the two commits, it prints nothing on the standard output and
 # fails.
 set -euo pipefail

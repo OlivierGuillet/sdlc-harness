@@ -109,6 +109,7 @@ jobs:
       - name: Look for the downloaded files
         id: cache
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DEPENDENCIES }}
@@ -135,6 +136,7 @@ jobs:
       - name: Save them
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
+        timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DEPENDENCIES }}
@@ -178,6 +180,7 @@ jobs:
 
       - name: Restore the downloaded files
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DEPENDENCIES }}
@@ -249,6 +252,7 @@ jobs:
 
       - name: Restore the downloaded files
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DEPENDENCIES }}

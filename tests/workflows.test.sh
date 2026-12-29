@@ -479,6 +479,9 @@ REQ_android_template_9_2_a_cache_never_fails_a_job() {
   local WORKFLOW="$OWN"
   expect_steps 'steps | map(select(((.uses // "") | startswith("actions/cache")) != (.["continue-on-error"] == true)) | .name)' '[]'
   expect_steps 'steps | map(.with["fail-on-cache-miss"] // empty)' '[]'
+  # "continue-on-error" does not stop a step that hangs, which would take the job to its time limit.
+  expect_steps 'using("actions/cache/restore") | map(.["timeout-minutes"])' '[5,5,5]'
+  expect_steps 'using("actions/cache/save") | map(.["timeout-minutes"])' '[10]'
   expect_yaml "$OWN" '[.jobs[] | select(has("continue-on-error"))]' '[]'
 }
 
