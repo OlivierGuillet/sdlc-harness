@@ -137,3 +137,27 @@ render() {
   local template; template="$(template_repository)" || return 1
   generate "$template" "$@"
 }
+
+# For the scripts of tests/android, which build a generated project.
+
+# use_build_tools <project>: exports the JDK and the Android SDK that its check script finds, for the
+# commands that call Gradle themselves
+use_build_tools() {
+  local settings; settings="$("$1/scripts/check.sh" env)" || return 1
+  JAVA_HOME="$(printf '%s\n' "$settings" | sed -n 's/^JAVA_HOME=//p')"
+  ANDROID_HOME="$(printf '%s\n' "$settings" | sed -n 's/^ANDROID_HOME=//p')"
+  export JAVA_HOME ANDROID_HOME
+  unset ANDROID_SDK_ROOT # deprecated; the Android plugin stops when it differs from ANDROID_HOME
+}
+
+# stop_gradle_at_exit <project>: one daemon has not enough memory to build several generated projects,
+# and hangs. This stops every daemon of the same Gradle version and Gradle user home.
+stop_gradle_at_exit() {
+  BUILT_PROJECT="$1"
+  trap '(use_build_tools "$BUILT_PROJECT" && cd "$BUILT_PROJECT" && ./gradlew --stop) </dev/null >/dev/null 2>&1; rm -rf "$TMP_ROOT"' EXIT
+}
+
+fail_with_log() { # fail_with_log <message> <file>: aborts the current case and shows the end of the output
+  fail "$1. The end of the output:
+$(tail -n 60 "$2")"
+}
