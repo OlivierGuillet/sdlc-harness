@@ -15,7 +15,10 @@ buildscript {
 
 val ktlintVersion = "1.8.0"
 val detektVersion = "2.0.0-alpha.8"
-val excluded = listOf("**/build/**", "**/.gradle/**", ".claude/**", ".worktrees/**")
+
+// Spotless leaves out the build directories of the modules by itself. The first two patterns are for
+// buildSrc and included builds. "**/build/**" would also hide a package named "build".
+val excluded = listOf("*/build/**", "*/*/build/**", "**/.gradle/**", ".claude/**", ".worktrees/**")
 
 apply<SpotlessPlugin>()
 

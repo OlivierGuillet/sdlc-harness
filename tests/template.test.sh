@@ -85,6 +85,37 @@ REQ_android_template_1_6_sorts_the_imports_for_any_application_id() {
   done
 }
 
+# "build" is a valid part of an application ID: only the output of the modules may be ignored.
+REQ_android_template_1_6_tracks_the_sources_of_a_package_named_build() {
+  isolate_git
+  local p file ignored; p="$(new_project)"
+  render "$p" application_id=com.build.app || fail "copier exited $?"
+  git_repo "$p"
+  [ -f "$p/$SOURCES/com/build/app/MainActivity.kt" ] || fail "no source file"
+  (cd "$p" && find . -type f ! -path './.git/*') > "$TMP_ROOT/generated-files"
+  ignored="$(git -C "$p" check-ignore --stdin < "$TMP_ROOT/generated-files")"
+  [ -z "$ignored" ] || fail "git ignores generated files: $ignored"
+  for file in build/x app/build/x feature/login/build/x a/b/c/build/x app/build/generated/src/main/build/X.kt \
+    buildSrc/build/x .gradle/x buildSrc/.gradle/x .kotlin/x .idea/x app/app.iml local.properties .DS_Store; do
+    git -C "$p" check-ignore -q "$file" || fail "git does not ignore $file"
+  done
+  # Spotless takes no exception to an exclusion, so this pattern would hide the sources too.
+  ! grep -v '^ *//' "$p/gradle/quality.gradle.kts" | grep -qF '"**/build/**"' || fail "Spotless skips the package"
+}
+
+# From Android 12, allowBackup="false" does not stop a transfer to another device, and "root" does
+# not cover the other domains.
+REQ_android_template_1_6_keeps_the_data_out_of_backups_and_transfers() {
+  local p section domains; p="$(new_project)"
+  render "$p" || fail "copier exited $?"
+  for section in cloud-backup device-transfer; do
+    domains="$(sed -n "/<$section>/,/<\/$section>/s/.*<exclude domain=\"\([a-z_]*\)\" \/>.*/\1/p" \
+      "$p/app/src/main/res/xml/data_extraction_rules.xml" | LC_ALL=C sort | tr '\n' ' ')"
+    [ "$domains" = "database device_database device_file device_root device_sharedpref external file root sharedpref " ] \
+      || fail "$section excludes: $domains"
+  done
+}
+
 # In a name such as "Season 2026-2027", lint would ask for a typographic dash.
 REQ_android_template_1_6_lets_lint_accept_any_project_name() {
   local p; p="$(new_project)"
@@ -95,15 +126,18 @@ REQ_android_template_1_6_lets_lint_accept_any_project_name() {
 
 # lint refuses a version check or a version directory that the minimum SDK makes useless.
 REQ_android_template_1_6_fits_the_minimum_sdk() {
-  local sdk p res theme
+  local sdk p res theme icons
   for sdk in 24 25 26 30 31; do
     p="$(new_project)"
     render "$p" "min_sdk=$sdk" || fail "copier exited $?"
     res="$p/app/src/main/res"; theme="$p/$SOURCES/com/example/myapp/ui/theme/Theme.kt"
     grep -qxF "        minSdk = $sdk" "$p/app/build.gradle.kts" || fail "$sdk: wrong minSdk"
-    if [ "$sdk" -lt 26 ]; then set -- mipmap-anydpi-v26; else set -- mipmap-anydpi; fi
-    [ "$(cd "$res" && echo mipmap-*)" = "$1" ] || fail "$sdk: icon in $(cd "$res" && echo mipmap-*)"
-    [ -f "$res/$1/ic_launcher.xml" ] || fail "$sdk: no icon"
+    icons="$(cd "$res" && grep -c '<adaptive-icon' mipmap-*/* /dev/null | grep -v /dev/null | LC_ALL=C sort | tr '\n' ' ')"
+    if [ "$sdk" -lt 26 ]; then # Android 7 cannot load an adaptive icon and needs another one
+      [ "$icons" = "mipmap-anydpi-v26/ic_launcher.xml:1 mipmap-anydpi/ic_launcher.xml:0 " ] || fail "$sdk: icons: $icons"
+    else
+      [ "$icons" = "mipmap-anydpi/ic_launcher.xml:1 " ] || fail "$sdk: icons: $icons"
+    fi
     [ -f "$theme" ] || fail "$sdk: no theme"
     if [ "$sdk" -lt 31 ]; then
       grep -q SDK_INT "$theme" || fail "$sdk: dynamic colours without a version check"
@@ -146,6 +180,8 @@ run_case REQ_android_template_1_3_refuses_a_minimum_sdk_out_of_range
 run_case REQ_android_template_1_3_refuses_a_project_name_with_other_characters
 run_case REQ_android_template_1_4_uses_the_application_id_and_the_name
 run_case REQ_android_template_1_6_sorts_the_imports_for_any_application_id
+run_case REQ_android_template_1_6_tracks_the_sources_of_a_package_named_build
+run_case REQ_android_template_1_6_keeps_the_data_out_of_backups_and_transfers
 run_case REQ_android_template_1_6_lets_lint_accept_any_project_name
 run_case REQ_android_template_1_6_fits_the_minimum_sdk
 run_case REQ_android_template_1_7_holds_no_path_of_the_machine

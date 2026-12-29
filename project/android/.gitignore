@@ -1,6 +1,8 @@
 .gradle/
 .kotlin/
 build/
+# A package can be named "build" too.
+!**/src/**/build/
 local.properties
 
 # Android Studio
