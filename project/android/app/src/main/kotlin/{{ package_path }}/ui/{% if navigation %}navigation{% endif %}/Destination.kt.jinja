@@ -1,0 +1,25 @@
+package {{ application_id }}.ui.navigation
+
+{% set imports -%}
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.navigation3.runtime.NavKey
+import {{ application_id }}.R
+import kotlinx.serialization.Serializable
+{%- endset -%}
+{{ imports.splitlines() | sort(case_sensitive=true) | join('\n') }}
+
+@Serializable
+data object Home : NavKey
+
+@Serializable
+data object Favorites : NavKey
+
+@Serializable
+data object Profile : NavKey
+
+enum class TopLevelDestination(val key: NavKey, @StringRes val title: Int, @DrawableRes val icon: Int) {
+    HOME(Home, R.string.home_title, R.drawable.ic_home),
+    FAVORITES(Favorites, R.string.favorites_title, R.drawable.ic_favorite),
+    PROFILE(Profile, R.string.profile_title, R.drawable.ic_profile)
+}

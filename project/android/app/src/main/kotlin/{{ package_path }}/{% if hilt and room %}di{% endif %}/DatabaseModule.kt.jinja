@@ -1,0 +1,25 @@
+package {{ application_id }}.di
+
+{% set imports -%}
+import android.content.Context
+import {{ application_id }}.data.AppDatabase
+import {{ application_id }}.data.SampleDao
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+{%- endset -%}
+{{ imports.splitlines() | sort(case_sensitive=true) | join('\n') }}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object DatabaseModule {
+    @Provides
+    @Singleton
+    fun provideDatabase(@ApplicationContext context: Context): AppDatabase = AppDatabase.create(context)
+
+    @Provides
+    fun provideSampleDao(database: AppDatabase): SampleDao = database.sampleDao()
+}

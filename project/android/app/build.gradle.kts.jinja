@@ -1,6 +1,15 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+{%- if navigation %}
+    alias(libs.plugins.kotlin.serialization)
+{%- endif %}
+{%- if hilt or room %}
+    alias(libs.plugins.ksp)
+{%- endif %}
+{%- if hilt %}
+    alias(libs.plugins.hilt)
+{%- endif %}
 }
 
 android {
@@ -50,6 +59,28 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+{%- if navigation %}
+
+    implementation(libs.androidx.compose.navigation.suite)
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
+    implementation(libs.kotlinx.serialization.core)
+{%- endif %}
+{%- if hilt %}
+
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+{%- if room %}
+    testImplementation(libs.hilt.android.testing)
+    kspTest(libs.hilt.compiler)
+{%- endif %}
+{%- endif %}
+{%- if room %}
+
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+{%- endif %}
 
     testImplementation(libs.junit)
     testImplementation(libs.androidx.junit)

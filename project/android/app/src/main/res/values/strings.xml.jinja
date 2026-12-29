@@ -2,5 +2,14 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- A name, not a sentence: lint does not check its spelling and its dashes. -->
     <string name="app_name" tools:ignore="TypographyDashes,Typos">{{ project_name }}</string>
+{%- if navigation %}
+    <string name="favorites_screen">Your favorites</string>
+    <string name="favorites_title">Favorites</string>
+{%- endif %}
     <string name="home_screen">Hello Android!</string>
+{%- if navigation %}
+    <string name="home_title">Home</string>
+    <string name="profile_screen">Your profile</string>
+    <string name="profile_title">Profile</string>
+{%- endif %}
 </resources>

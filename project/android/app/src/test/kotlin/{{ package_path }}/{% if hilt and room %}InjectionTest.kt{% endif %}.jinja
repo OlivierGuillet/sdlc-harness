@@ -1,0 +1,36 @@
+package {{ application_id }}
+
+{% set imports -%}
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import {{ application_id }}.data.SampleDao
+import {{ application_id }}.data.SampleEntity
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import javax.inject.Inject
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+{%- endset -%}
+{{ imports.splitlines() | sort(case_sensitive=true) | join('\n') }}
+
+@HiltAndroidTest
+@RunWith(AndroidJUnit4::class)
+@Config(application = HiltTestApplication::class)
+class InjectionTest {
+    @get:Rule
+    val hilt = HiltAndroidRule(this)
+
+    @Inject
+    lateinit var dao: SampleDao
+
+    @Test
+    fun `the sample DAO is injected`(): Unit = runBlocking {
+        hilt.inject()
+        val id = dao.insert(SampleEntity(name = "Injected"))
+        assertEquals("Injected", dao.getById(id)?.name)
+    }
+}

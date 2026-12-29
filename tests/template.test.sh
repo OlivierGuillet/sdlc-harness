@@ -19,6 +19,47 @@ expect_accepted() { # expect_accepted <question=value>
   [ -f "$p/settings.gradle.kts" ] || fail "$1: no project was generated"
 }
 
+expect_file() { # expect_file <true|false> <project> <path>: the file exists, or not
+  if "$1"; then
+    [ -f "$2/$3" ] || fail "$COMBINATION: no $3"
+  else
+    [ ! -e "$2/$3" ] || fail "$COMBINATION: unexpected $3"
+  fi
+}
+
+expect_text() { # expect_text <true|false> <project> <path> <text>: the file holds the text, or not
+  [ -f "$2/$3" ] || fail "$COMBINATION: no $3"
+  if "$1"; then
+    grep -qF -e "$4" "$2/$3" || fail "$COMBINATION: $3 does not hold $4"
+  else
+    ! grep -qF -e "$4" "$2/$3" || fail "$COMBINATION: $3 holds $4"
+  fi
+}
+
+expect_clean_text() { # expect_clean_text <project>: no template code and no double blank line left by a condition
+  local found
+  # ${{ }} belongs to GitHub Actions, not to Copier.
+  found="$(cd "$1" && grep -rnIF -e '{%' -e '{{' . | grep -v '^\./\.github/workflows/.*\${{')"
+  [ -z "$found" ] || fail "template code is left: $found"
+  found="$(find "$1" \( -name '*.kt' -o -name '*.kts' \) -exec awk '
+    FNR == 1 { blank = 0 }
+    /^[ \t]*$/ { if (++blank == 2) print FILENAME ":" FNR; next }
+    { blank = 0 }
+  ' {} +)"
+  [ -z "$found" ] || fail "consecutive blank lines: $found"
+}
+
+catalog_accessors() { # catalog_accessors <catalog>: how the build files name its libraries and plugins
+  awk '
+    /^\[/ { prefix = ($0 == "[libraries]") ? "libs." : ($0 == "[plugins]") ? "libs.plugins." : ""; next }
+    prefix != "" && / = / { gsub(/-/, ".", $1); print prefix $1 }
+  ' "$1" | LC_ALL=C sort
+}
+
+catalog_versions() { # catalog_versions <catalog>
+  awk '/^\[/ { versions = ($0 == "[versions]"); next } versions && / = / { print $1 }' "$1" | LC_ALL=C sort
+}
+
 questions() { # top-level keys of copier.yml that are neither settings nor computed values
   awk '
     function flush() { if (key != "" && !computed) print key }
@@ -71,17 +112,87 @@ REQ_android_template_1_4_uses_the_application_id_and_the_name() {
   grep -qF 'android:label="@string/app_name"' "$p/app/src/main/AndroidManifest.xml" || fail "the label is not used"
 }
 
+# COMBINATION names the case in the messages of expect_file and expect_text.
+expect_features_only() { # expect_features_only <project> <navigation> <hilt> <room>
+  local p="$1" navigation="$2" hilt="$3" room="$4" both=false ksp=false file text used
+  local main="$SOURCES/com/example/myapp" tests=app/src/test/kotlin/com/example/myapp
+  local catalog=gradle/libs.versions.toml
+  if "$hilt" && "$room"; then both=true; fi
+  if "$hilt" || "$room"; then ksp=true; fi
+
+  for file in "$main/ui/navigation/Destination.kt" "$main/ui/navigation/NavigationState.kt" "$tests/NavigationTest.kt" \
+    app/src/main/res/drawable/ic_home.xml app/src/main/res/drawable/ic_favorite.xml \
+    app/src/main/res/drawable/ic_profile.xml; do
+    expect_file "$navigation" "$p" "$file"
+  done
+  expect_text "$navigation" "$p" "$main/ui/MainScreen.kt" NavigationSuiteScaffold
+  for text in home_title favorites_title favorites_screen profile_title profile_screen; do
+    expect_text "$navigation" "$p" app/src/main/res/values/strings.xml "\"$text\""
+  done
+
+  expect_file "$hilt" "$p" "$main/App.kt"
+  expect_text "$hilt" "$p" "$main/MainActivity.kt" @AndroidEntryPoint
+  expect_text "$hilt" "$p" app/src/main/AndroidManifest.xml 'android:name=".App"'
+
+  for file in "$main/data/SampleEntity.kt" "$main/data/SampleDao.kt" "$main/data/AppDatabase.kt" \
+    "$tests/SampleDaoTest.kt"; do
+    expect_file "$room" "$p" "$file"
+  done
+
+  expect_file "$both" "$p" "$main/di/DatabaseModule.kt"
+  expect_file "$both" "$p" "$tests/InjectionTest.kt"
+  expect_text "$both" "$p" "$catalog" hilt-android-testing
+
+  expect_text "$navigation" "$p" "$catalog" navigation3
+  expect_text "$navigation" "$p" "$catalog" kotlinx-serialization
+  expect_text "$hilt" "$p" "$catalog" com.google.dagger
+  expect_text "$room" "$p" "$catalog" androidx.room
+  expect_text "$ksp" "$p" "$catalog" ksp
+  for file in build.gradle.kts app/build.gradle.kts; do
+    expect_text "$navigation" "$p" "$file" 'alias(libs.plugins.kotlin.serialization)'
+    expect_text "$hilt" "$p" "$file" 'alias(libs.plugins.hilt)'
+    expect_text "$ksp" "$p" "$file" 'alias(libs.plugins.ksp)'
+  done
+
+  # Nothing in the catalog is left over, and the build files name nothing that it does not hold.
+  used="$(cat "$p/build.gradle.kts" "$p/app/build.gradle.kts" | grep -o '(libs\.[A-Za-z0-9.]*)' | tr -d '()' |
+    LC_ALL=C sort -u)"
+  [ "$(catalog_accessors "$p/$catalog")" = "$used" ] \
+    || fail "$COMBINATION: catalog and build files differ: $(diff <(catalog_accessors "$p/$catalog") <(echo "$used"))"
+  used="$(sed -n 's/.*version\.ref = "\([^"]*\)".*/\1/p' "$p/$catalog" | LC_ALL=C sort -u)"
+  [ "$(catalog_versions "$p/$catalog")" = "$used" ] \
+    || fail "$COMBINATION: versions without a use: $(diff <(catalog_versions "$p/$catalog") <(echo "$used"))"
+}
+
+REQ_android_template_1_5_contains_the_chosen_features_only() {
+  local p navigation hilt room COMBINATION
+  for navigation in false true; do
+    for hilt in false true; do
+      for room in false true; do
+        COMBINATION="navigation=$navigation hilt=$hilt room=$room"
+        p="$(new_project)"
+        render "$p" "navigation=$navigation" "hilt=$hilt" "room=$room" || fail "$COMBINATION: copier exited $?"
+        expect_features_only "$p" "$navigation" "$hilt" "$room"
+        (expect_clean_text "$p") || fail "in $COMBINATION"
+      done
+    done
+  done
+}
+
 # ktlint wants the imports in ASCII order, which depends on the application ID.
 REQ_android_template_1_6_sorts_the_imports_for_any_application_id() {
-  local p id file
+  local p id features file
   for id in aa.app org.zoo.app; do
-    p="$(new_project)"
-    render "$p" "application_id=$id" || fail "copier exited $?"
-    find "$p" -name '*.kt' > "$TMP_ROOT/kotlin-files"
-    [ -s "$TMP_ROOT/kotlin-files" ] || fail "$id: no Kotlin file"
-    while IFS= read -r file; do
-      grep '^import ' "$file" | LC_ALL=C sort -c || fail "$id: imports of $(basename "$file") are not sorted"
-    done < "$TMP_ROOT/kotlin-files"
+    for features in false true; do
+      p="$(new_project)"
+      render "$p" "application_id=$id" "navigation=$features" "hilt=$features" "room=$features" \
+        || fail "copier exited $?"
+      find "$p" -name '*.kt' > "$TMP_ROOT/kotlin-files"
+      [ -s "$TMP_ROOT/kotlin-files" ] || fail "$id: no Kotlin file"
+      while IFS= read -r file; do
+        grep '^import ' "$file" | LC_ALL=C sort -c || fail "$id: imports of $(basename "$file") are not sorted"
+      done < "$TMP_ROOT/kotlin-files"
+    done
   done
 }
 
@@ -144,6 +255,7 @@ REQ_android_template_1_6_fits_the_minimum_sdk() {
     else
       ! grep -q SDK_INT "$theme" || fail "$sdk: useless version check"
     fi
+    (expect_clean_text "$p") || fail "with min_sdk $sdk"
   done
 }
 
@@ -179,6 +291,7 @@ run_case REQ_android_template_1_3_refuses_an_invalid_application_id
 run_case REQ_android_template_1_3_refuses_a_minimum_sdk_out_of_range
 run_case REQ_android_template_1_3_refuses_a_project_name_with_other_characters
 run_case REQ_android_template_1_4_uses_the_application_id_and_the_name
+run_case REQ_android_template_1_5_contains_the_chosen_features_only
 run_case REQ_android_template_1_6_sorts_the_imports_for_any_application_id
 run_case REQ_android_template_1_6_tracks_the_sources_of_a_package_named_build
 run_case REQ_android_template_1_6_keeps_the_data_out_of_backups_and_transfers
