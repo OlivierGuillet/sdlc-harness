@@ -168,36 +168,50 @@ REQ_android_template_4_5_finds_the_quality_plugins_with_other_library_versions()
   expect_accepted
 }
 
+# start_repositories <directory> <status>: a local server, until the end of the case. It serves the files of
+# <directory>/files, answers with the status when there is no such file, writes the path of each request in
+# <directory>/requests, and its own address in <directory>/address.
+start_repositories() {
+  python3 - "$@" > /dev/null 2>&1 <<'PYTHON' &
+import http.server, os, sys
+directory, missing = sys.argv[1], int(sys.argv[2])
+class Repositories(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(directory + "/requests", "a") as requests:
+            print(self.path, file=requests)
+        try:
+            with open(directory + "/files" + self.path, "rb") as file:
+                status, content = 200, file.read()
+        except OSError:
+            status, content = missing, b""
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(content)
+    do_HEAD = do_GET
+server = http.server.HTTPServer(("127.0.0.1", 0), Repositories)
+with open(directory + "/address.new", "w") as address:
+    print("http://127.0.0.1:%d" % server.server_port, file=address)
+os.rename(directory + "/address.new", directory + "/address")
+server.serve_forever()
+PYTHON
+  # shellcheck disable=SC2064
+  trap "kill $!" EXIT
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$1/address" ] || sleep 1; done
+  [ -f "$1/address" ] || fail "the repositories did not start"
+}
+
 # The workflows make Gradle try each file 8 times, over 2 minutes. Gradle does not document this setting: a
 # version that renames it would give up after 3 tries, without a word.
 REQ_android_template_5_2_tries_again_when_a_repository_refuses() {
   local directory="$TMP_ROOT/refused" options
   options="$(yaml "$REPO/.github/workflows/android-ci.yml" -r '.env.GRADLE_OPTS // ""')" || fail "cannot read the workflow"
   mkdir "$directory"
-  # A repository that refuses every request, and writes them in a file.
-  python3 - "$directory" > /dev/null 2>&1 <<'PYTHON' &
-import http.server, os, sys
-class Refuse(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        with open(sys.argv[1] + "/requests", "a") as requests:
-            print(self.path, file=requests)
-        self.send_response(429)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-    do_HEAD = do_GET
-server = http.server.HTTPServer(("127.0.0.1", 0), Refuse)
-with open(sys.argv[1] + "/port.new", "w") as port:
-    print(server.server_port, file=port)
-os.rename(sys.argv[1] + "/port.new", sys.argv[1] + "/port")
-server.serve_forever()
-PYTHON
-  # shellcheck disable=SC2064
-  trap "kill $!" EXIT
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$directory/port" ] || sleep 1; done
-  [ -f "$directory/port" ] || fail "the repository did not start"
+  start_repositories "$directory" 429
   : > "$directory/settings.gradle.kts"
   cat > "$directory/build.gradle.kts" <<KOTLIN
-repositories { maven("http://127.0.0.1:$(cat "$directory/port")") { isAllowInsecureProtocol = true } }
+repositories { maven("$(cat "$directory/address")") { isAllowInsecureProtocol = true } }
 val refused = configurations.create("refused")
 dependencies { refused("com.example:library:1") }
 KOTLIN
@@ -207,6 +221,73 @@ KOTLIN
     fail_with_log "Gradle could not run" "$LOG"
   [ "$(grep -c . "$directory/requests")" = 8 ] ||
     fail_with_log "not 8 tries: $(cat "$directory/requests")" "$LOG"
+}
+
+publish() { # publish <repository> <group:name:version>: adds a library to a directory of the local server
+  local group name version directory
+  IFS=: read -r group name version <<< "$2"
+  directory="$1/$(printf '%s' "$group" | tr . /)/$name/$version"
+  mkdir -p "$directory"
+  printf '<project><modelVersion>4.0.0</modelVersion><groupId>%s</groupId><artifactId>%s</artifactId><version>%s</version></project>' \
+    "$group" "$name" "$version" > "$directory/$name-$version.pom"
+  echo "$2" > "$directory/$name-$version.jar"
+}
+
+# expect_requests <directory> <repository> <library>...: the libraries whose files were asked to the repository
+expect_requests() {
+  local directory="$1" repository="$2" found; shift 2
+  found="$(sed -n "s|^/$repository/\(.*\)/[^/]*/[^/]*\$|\1|p" "$directory/requests" | LC_ALL=C sort -u)"
+  [ "$found" = "$(printf '%s\n' "$@")" ] || fail_with_log "the libraries asked to $repository are not $*: $(cat "$directory/requests")" "$LOG"
+}
+
+# A local server plays the mirror and Maven Central. The workflow puts the script in the Gradle user home, and
+# only its address is changed here.
+REQ_android_template_5_13_takes_robolectric_from_the_mirror_first() {
+  local directory="$TMP_ROOT/mirror" address repositories mode step
+  local home="$directory/home" script="$directory/home/.gradle/init.d/robolectric-mirror.init.gradle.kts"
+  mkdir -p "$home/.gradle/wrapper" "$directory/files"
+  publish "$directory/files/mirror" org.robolectric:robolectric:1
+  publish "$directory/files/central" org.robolectric:robolectric:1
+  publish "$directory/files/central" org.robolectric:published-today:1
+  publish "$directory/files/central" com.example:library:1
+  start_repositories "$directory" 404
+  address="$(cat "$directory/address")"
+
+  step="$(yaml "$REPO/.github/workflows/ci.yml" -r '.jobs.defects.steps[] | select(.name == "Take Robolectric from the mirror").run')"
+  (cd "$REPO" && HOME="$home" bash -e -c "$step") || fail "the step of the workflow failed"
+  edit "$script" "s|url = uri(\"https://maven-central.storage-download.googleapis.com/maven2\")|url = uri(\"$address/mirror\"); isAllowInsecureProtocol = true|"
+  # The distribution of Gradle that is already there.
+  ln -s "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" "$home/.gradle/wrapper/dists"
+
+  # The repositories are in the settings, as in a generated project, or in the project.
+  repositories="repositories { maven(\"$address/central\") { isAllowInsecureProtocol = true } }"
+  for mode in FAIL_ON_PROJECT_REPOS PREFER_PROJECT; do
+    mkdir "$directory/$mode"
+    cat > "$directory/$mode/settings.gradle.kts" <<KOTLIN
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.$mode)
+    $([ $mode = PREFER_PROJECT ] || echo "$repositories")
+}
+KOTLIN
+    cat > "$directory/$mode/build.gradle.kts" <<KOTLIN
+$([ $mode != PREFER_PROJECT ] || echo "$repositories")
+val libraries = configurations.create("libraries")
+dependencies {
+    libraries("org.robolectric:robolectric:1")
+    libraries("org.robolectric:published-today:1")
+    libraries("com.example:library:1")
+}
+tasks.register<Sync>("download") { from(libraries); into(layout.buildDirectory.dir("libraries")) }
+KOTLIN
+    : > "$directory/requests"
+    GRADLE_USER_HOME="$home/.gradle" ./gradlew --console=plain --no-daemon --refresh-dependencies --configuration-cache \
+      -p "$directory/$mode" download > "$LOG" 2>&1 < /dev/null || fail_with_log "$mode: the build failed" "$LOG"
+    # A library that the mirror does not have comes from the repository of the project.
+    expect_requests "$directory" mirror org/robolectric/published-today org/robolectric/robolectric
+    expect_requests "$directory" central com/example/library org/robolectric/published-today
+    [ "$(ls "$directory/$mode/build/libraries" | tr '\n' ' ')" = "library-1.jar published-today-1.jar robolectric-1.jar " ] ||
+      fail "$mode: not every library was downloaded"
+  done
 }
 
 # Without it, a refusal below could have another cause than the defect.
@@ -282,6 +363,7 @@ try REQ_android_template_3_6_fast_accepts_an_older_library
 try REQ_android_template_3_9_full_only_warns_about_a_detekt_finding
 try REQ_android_template_4_5_finds_the_quality_plugins_with_other_library_versions
 try REQ_android_template_5_2_tries_again_when_a_repository_refuses
+try REQ_android_template_5_13_takes_robolectric_from_the_mirror_first
 try REQ_android_template_5_4_accepts_a_project_without_a_defect
 try REQ_android_template_5_4_refuses_a_committed_secret
 try REQ_android_template_5_4_refuses_a_web_view_that_ignores_certificate_errors

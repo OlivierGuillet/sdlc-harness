@@ -108,6 +108,7 @@ pilot project. The old generator can then be retired.
 10. The shared workflow shall need no secret and shall request read access to the repository contents only.
 11. When a pull request receives a new commit while its previous run is in progress, the generated project shall cancel the previous run.
 12. The shared workflow and the workflows of the generated project shall use no macOS or Windows runner.
+13. When Gradle downloads a file of the group `org.robolectric` in the shared workflow or in the CI of this repository, the workflow shall take it from Google's mirror of Maven Central first.
 
 ### Requirement 6: Dependency updates
 
@@ -145,7 +146,7 @@ pilot project. The old generator can then be retired.
 1. When a pull request to `main` of this repository is opened or updated, the CI shall run the tests of `tests/`.
 2. When such a pull request changes the template or the shared workflow, the CI shall generate the eight combinations and run `scripts/check.sh full` on each.
 3. When such a pull request changes the template or the shared workflow, the CI shall run the security part of the shared workflow, as changed by the pull request, on a generated project that includes the three features.
-4. When such a pull request changes neither the template, the shared workflow nor the CI of this repository, the CI shall build no generated project.
+4. When such a pull request changes neither the template, the setup of the harness, the shared workflow nor the CI of this repository, the CI shall build no generated project.
 
 ## Goals
 
@@ -296,10 +297,15 @@ Measured on 2026-12-29 with a throwaway application that holds the three feature
   time limit of the job. This is accepted: the run would fail anyway, and only the output of
   `combination.sh` is lost. Robolectric 4.18.1, which ignores this setting, turns to Google's
   mirror of Maven Central instead.
+- Twice, Maven Central refused `nativeruntime-dist-compat-1.0.20.jar` of Robolectric, 164 MB, to a
+  runner. The second time, 8 tries were not enough although almost nothing else was being
+  downloaded, and another runner got the file 3 seconds later. Google's mirror serves the same
+  file, with the same size and SHA-1.
 - The build of the project with the three features downloads 2,132 files, of which 900 MB
-  come from Maven Central. The cache holds 1.2 GB. With it, the other combinations still
-  download 5 to 52 files each, at most 7 MB from Maven Central. The defects, which try other
-  library versions, download 168 files, 37 MB of them from there.
+  come from Maven Central, 171 MB of them now through Google's mirror. The cache holds 1.2 GB.
+  With it, the other combinations still download 5 to 52 files each, at most 7 MB from Maven
+  Central. The defects, which try other library versions, download 168 files, 37 MB of them
+  from there.
 
 ## Approaches
 
@@ -371,6 +377,7 @@ ci/install-security-tools.sh        exact versions and SHA-256 sums
 ci/android-security.sh              runs the four tools, writes the summary
 ci/mobsfscan-accepted.txt           hardening rules accepted by default
 ci/release-lockfiles.init.gradle.kts  lists the release dependencies for OSV
+ci/robolectric-mirror.init.gradle.kts  takes Robolectric from Google's mirror
 .github/workflows/android-ci.yml    the shared workflow
 .github/workflows/ci.yml            the CI of this repository
 templates/githooks/pre-push         gains the secret scan
@@ -470,11 +477,18 @@ checkout and the Gradle setup, and GitHub rounds each job up to a full minute.
 1. Check out the project with its full history, without keeping the credentials.
 2. Check out this repository at `job.workflow_sha`, in another directory. A sparse
    checkout takes `ci` only, because the build files of the template would otherwise
-   count in the key of the Gradle cache.
+   count in the key of the Gradle cache. That key also covers the init scripts of `ci`: an
+   edit of one gives each project one cold run.
 3. Set up JDK 21, Gradle with the `basic` cache, and a cache for the Android
    images Robolectric downloads outside the Gradle directory. Before Gradle, a link
    `gradle` at the root of the workspace shows the version catalog of the project to
    that cache, which looks for catalogs there only.
+   An init script of this repository, `ci/robolectric-mirror.init.gradle.kts`, makes
+   Gradle look for the group `org.robolectric` on Google's mirror of Maven Central
+   first. A library that the mirror does not have comes from the repositories of the
+   project, which has nothing to change (ADR 0008). When the mirror answers 429 or
+   5xx until the last try, or cannot be reached, Gradle stops and does not go on to these
+   repositories.
 4. Run `scripts/check.sh full`.
 5. Even if step 4 failed: install the security tools and run
    `ci/android-security.sh`.
@@ -613,6 +627,8 @@ On each pull request to `main`:
   skipped check as passed, and a skipped matrix job or call of a shared workflow does
   not have the name it has when it runs, so the others cannot be required.
 
+Every job that runs Gradle uses the init script of the shared workflow for Robolectric.
+
 On each push to `main` that changes the same files, only `changes`, `dependencies`,
 `archive` and `shared-workflow` run. GitHub shares between pull requests only the caches of
 the default branch, and the cache of `android-ci.yml` is saved only there. A pull request
@@ -688,3 +704,4 @@ the pilot only. The Android SDK is there with platform 37.0; the first build dow
 - ADR 0005: security tools in the shared workflow, gitleaks also before a push.
 - ADR 0006: quality tools configured in one applied script, detekt from its command line.
 - ADR 0007: Android stack: Kotlin and SDK levels, Navigation 3, Hilt, Room, tests on the JVM.
+- ADR 0008: in CI, Robolectric comes from Google's mirror of Maven Central.
