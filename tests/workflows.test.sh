@@ -65,7 +65,7 @@ REQ_android_template_5_2_waits_for_a_repository_that_refuses() {
 # Maven Central refuses the largest file of Robolectric to some runners, for longer than the tries last. Gradle
 # runs every init script of this directory. tests/android/defects.sh checks what this one does.
 REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle() {
-  local workflow workspace checkout script=robolectric-mirror.init.gradle.kts
+  local workflow workspace checkout jobs job script=robolectric-mirror.init.gradle.kts
   # The steps that run Gradle in a job where no earlier step has put the script in place. The condition of that
   # step, if any, must be the one of the step that runs Gradle.
   for workflow in "$SHARED" "$OWN"; do
@@ -73,13 +73,19 @@ REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle() {
       | select(runs_gradle) | .if as $if
       | select(any($steps[:$i][]; (.run // "" | contains("'"$script"'")) and (.if == null or .if == $if)) | not) | .name]' '[]'
   done
-  # With the files that each workflow has there: the shared one checks this repository out in "harness".
+  # The step of each job, in a home directory of its own and with the files that the workflow has there: the
+  # shared one checks this repository out in "harness".
   for workflow in "$SHARED" "$OWN"; do
-    workspace="$(new_project)"
-    checkout="$workspace"; [ "$workflow" = "$OWN" ] || checkout="$workspace/harness"
-    mkdir -p "$checkout" && cp -R "$REPO/ci" "$checkout/"
-    HOME="$workspace/home" WORKFLOW="$workflow" run_steps "running(\"$script\")" "$workspace" || fail "the step failed"
-    cmp "$REPO/ci/$script" "$workspace/home/.gradle/init.d/$script" || fail "Gradle would not find the script"
+    jobs="$(yaml "$workflow" -r '.jobs | to_entries[] | select(any(.value.steps[]?; .run // "" | contains("'"$script"'"))) | .key')"
+    [ -n "$jobs" ] || fail "no step in $(basename "$workflow")"
+    for job in $jobs; do
+      workspace="$(new_project)"
+      checkout="$workspace"; [ "$workflow" = "$OWN" ] || checkout="$workspace/harness"
+      mkdir -p "$checkout" && cp -R "$REPO/ci" "$checkout/"
+      HOME="$workspace/home" WORKFLOW="$workflow" run_steps \
+        ".jobs[\"$job\"].steps | map(select(.run // \"\" | contains(\"$script\")))" "$workspace" || fail "$job: the step failed"
+      cmp "$REPO/ci/$script" "$workspace/home/.gradle/init.d/$script" || fail "$job: Gradle would not find the script"
+    done
   done
 }
 

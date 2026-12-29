@@ -477,7 +477,8 @@ checkout and the Gradle setup, and GitHub rounds each job up to a full minute.
 1. Check out the project with its full history, without keeping the credentials.
 2. Check out this repository at `job.workflow_sha`, in another directory. A sparse
    checkout takes `ci` only, because the build files of the template would otherwise
-   count in the key of the Gradle cache.
+   count in the key of the Gradle cache. That key also covers the init scripts of `ci`: an
+   edit of one gives each project one cold run.
 3. Set up JDK 21, Gradle with the `basic` cache, and a cache for the Android
    images Robolectric downloads outside the Gradle directory. Before Gradle, a link
    `gradle` at the root of the workspace shows the version catalog of the project to
@@ -485,8 +486,9 @@ checkout and the Gradle setup, and GitHub rounds each job up to a full minute.
    An init script of this repository, `ci/robolectric-mirror.init.gradle.kts`, makes
    Gradle look for the group `org.robolectric` on Google's mirror of Maven Central
    first. A library that the mirror does not have comes from the repositories of the
-   project, which has nothing to change (ADR 0008). When the mirror refuses with 429 or
-   5xx until the last try, Gradle stops and does not go on to these repositories.
+   project, which has nothing to change (ADR 0008). When the mirror answers 429 or
+   5xx until the last try, or cannot be reached, Gradle stops and does not go on to these
+   repositories.
 4. Run `scripts/check.sh full`.
 5. Even if step 4 failed: install the security tools and run
    `ci/android-security.sh`.

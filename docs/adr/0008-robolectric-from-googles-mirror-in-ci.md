@@ -41,6 +41,8 @@ caches stay, for all the other files.
 - Bad: CI trusts a second host, run by Google, for this group. The file that failed has the same size and
   the same SHA-1 on both hosts.
 - Bad: CI and a developer machine download these files from different hosts.
+- Bad: if the mirror answers 429 or 5xx until the last try, or cannot be reached, the build fails even when
+  Maven Central works. Gradle turns to Maven Central only after a 404 or a 403 of the mirror.
 - Bad: if Maven Central refuses another file for a long time, the run still fails.
 
 ## Pros and cons of the other options
