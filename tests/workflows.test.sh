@@ -49,7 +49,7 @@ REQ_android_template_5_2_prepares_the_tools_of_the_check() {
 
 # Each step that runs Gradle, with the GRADLE_OPTS that its workflow, its job and itself give it.
 GRADLE_STEPS='. as $workflow | [.jobs[] | . as $job | .steps[]?
-  | select((.run // "") | test("(check|android-security|combination|defects)[.]sh"))
+  | select((.run // "") | test("(check|android-security|combination|defects)[.]sh|gradlew"))
   | [.name, ($workflow.env + $job.env + .env).GRADLE_OPTS]]'
 
 # With an empty cache, a run downloads everything from Maven Central, which sometimes refuses for a while

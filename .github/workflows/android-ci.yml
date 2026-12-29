@@ -19,8 +19,9 @@ permissions:
   contents: read
 
 # With an empty cache, Gradle downloads everything from Maven Central, which sometimes refuses for a while
-# with the status 429. Gradle then tries 8 times, over 2 minutes, instead of 3 times, over 3 seconds. This
-# setting is internal to Gradle, which may rename it: tests/android/defects.sh would then fail.
+# with the status 429. Gradle then tries each file 8 times, over 2 minutes, instead of 3 times, over 3
+# seconds. A refusal that lasts can therefore take the job to its time limit: each refused file waits in turn.
+# This setting is internal to Gradle, which may rename it: tests/android/defects.sh would then fail.
 env:
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
 

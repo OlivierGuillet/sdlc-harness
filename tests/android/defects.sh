@@ -168,8 +168,8 @@ REQ_android_template_4_5_finds_the_quality_plugins_with_other_library_versions()
   expect_accepted
 }
 
-# The workflows make Gradle try 8 times, over 2 minutes. Gradle does not document this setting: a version
-# that renames it would give up after 3 tries, without a word.
+# The workflows make Gradle try each file 8 times, over 2 minutes. Gradle does not document this setting: a
+# version that renames it would give up after 3 tries, without a word.
 REQ_android_template_5_2_tries_again_when_a_repository_refuses() {
   local directory="$TMP_ROOT/refused" options
   options="$(yaml "$REPO/.github/workflows/android-ci.yml" -r '.env.GRADLE_OPTS // ""')" || fail "cannot read the workflow"
