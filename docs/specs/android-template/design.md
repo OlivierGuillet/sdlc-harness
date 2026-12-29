@@ -279,7 +279,8 @@ Measured on 2026-12-29 with a throwaway application that holds the three feature
   `android_task_hijacking2`, which its own text says is fixed by a target SDK of 29 or
   more. mobsfscan reads the manifest only and does not see that the target is 37.
 - Lint reads the code that KSP generates for the tests, but the Android plugin does not make
-  it wait for that task: at the same time, lint crashed about once in five runs.
+  it wait for that task. After a change of a resource or of a library version, lint
+  crashed in 11 of 17 runs in a new Gradle daemon and in 5 of 54 in a daemon already used.
   `gradle/quality.gradle.kts` sets the order.
 - mobsfscan needs its own Semgrep on the `PATH`. Without it, it scans less and only says
   so in the `errors` field of its report.

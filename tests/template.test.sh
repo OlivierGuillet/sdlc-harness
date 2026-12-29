@@ -291,8 +291,12 @@ REQ_android_template_1_7_renders_without_the_git_configuration_of_the_user() {
 # Lint reads the test code that KSP generates and crashes on a file that is being rewritten. The real order
 # of the tasks is checked in tests/android/defects.sh.
 REQ_android_template_3_5_lint_runs_after_the_code_generation() {
-  local p; p="$(new_project)"; render "$p" hilt=true room=true || fail "copier failed"
-  grep -v '^ *//' "$p/gradle/quality.gradle.kts" | grep -qF 'mustRunAfter' || fail "no order between lint and KSP"
+  local p text code; p="$(new_project)"; render "$p" hilt=true room=true || fail "copier failed"
+  code="$(grep -v '^ *//' "$p/gradle/quality.gradle.kts")"
+  # The second one is the call, alone on its line, and not the function.
+  for text in 'mustRunAfter(.*"ksp${component}Kotlin"' '^ *runLintAfterKsp()$'; do
+    printf '%s\n' "$code" | grep -q "$text" || fail "no order between lint and KSP: no $text"
+  done
 }
 
 # The template updates quality.gradle.kts but not the catalog: a plugin named in the catalog would be

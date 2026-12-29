@@ -5,7 +5,10 @@
 #   tests/android/defects.sh
 #
 # It needs Copier, a JDK 21, the Android SDK, what ci/install-security-tools.sh needs, and access to the
-# Semgrep rules and to the vulnerability database. At the end, it stops the Gradle daemons.
+# Semgrep rules and to the vulnerability database.
+#
+# At the end, it stops the Gradle daemons, also those of other projects with the same Gradle version and
+# Gradle user home. Never run two scripts of this directory at once with the same Gradle user home.
 . "$(dirname "$0")/../lib.sh"
 need_copier
 isolate_git
@@ -117,7 +120,8 @@ KOTLIN
   expect_named "DefectTest" "one is two" "FAILED"
 }
 
-# Not a defect: lint crashed, about once in five runs, on generated code that KSP was writing again.
+# Not a defect: without this order, lint crashed on generated code that KSP was writing again, in 11 of 17
+# runs in a new Gradle daemon and in 5 of 54 in a daemon already used.
 REQ_android_template_3_5_lint_waits_for_the_generated_test_code() {
   STATUS=0
   ./gradlew --console=plain --dry-run :app:lintAnalyzeDebugUnitTest :app:kspDebugUnitTestKotlin \

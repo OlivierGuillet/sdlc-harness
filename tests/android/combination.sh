@@ -4,7 +4,10 @@
 #   tests/android/combination.sh <combination> [min_sdk]
 #
 # The combinations are those of tests/android/generate.sh. It needs Copier, a JDK 21 and the Android
-# SDK, and takes a few minutes. At the end, it stops the Gradle daemons.
+# SDK, and takes a few minutes.
+#
+# At the end, it stops the Gradle daemons, also those of other projects with the same Gradle version and
+# Gradle user home. Never run two scripts of this directory at once with the same Gradle user home.
 . "$(dirname "$0")/../lib.sh"
 need_copier
 isolate_git
@@ -78,6 +81,12 @@ REQ_android_template_3_7_leaves_the_checkout_unchanged() {
 
 REQ_android_template_3_8_runs_detekt_and_r8() {
   grep -qF '> Task :app:detekt' "$LOG" || fail "detekt did not run"
+  # check.sh only warns when detekt fails. A fresh project must give no warning.
+  if grep -qF 'detekt reported problems or could not run' "$LOG"; then
+    # The output of the release build comes after the reason.
+    sed '/detekt reported problems or could not run/q' "$LOG" > "$TMP_ROOT/detekt.log"
+    fail_with_log "detekt failed" "$TMP_ROOT/detekt.log"
+  fi
   [ -f "$PROJECT/app/build/outputs/mapping/release/mapping.txt" ] || fail "R8 did not run"
 }
 
