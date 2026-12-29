@@ -212,6 +212,8 @@ REQ_android_template_8_2_pushes_with_the_account_of_gh() {
   create_app app; assert_success; assert_pushed_with_gh "$WORK/app"
   GRADLE_EXIT=1 create_app "red app"
   assert_output "gh auth setup-git" # for the next pushes, which the user makes
+  # GitHub refuses the workflow of the project without this scope. An SSH key can wait for a passphrase.
+  assert_output "gh auth refresh -s workflow"; assert_output "ssh-add"
   : > "$CALLS"; resume; assert_pushed_with_gh "$WORK/red app"
 }
 

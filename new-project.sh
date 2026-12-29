@@ -210,7 +210,11 @@ if [ -z "$is_local" ]; then
   echo "If it fails, the project and its repository are kept, and the command to run next is printed."
   # With the account of gh, as "gh repo create --push" does: git may not know it. An SSH remote ignores this.
   git -C "$directory" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin main ||
-    stop 5 "main could not be pushed. If the check of the project failed, fix the project and commit first. If git could not sign in to GitHub, run \"gh auth setup-git\", which your next pushes need too."
+    stop 5 "main could not be pushed.
+- If the check of the project failed, fix the project and commit first.
+- If git could not sign in to GitHub over HTTPS, run \"gh auth setup-git\", which your next pushes need too.
+- If GitHub refused the workflow for lack of the \"workflow\" scope, run \"gh auth refresh -s workflow\".
+- If your SSH key has a passphrase, add the key to the agent with ssh-add."
   echo "Pushed: main, to the private repository $repository"
 fi
 echo "Next: open $directory in Android Studio, or start Claude Code from there."
