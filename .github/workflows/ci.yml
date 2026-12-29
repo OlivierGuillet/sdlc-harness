@@ -5,6 +5,9 @@
 # "Dependencies" keeps in a cache the files that a build downloads, so that the others do not ask Maven
 # Central for them all at once. Pull requests share only the caches of main. A commit there with such a
 # change therefore runs the jobs that save one: "Dependencies" and the shared workflow, which has its own.
+#
+# Every job that runs Gradle first puts in place the init script that takes Robolectric from Google's mirror of
+# Maven Central: its largest file is the one that Maven Central refused for longer than the tries last.
 name: CI
 
 on:
@@ -127,6 +130,12 @@ jobs:
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: pipx install "copier==$COPIER_VERSION"
 
+      - name: Take Robolectric from the mirror
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp ci/robolectric-mirror.init.gradle.kts ~/.gradle/init.d/
+
       # It stops Gradle at the end, so that no file is being written.
       - name: Download them with a build
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
@@ -185,6 +194,11 @@ jobs:
         with:
           path: ${{ env.DEPENDENCIES }}
           key: android-dependencies-${{ hashFiles('project/android/**/*.gradle.kts*', 'project/android/gradle/**') }}
+
+      - name: Take Robolectric from the mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp ci/robolectric-mirror.init.gradle.kts ~/.gradle/init.d/
 
       - name: Generate the project and check it
         env:
@@ -257,6 +271,11 @@ jobs:
         with:
           path: ${{ env.DEPENDENCIES }}
           key: android-dependencies-${{ hashFiles('project/android/**/*.gradle.kts*', 'project/android/gradle/**') }}
+
+      - name: Take Robolectric from the mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp ci/robolectric-mirror.init.gradle.kts ~/.gradle/init.d/
 
       - name: Check that each defect is refused
         run: tests/android/defects.sh

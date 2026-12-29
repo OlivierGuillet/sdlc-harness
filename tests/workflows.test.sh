@@ -47,12 +47,12 @@ REQ_android_template_5_2_prepares_the_tools_of_the_check() {
   expect_steps "using(\"actions/cache\")[].with.key | contains(\"hashFiles('project/gradle/libs.versions.toml')\")" true
 }
 
+RUNS_GRADLE='def runs_gradle: (.run // "") | test("(check|android-security|combination|defects)[.]sh|gradlew");'
 # Each step that runs Gradle, with the GRADLE_OPTS that its workflow, its job and itself give it.
-GRADLE_STEPS='. as $workflow | [.jobs[] | . as $job | .steps[]?
-  | select((.run // "") | test("(check|android-security|combination|defects)[.]sh|gradlew"))
+GRADLE_STEPS="$RUNS_GRADLE"' . as $workflow | [.jobs[] | . as $job | .steps[]? | select(runs_gradle)
   | [.name, ($workflow.env + $job.env + .env).GRADLE_OPTS]]'
 
-# With an empty cache, a run downloads everything from Maven Central, which sometimes refuses for a while
+# With an empty cache, a run downloads most files from Maven Central, which sometimes refuses for a while
 # with the status 429. By default, Gradle gives up after 3 tries, in 3 seconds. tests/android/defects.sh
 # checks that Gradle obeys this setting.
 REQ_android_template_5_2_waits_for_a_repository_that_refuses() {
@@ -62,10 +62,39 @@ REQ_android_template_5_2_waits_for_a_repository_that_refuses() {
     "[[\"Download them with a build\",\"$options\"],[\"Generate the project and check it\",\"$options\"],[\"Check that each defect is refused\",\"$options\"]]"
 }
 
+# Maven Central refuses the largest file of Robolectric to some runners, for longer than the tries last. Gradle
+# runs every init script of this directory. tests/android/defects.sh checks what this one does.
+REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle() {
+  local workflow workspace checkout script=robolectric-mirror.init.gradle.kts
+  # The steps that run Gradle in a job where no earlier step has put the script in place. The condition of that
+  # step, if any, must be the one of the step that runs Gradle.
+  for workflow in "$SHARED" "$OWN"; do
+    expect_yaml "$workflow" "$RUNS_GRADLE"' [.jobs[] | (.steps // []) as $steps | range($steps | length) as $i | $steps[$i]
+      | select(runs_gradle) | .if as $if
+      | select(any($steps[:$i][]; (.run // "" | contains("'"$script"'")) and (.if == null or .if == $if)) | not) | .name]' '[]'
+  done
+  # With the files that each workflow has there: the shared one checks this repository out in "harness".
+  for workflow in "$SHARED" "$OWN"; do
+    workspace="$(new_project)"
+    checkout="$workspace"; [ "$workflow" = "$OWN" ] || checkout="$workspace/harness"
+    mkdir -p "$checkout" && cp -R "$REPO/ci" "$checkout/"
+    HOME="$workspace/home" WORKFLOW="$workflow" run_steps "running(\"$script\")" "$workspace" || fail "the step failed"
+    cmp "$REPO/ci/$script" "$workspace/home/.gradle/init.d/$script" || fail "Gradle would not find the script"
+  done
+}
+
+REQ_android_template_5_13_asks_the_mirror_for_robolectric_only() {
+  local script="$REPO/ci/robolectric-mirror.init.gradle.kts"
+  [ "$(grep -oE 'https?://[^"]*' "$script")" = https://maven-central.storage-download.googleapis.com/maven2 ] ||
+    fail "not the address of the mirror, or not only that one"
+  [ "$(grep -oE '(include|exclude)[A-Z][A-Za-z]*\([^)]*\)' "$script")" = 'includeGroup("org.robolectric")' ] ||
+    fail "not the group org.robolectric, or not only that one"
+}
+
 REQ_android_template_5_2_runs_the_steps_in_order() {
   expect_steps 'steps | map(.name)' "$(jq -nc '["Check out the project", "Download the project", "Unpack the project",
     "Check out the harness", "Set up the JDK", "Show the version catalog to the Gradle cache", "Set up Gradle",
-    "Cache the Android images of Robolectric", "Check the project", "Install the security tools",
+    "Take Robolectric from the mirror", "Cache the Android images of Robolectric", "Check the project", "Install the security tools",
     "Check the security", "Keep the lint and test reports"]')"
 }
 
@@ -126,7 +155,7 @@ REQ_android_template_5_3_runs_the_security_script_of_the_same_commit() {
     printf '#!/usr/bin/env bash\necho "%s|$#|$1" >> "$CALLS"\n' "$script" > "$workspace/harness/ci/$script.sh"
     chmod +x "$workspace/harness/ci/$script.sh"
   done
-  run_steps 'running("harness/ci/")' "$workspace" || fail "a step failed"
+  run_steps 'running("harness/ci/") | map(select(.run | contains("security")))' "$workspace" || fail "a step failed"
   [ "$(cat "$CALLS")" = "install-security-tools|1|$RUNNER_TEMP/security-tools
 android-security|1|project" ] || fail "calls: $(cat "$CALLS")"
   [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "path: $(cat "$GITHUB_PATH")"
@@ -466,7 +495,7 @@ REQ_android_template_9_2_builds_to_fill_the_cache_only_when_it_is_missing() {
   expect_yaml "$OWN" '.jobs.dependencies.steps | map([.name, .id, .if])' "$(jq -nc --arg missing \
     "\${{ steps.cache.outputs.cache-hit != 'true' }}" '[["Check out the repository", null, null],
       ["Look for the downloaded files", "cache", null], ["Set up the JDK", null, $missing], ["Install Copier", null, $missing],
-      ["Download them with a build", null, $missing], ["Save them", null, $missing]]')"
+      ["Take Robolectric from the mirror", null, $missing], ["Download them with a build", null, $missing], ["Save them", null, $missing]]')"
   expect_yaml "$OWN" '.jobs.dependencies.steps[1].with["lookup-only"]' true
   export CALLS="$workspace/calls"
   fake_script "$workspace/tests/android/combination.sh" 0
@@ -548,6 +577,8 @@ run_case REQ_android_template_5_10_needs_no_secret_and_reads_only
 run_case REQ_android_template_5_10_runs_no_text_of_the_caller
 run_case REQ_android_template_5_11_leaves_the_concurrency_to_the_caller
 run_case REQ_android_template_5_12_uses_linux_runners_only
+run_case REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle
+run_case REQ_android_template_5_13_asks_the_mirror_for_robolectric_only
 run_case REQ_android_template_9_1_runs_the_tests_on_pull_requests
 run_case REQ_android_template_9_1_installs_the_tools_of_the_tests
 run_case REQ_android_template_9_1_a_missing_tool_fails_the_tests_in_ci

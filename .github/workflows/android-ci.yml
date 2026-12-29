@@ -18,9 +18,10 @@ on:
 permissions:
   contents: read
 
-# With an empty cache, Gradle downloads everything from Maven Central, which sometimes refuses for a while
+# With an empty cache, Gradle downloads most files from Maven Central, which sometimes refuses for a while
 # with the status 429. Gradle then tries each file 8 times, over 2 minutes, instead of 3 times, over 3
 # seconds. A refusal that lasts can therefore take the job to its time limit: each refused file waits in turn.
+# For the largest file of Robolectric it lasted longer: a step below takes this group from a mirror.
 # This setting is internal to Gradle, which may rename it: tests/android/defects.sh would then fail.
 env:
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
@@ -80,6 +81,13 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
+
+      # From Google's mirror of Maven Central, in CI only: the projects have nothing to change. Gradle runs every
+      # init script of this directory, also when check.sh calls it. The cache of the previous step leaves it alone.
+      - name: Take Robolectric from the mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp harness/ci/robolectric-mirror.init.gradle.kts ~/.gradle/init.d/
 
       # Robolectric downloads them outside the Gradle directory.
       - name: Cache the Android images of Robolectric

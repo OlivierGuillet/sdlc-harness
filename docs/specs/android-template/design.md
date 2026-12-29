@@ -302,9 +302,10 @@ Measured on 2026-12-29 with a throwaway application that holds the three feature
   downloaded, and another runner got the file 3 seconds later. Google's mirror serves the same
   file, with the same size and SHA-1.
 - The build of the project with the three features downloads 2,132 files, of which 900 MB
-  come from Maven Central. The cache holds 1.2 GB. With it, the other combinations still
-  download 5 to 52 files each, at most 7 MB from Maven Central. The defects, which try other
-  library versions, download 168 files, 37 MB of them from there.
+  come from Maven Central, 171 MB of them now through Google's mirror. The cache holds 1.2 GB.
+  With it, the other combinations still download 5 to 52 files each, at most 7 MB from Maven
+  Central. The defects, which try other library versions, download 168 files, 37 MB of them
+  from there.
 
 ## Approaches
 
@@ -483,8 +484,9 @@ checkout and the Gradle setup, and GitHub rounds each job up to a full minute.
    that cache, which looks for catalogs there only.
    An init script of this repository, `ci/robolectric-mirror.init.gradle.kts`, makes
    Gradle look for the group `org.robolectric` on Google's mirror of Maven Central
-   first, and then in the repositories of the project, which has nothing to change
-   (ADR 0008).
+   first. A library that the mirror does not have comes from the repositories of the
+   project, which has nothing to change (ADR 0008). When the mirror refuses with 429 or
+   5xx until the last try, Gradle stops and does not go on to these repositories.
 4. Run `scripts/check.sh full`.
 5. Even if step 4 failed: install the security tools and run
    `ci/android-security.sh`.
