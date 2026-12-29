@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Generates a project from the template of the working tree and commits it:
+# Generates a project from the template of the working tree, adds the harness to it as new-project.sh does,
+# and commits it:
 #
 #   tests/android/generate.sh <combination> <directory> [min_sdk]
 #
@@ -29,4 +30,6 @@ for feature in navigation hilt room; do
 done
 [ -z "$min_sdk" ] || answers+=("min_sdk=$min_sdk")
 
-render "$directory" "${answers[@]}" && git_repo "$directory" && commit_all "$directory" "Generate the project"
+render "$directory" "${answers[@]}" && git_repo "$directory" &&
+  "$REPO/templates/android-setup.sh" "$directory" > /dev/null &&
+  commit_all "$directory" "Generate the project"

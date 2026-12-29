@@ -581,8 +581,8 @@ On each pull request to `main`:
 - `tests`: every `tests/*.test.sh`, on Linux. They are run on macOS before a merge,
   because the hooks must also work with its bash 3.2 and BSD tools.
 - `changes`: whether the pull request touches `copier.yml`, `project/`, `ci/`,
-  `.github/workflows/`, `tests/android/` or `tests/lib.sh`, which the build tests
-  use. The jobs that build depend on it.
+  `.github/workflows/`, `tests/android/`, or `templates/` and `tests/lib.sh`, which
+  the build tests use. The jobs that build depend on it.
 - `combinations`: seven generated projects run `scripts/check.sh full`. Most use the
   default minimum SDK, one uses 26 and one 31, because lint refuses version checks
   that the minimum SDK makes useless.
@@ -611,7 +611,8 @@ Three levels, so that most of them stay quick:
 3. **Build tests** with the real tools, in CI and on demand: `check.sh full` on each
    combination, the defects, and the requirements of the skeleton. For the latter,
    the script reads the JUnit reports of the generated project and checks that the
-   test of each requirement ran and passed.
+   test of each requirement ran and passed. The built projects hold the harness, as
+   those of `new-project.sh` do.
 
 Every criterion has a test whose name carries its ID. The secret used as a defect is
 assembled while the test runs, so that none is stored in this repository.
@@ -626,7 +627,9 @@ assembled while the test runs, so that none is stored in this repository.
    pushes `main` to it.
 3. Create the pilot with `new-project.sh` and go through the list under Goals. What it
    reveals is fixed here and released as `v1.0.1`, which gives the pilot its
-   `copier update`.
+   `copier update`. The pre-push hook refuses most of the planned defects before the
+   CI sees them: these pushes need `git push --no-verify`, which Claude uses only when
+   the owner asks for it explicitly.
 4. Record the measured CI minutes in this document.
 
 Afterwards, a change to the workflow is released by moving `v1` forward, and a change

@@ -301,7 +301,7 @@ REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request() {
 }
 
 REQ_android_template_9_3_archives_a_project_with_the_three_features() { # needs Copier
-  local workspace feature; workspace="$(new_project)"
+  local workspace feature file; workspace="$(new_project)"
   export RUNNER_TEMP="$TMP_ROOT/runner temp"; mkdir -p "$RUNNER_TEMP/artifact"
   WORKFLOW="$OWN" run_steps 'running("project.tar")' "$REPO" || fail "the archive could not be made"
   # What the shared workflow does with it.
@@ -309,6 +309,10 @@ REQ_android_template_9_3_archives_a_project_with_the_three_features() { # needs 
   run_steps 'running("project.tar")' "$workspace" || fail "the archive could not be unpacked"
   for feature in navigation hilt room; do
     grep -qxF "$feature: true" "$workspace/project/.copier-answers.yml" || fail "no $feature"
+  done
+  # A real project holds the harness, which the security tools scan too.
+  for file in .harness .githooks/pre-push CLAUDE.md .claude/settings.json; do
+    git -C "$workspace/project" cat-file -e "HEAD:$file" || fail "$file is not in the commit"
   done
   [ -x "$workspace/project/scripts/check.sh" ] || fail "the check script is not executable"
   [ "$(git -C "$workspace/project" status --porcelain 2>&1)" = "" ] || fail "the project is not a clean repository"
@@ -330,11 +334,12 @@ REQ_android_template_9_4_builds_nothing_for_other_changes() {
   isolate_git
   local file repository; repository="$(new_project)"; git_repo "$repository"
   for file in copier.yml project/android/lint.xml "project/android/a b/é.kt" ci/android-security.sh \
-    .github/workflows/android-ci.yml tests/android/defects.sh tests/lib.sh; do
+    .github/workflows/android-ci.yml tests/android/defects.sh tests/lib.sh templates/project.CLAUDE.md \
+    templates/githooks/pre-push; do
     expect_changed true "$repository" "$file"
   done
-  for file in plugins/x.sh templates/project/x.sh docs/copier.yml README.md dotfiles/x.sh tests/x.test.sh \
-    tests/x/lib.sh projects/x copier.yml.bak .github/dependabot.yml; do
+  for file in plugins/x.sh plugins/project/x.sh plugins/templates/x.sh docs/copier.yml README.md dotfiles/x.sh \
+    tests/x.test.sh tests/x/lib.sh projects/x copier.yml.bak .github/dependabot.yml; do
     expect_changed false "$repository" "$file"
   done
   expect_yaml "$OWN" '.jobs | keys' '["archive","changes","combinations","defects","result","shared-workflow","tests"]'

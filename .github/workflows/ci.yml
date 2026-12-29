@@ -1,6 +1,6 @@
 # The CI of this repository. "Tests" runs on every pull request. The other jobs build generated projects,
-# only when the pull request changes the template, the shared workflow or the CI. "Result" sums them up: it
-# is the only check to require on main.
+# only when the pull request changes the template, the setup of the harness, the shared workflow or the CI.
+# "Result" sums them up: it is the only check to require on main.
 #
 # The jobs defined in this file keep no cache: pull requests share only the caches of main, where this
 # workflow never runs. The shared workflow saves its own.
