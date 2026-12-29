@@ -1,7 +1,9 @@
 # The CI of this repository. "Tests" runs on every pull request. The other jobs build generated projects,
-# only when the pull request changes the template, the shared workflow or the CI.
+# only when the pull request changes the template, the shared workflow or the CI. "Result" sums them up: it
+# is the only check to require on main.
 #
-# No job here keeps a cache: all pull requests share only the caches of main, where this workflow never runs.
+# The jobs defined in this file keep no cache: pull requests share only the caches of main, where this
+# workflow never runs. The shared workflow saves its own.
 name: CI
 
 on:
@@ -175,3 +177,26 @@ jobs:
 
       - name: Check that each defect is refused
         run: tests/android/defects.sh
+
+  # The only check to require on main. A skipped matrix job, or a skipped call of the shared workflow, does
+  # not have the name it has when it runs: a check required under that name would never come.
+  result:
+    name: Result
+    needs: [tests, changes, combinations, archive, shared-workflow, defects]
+    # Without it, a failed job would skip this one, and GitHub accepts a skipped check as passed.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          # The builds can only be skipped together, and because "changes" said that there is nothing to build.
+          jq -e '
+            (.changes.outputs.template == "false") as $nothing_to_build
+            | .tests.result == "success" and .changes.result == "success"
+              and ([del(.tests, .changes)[].result]
+                | all(. == "success") or ($nothing_to_build and all(. == "skipped")))
+          ' <<< "$NEEDS" > /dev/null || { echo "At least one job failed, or was skipped or cancelled."; exit 1; }

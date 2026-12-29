@@ -330,15 +330,15 @@ REQ_android_template_9_4_builds_nothing_for_other_changes() {
   isolate_git
   local file repository; repository="$(new_project)"; git_repo "$repository"
   for file in copier.yml project/android/lint.xml "project/android/a b/é.kt" ci/android-security.sh \
-    .github/workflows/android-ci.yml tests/android/defects.sh; do
+    .github/workflows/android-ci.yml tests/android/defects.sh tests/lib.sh; do
     expect_changed true "$repository" "$file"
   done
   for file in plugins/x.sh templates/project/x.sh docs/copier.yml README.md dotfiles/x.sh tests/x.test.sh \
-    projects/x copier.yml.bak .github/dependabot.yml; do
+    tests/x/lib.sh projects/x copier.yml.bak .github/dependabot.yml; do
     expect_changed false "$repository" "$file"
   done
-  expect_yaml "$OWN" '.jobs | keys' '["archive","changes","combinations","defects","shared-workflow","tests"]'
-  expect_yaml "$OWN" '[.jobs | del(.tests, .changes)[] | [.needs] | flatten | index("changes") | type] | unique' '["number"]'
+  expect_yaml "$OWN" '.jobs | keys' '["archive","changes","combinations","defects","result","shared-workflow","tests"]'
+  expect_yaml "$OWN" '[.jobs | del(.tests, .changes, .result)[] | [.needs] | flatten | index("changes") | type] | unique' '["number"]'
 }
 
 REQ_android_template_9_4_reads_only_what_the_pull_request_changes() {
@@ -379,8 +379,51 @@ REQ_android_template_9_4_builds_when_the_changes_are_unknown() {
   expect_yaml "$OWN" .jobs.changes.outputs '{"template":"${{ steps.changes.outputs.template }}"}'
   # The two commits and their common ancestor must be there.
   expect_yaml "$OWN" '.jobs.changes.steps[0].with["fetch-depth"]' 0
-  expect_yaml "$OWN" '[.jobs | del(.tests, .changes)[] | .if] | unique' \
+  expect_yaml "$OWN" '[.jobs | del(.tests, .changes, .result)[] | .if] | unique' \
     "[\"\${{ !cancelled() && needs.changes.outputs.template != 'false' }}\"]"
+}
+
+result_of() { # result_of <tests> <changes> <template> <the four building jobs>...: runs the job "result" on these results
+  local needs
+  needs="$(jq -nc '$ARGS.positional as $r | {tests: {result: $r[0], outputs: {}},
+    changes: {result: $r[1], outputs: (if $r[2] == "" then {} else {template: $r[2]} end)},
+    combinations: {result: $r[3], outputs: {}}, archive: {result: $r[4], outputs: {}},
+    "shared-workflow": {result: $r[5], outputs: {}}, defects: {result: $r[6], outputs: {}}}' --args "$@")"
+  NEEDS="$needs" WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > "$TMP_ROOT/result" 2>&1
+}
+
+# The only check that main requires. The name of a skipped matrix job or of a skipped call is not the one it
+# has when it runs, and GitHub accepts a skipped check as passed.
+REQ_android_template_9_4_gives_a_single_result_to_require() {
+  local ok=success no=skipped results bad job
+  expect_yaml "$OWN" '.jobs.result | [.name, .if]' '["Result","${{ always() }}"]'
+  expect_yaml "$OWN" '(.jobs | keys - ["result"]) - .jobs.result.needs' '[]' # a job left out could fail unseen
+  expect_yaml "$OWN" '.jobs.result.steps | map([.uses, .env])' '[[null,{"NEEDS":"${{ toJSON(needs) }}"}]]'
+
+  result_of $ok $ok true $ok $ok $ok $ok || fail "refused when every job succeeded: $(cat "$TMP_ROOT/result")"
+  for job in tests changes combinations archive shared-workflow defects; do
+    grep -qxF "$job: success" "$TMP_ROOT/result" || fail "no result of $job: $(cat "$TMP_ROOT/result")"
+  done
+  result_of $ok $ok false $no $no $no $no || fail "refused when nothing had to be built: $(cat "$TMP_ROOT/result")"
+  while read -r results; do
+    # shellcheck disable=SC2086
+    if result_of $results; then fail "accepted: $results"; fi
+    grep -q '^defects: ' "$TMP_ROOT/result" || fail "$results: refused without the results: $(cat "$TMP_ROOT/result")"
+  done <<< "$ok $ok true $no $no $no $no
+$ok $ok unknown $no $no $no $no
+$ok $ok false $no $no $no $ok
+$ok $ok true $ok $ok $no $ok"
+  for bad in failure cancelled skipped; do
+    for results in "$bad $ok true $ok $ok $ok $ok" "$ok $bad true $ok $ok $ok $ok" "$bad $ok false $no $no $no $no" \
+      "$ok $bad false $no $no $no $no" "$ok $ok true $bad $ok $ok $ok" "$ok $ok true $ok $bad $ok $ok" \
+      "$ok $ok true $ok $ok $bad $ok" "$ok $ok true $ok $ok $ok $bad"; do
+      # shellcheck disable=SC2086
+      if result_of $results; then fail "accepted: $results"; fi
+    done
+  done
+  # "changes" gave no answer.
+  if result_of $ok $ok "" $no $no $no $no; then fail "accepted without the answer of changes"; fi
+  if NEEDS='' WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > /dev/null 2>&1; then fail "accepted without results"; fi
 }
 
 run_case REQ_android_template_5_2_runs_the_full_check_on_linux
@@ -409,6 +452,7 @@ run_case REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request
 run_case REQ_android_template_9_4_builds_nothing_for_other_changes
 run_case REQ_android_template_9_4_reads_only_what_the_pull_request_changes
 run_case REQ_android_template_9_4_builds_when_the_changes_are_unknown
+run_case REQ_android_template_9_4_gives_a_single_result_to_require
 need_copier
 run_case REQ_android_template_9_3_archives_a_project_with_the_three_features
 finish

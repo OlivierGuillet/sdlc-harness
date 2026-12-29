@@ -567,7 +567,8 @@ On each pull request to `main`:
 - `tests`: every `tests/*.test.sh`, on Linux. They are run on macOS before a merge,
   because the hooks must also work with its bash 3.2 and BSD tools.
 - `changes`: whether the pull request touches `copier.yml`, `project/`, `ci/`,
-  `.github/workflows/` or `tests/android/`. The other jobs depend on it.
+  `.github/workflows/`, `tests/android/` or `tests/lib.sh`, which the build tests
+  use. The jobs that build depend on it.
 - `combinations`: seven generated projects run `scripts/check.sh full`. Most use the
   default minimum SDK, one uses 26 and one 31, because lint refuses version checks
   that the minimum SDK makes useless.
@@ -575,6 +576,11 @@ On each pull request to `main`:
   `android-ci.yml` of the pull request as an archive.
 - `defects`: the same project receives one defect at a time, and the script checks
   that the right tool refuses it.
+- `result`: always runs, and passes only when `tests` and `changes` succeeded and the
+  jobs that build all succeeded, or were all skipped because there is nothing to
+  build. Its check, `Result`, is the only one to require on `main`. GitHub accepts a
+  skipped check as passed, and a skipped matrix job or call of a shared workflow does
+  not have the name it has when it runs, so the others cannot be required.
 
 ## Tests
 
@@ -599,8 +605,8 @@ assembled while the test runs, so that none is stored in this repository.
 
 1. Merge the pull request, once the CI of this repository is green.
 2. Create the branch `v1` and the tag `v1.0.0` on that commit. As every project runs
-   the code of `v1`, protect `main` and `v1` on GitHub, which is possible because this
-   repository is public.
+   the code of `v1`, protect `main` (required check: `Result`) and `v1` on GitHub,
+   which is possible because this repository is public.
 3. Create the pilot with `new-project.sh` and go through the list under Goals. What it
    reveals is fixed here and released as `v1.0.1`, which gives the pilot its
    `copier update`.

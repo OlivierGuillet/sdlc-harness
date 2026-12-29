@@ -13,10 +13,10 @@ if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
 fi
 
 # "..." compares with the common ancestor: what reached the base since then is no change of the pull
-# request. ":/" starts at the root of the repository.
+# request. ":/" starts at the root of the repository. The scripts of this directory use tests/lib.sh.
 status=0
 git diff --quiet --no-ext-diff "$1...$2" -- \
-  :/copier.yml :/project :/ci :/.github/workflows :/tests/android || status=$?
+  :/copier.yml :/project :/ci :/.github/workflows :/tests/android :/tests/lib.sh || status=$?
 case "$status" in
   0) echo false ;;
   1) echo true ;;
