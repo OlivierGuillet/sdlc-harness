@@ -418,6 +418,8 @@ REQ_android_template_5_8_has_one_exception_file_per_security_tool() {
     [ -f "$p/$file" ] || fail "no $file"
     grep -qF "\`$file\`" "$p/README.md" || fail "the README does not name $file"
   done
+  # The same file describes the updates. Without --defaults, Copier asks every question again.
+  grep -qxF 'copier update --defaults' "$p/README.md" || fail "the README does not give: copier update --defaults"
   # Without this line, a configuration file replaces the rules of gitleaks and nothing is found.
   grep -qxF 'useDefault = true' "$p/.gitleaks.toml" || fail "gitleaks would run without its default rules"
 }

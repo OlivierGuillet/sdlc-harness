@@ -154,7 +154,8 @@ docs_describe_the_android_template() {
     readme_section 'Create an Android project' | grep -qE -e "$option([^a-z-]|\$)" || fail "README does not name the option $option"
   done
   readme_section 'Create an Android project' | grep -qF 'copier update' || fail "README does not say how to update a project"
-  for text in 'vX.Y.Z' 'git push origin main:v1' 'no other tag' 'protected'; do
+  for text in 'vX.Y.Z' 'git push origin main:v1' 'no other tag' 'Protect `main`' 'Protect `v1`' \
+    'do not require a pull request' 'first release'; do
     readme_section 'Release' | grep -qiF -e "$text" || fail "README, Release: does not say: $text"
   done
 }

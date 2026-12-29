@@ -487,4 +487,9 @@ git push origin main:v1
 - **Create no other tag in this repository**, for the plugin or for anything else. Copier reads the tags as versions of the template and takes the latest one.
 - Moving `v1` acts on all the projects at once. A change that existing projects could not follow goes to a new branch `v2` instead.
 - When a template version needs a change of the workflow, release the workflow first.
-- `main` and `v1` are protected on GitHub. `Result` is the only required check on `main`: the jobs that build are skipped when there is nothing to build, so they cannot be required themselves.
+- `new-project.sh` and the CI of the projects need a first release: a tag `vX.Y.Z` and the branch `v1`.
+
+Every project runs the code of `v1`, so protect both branches in the settings of the repository on GitHub:
+
+- **Protect `main`**: require a pull request and the check `Result`. Require no other check: the jobs that build are skipped when there is nothing to build, and a skipped job does not always have the name it has when it runs.
+- **Protect `v1`**: refuse force pushes and deletion, but do not require a pull request there. Otherwise GitHub refuses `git push origin main:v1`.

@@ -620,8 +620,10 @@ assembled while the test runs, so that none is stored in this repository.
 
 1. Merge the pull request, once the CI of this repository is green.
 2. Create the branch `v1` and the tag `v1.0.0` on that commit. As every project runs
-   the code of `v1`, protect `main` (required check: `Result`) and `v1` on GitHub,
-   which is possible because this repository is public.
+   the code of `v1`, protect both branches on GitHub, which is possible because this
+   repository is public. `main` requires a pull request and the check `Result`. `v1`
+   refuses force pushes and deletion, but requires no pull request, because a release
+   pushes `main` to it.
 3. Create the pilot with `new-project.sh` and go through the list under Goals. What it
    reveals is fixed here and released as `v1.0.1`, which gives the pilot its
    `copier update`.
