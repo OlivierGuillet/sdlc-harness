@@ -512,11 +512,14 @@ case "$1" in
   -c) exit 0 ;;
   -m)
     [ "$2" = venv ] || { echo "$*" >> "$FAKE/pip"; exit 0; }
-    mkdir -p "$3/bin"; cp "$0" "$3/bin/python"
+    # Like venv: --clear empties an environment that exists, which an earlier Python or an earlier file filled.
+    environment="${*: -1}"
+    case " $* " in *" --clear "*) rm -rf "$environment" ;; esac
+    mkdir -p "$environment/bin"; cp "$0" "$environment/bin/python"
     # The start of mobsfscan calls the Semgrep of the PATH, as mobsfscan does.
-    printf '#!/bin/sh\n[ "$1" != -I ] || shift 2\nexec semgrep "$@"\n' > "$3/bin/python.start"
-    printf '#!/bin/sh\necho "$0"; printf "%%s|" "$@"\n' > "$3/bin/semgrep"
-    chmod +x "$3/bin/python.start" "$3/bin/semgrep" ;;
+    printf '#!/bin/sh\n[ "$1" != -I ] || shift 2\nexec semgrep "$@"\n' > "$environment/bin/python.start"
+    printf '#!/bin/sh\necho "$0"; printf "%%s|" "$@"\n' > "$environment/bin/semgrep"
+    chmod +x "$environment/bin/python.start" "$environment/bin/semgrep" ;;
   -I) exec "$0.start" "$@" ;;
 esac
 PYTHON
@@ -548,7 +551,12 @@ $osv_sum" ] || fail "$system: $(cat "$FAKE/sums")"
 $REPO/ci/mobsfscan-requirements.txt" ] || fail "$system: $(cat "$FAKE/pip")"
     # Without them, pip accepts a package that has no hash, or runs the code of a source package to build it.
     [ "$(grep -F -e --require-hashes "$FAKE/pip" | grep -cF -e '--only-binary :all:')" = 2 ] || fail "$system: $(cat "$FAKE/pip")"
+    # A second run, over an environment made by another Python and filled by an earlier installation, starts from nothing.
+    for tool in semgrep mobsfscan; do touch "$D/environments/$tool/left-by-an-earlier-run"; done
     install_tools; [ "$STATUS" = 0 ] || fail "$system, second run: $OUT"
+    for tool in semgrep mobsfscan; do
+      [ ! -e "$D/environments/$tool/left-by-an-earlier-run" ] || fail "$system: the environment of $tool was not made again"
+    done
   done <<< "$PLATFORMS"
 }
 
@@ -597,7 +605,8 @@ PYTHON
     case "$minor" in
       9 | 15 | 16)
         [ "$STATUS" != 0 ] && [ ! -e "$D" ] || fail "Python 3.$minor: status $STATUS: $OUT"
-        printf '%s' "$OUT" | grep -qF 'no Python 3.10 to 3.14' || fail "Python 3.$minor: message: $OUT" ;;
+        printf '%s' "$OUT" | grep -qF 'no Python 3.10 to 3.14' || fail "Python 3.$minor: message: $OUT"
+        printf '%s' "$OUT" | grep -qF 'Install one, for example with "brew install python@3.12"' || fail "Python 3.$minor: no hint: $OUT" ;;
       *) [ "$STATUS" = 0 ] || fail "Python 3.$minor: $OUT" ;;
     esac
   done

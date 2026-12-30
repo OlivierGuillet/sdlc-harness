@@ -447,7 +447,21 @@ echo "semgrep==1.190.0" | uv pip compile --universal --python-version 3.10 --gen
 - For mobsfscan, replace the name and the version, and the name in the output file. It brings its own version of Semgrep.
 - The command keeps the version of the other packages when it can. Add `--upgrade` to take the latest ones, for example after a security fix.
 - One file serves Linux x64 and macOS arm64, with Python 3.10 to 3.14. Python 3.15 waits for a wheel of `ruamel.yaml.clib`, which mobsfscan brings. To accept another version of Python, check that every package has a wheel for it, then change `find_python` in the script.
-- Set the new version of the tool in `tests/android-security.test.sh`, which refuses a difference. Then run that test, and `tests/android/defects.sh`, which installs the tools and plants defects for them.
+- Set the new version of the tool in `tests/android-security.test.sh`, which refuses a difference. That test only checks the form of the files.
+- Check that every package has a wheel for Linux x64, which is what CI installs, for both files. `tests/android/defects.sh` run on a Mac covers macOS only. The command downloads the wheels, which it throws away:
+
+  ```bash
+  for tool in semgrep mobsfscan; do
+    wheels="$(mktemp -d)"
+    pip download --quiet --dest "$wheels" --only-binary :all: --require-hashes \
+      --platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux_2_17_x86_64 \
+      --python-version 3.12 --requirement "ci/$tool-requirements.txt" && echo "$tool: ok" || echo "$tool: no wheel"
+    rm -rf "$wheels"
+  done
+  ```
+
+  A package that fails with "from versions: none" or a list of other versions has no Linux wheel for this version. A wheel for another `manylinux` level than these three, which a new version may need, makes it fail too: add the level it names.
+- Then run `tests/android/defects.sh`, which installs the tools and plants defects for them.
 
 A change in `ci/` reaches the projects when `v1` moves: see [Release](#release).
 

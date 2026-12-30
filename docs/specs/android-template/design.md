@@ -690,7 +690,7 @@ tool meant for it. GitHub rounds each job up to a full minute:
 | Pull request that finds the cache of `main` | 130 to 199 s | 3 to 4 |
 | Pull request that changes a build file or the catalog, so misses the cache | 332 and 429 s | 6 to 8 |
 
-The 2,000 minutes a month therefore pay for about 500 ordinary runs, or for 220 runs without
+The 2,000 minutes a month therefore pay for about 500 ordinary runs, or for at least 220 runs without
 a cache. Dependabot opened its first pull request, a run without a cache, as soon as the
 project was pushed.
 

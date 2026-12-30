@@ -53,7 +53,7 @@ find_python() {
       return
     fi
   done
-  error "no Python 3.10 to 3.14 with the venv module was found."
+  error "no Python 3.10 to 3.14 with the venv module was found. Install one, for example with \"brew install python@3.12\" or \"apt install python3.12-venv\"."
   return 1
 }
 
@@ -68,7 +68,8 @@ download() { # download <URL> <file> <SHA-256>
 # install_python_tool <name>: gives the tool an environment of its own. pip refuses a package whose version or
 # checksum is not in the file. It never builds one, which would download other packages that no file pins.
 install_python_tool() {
-  "$python" -m venv "$environments/$1" < /dev/null
+  # --clear: an environment of an earlier run, made by another Python or with other packages, is emptied first.
+  "$python" -m venv --clear "$environments/$1" < /dev/null
   "$environments/$1/bin/python" -m pip install --quiet --no-input --no-cache-dir --disable-pip-version-check \
     --only-binary :all: --require-hashes --requirement "$here/$1-requirements.txt" < /dev/null
 }
