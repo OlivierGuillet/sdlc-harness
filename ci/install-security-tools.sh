@@ -4,14 +4,17 @@
 #   ci/install-security-tools.sh <directory>
 #
 # puts gitleaks, osv-scanner, semgrep and mobsfscan in <directory>/bin, to add to the PATH. It changes
-# nothing outside <directory> and can be run again. It needs curl, shasum and Python 3.10 or later.
+# nothing outside <directory> and can be run again. It needs curl, shasum and Python 3.10 to 3.14.
+#
+# The two Python tools, and every package they need, are installed as ci/<tool>-requirements.txt says, with
+# exact versions and checksums. README.md says how to raise a version.
 set -euo pipefail
 unset CDPATH
 
 GITLEAKS=8.30.1
 OSV_SCANNER=2.8.1
-SEMGREP=1.190.0
-MOBSFSCAN=1.2.0
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 error() { printf 'install-security-tools.sh: %s\n' "$*" >&2; }
 
@@ -40,15 +43,17 @@ case "$(uname -s) $(uname -m)" in
     ;;
 esac
 
-find_python() { # prints a Python that the tools support, the one of ubuntu-24.04 first
+# find_python: prints a Python for which every package has a wheel, the one of ubuntu-24.04 first. A package of
+# mobsfscan, ruamel.yaml.clib 0.2.15, has none for Python 3.15.
+find_python() {
   local candidate
-  for candidate in python3.12 python3.13 python3.14 python3.15 python3.11 python3.10 python3; do
-    if "$candidate" -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' > /dev/null 2>&1 < /dev/null; then
+  for candidate in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
+    if "$candidate" -c 'import sys, venv; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 14))' > /dev/null 2>&1 < /dev/null; then
       command -v "$candidate"
       return
     fi
   done
-  error "no Python 3.10 or later with the venv module was found."
+  error "no Python 3.10 to 3.14 with the venv module was found. Install one, for example with \"brew install python@3.12\" or \"apt install python3.12-venv\"."
   return 1
 }
 
@@ -60,11 +65,13 @@ download() { # download <URL> <file> <SHA-256>
   }
 }
 
-# install_python_tool <name> <version>: gives the tool an environment of its own
+# install_python_tool <name>: gives the tool an environment of its own. pip refuses a package whose version or
+# checksum is not in the file. It never builds one, which would download other packages that no file pins.
 install_python_tool() {
-  "$python" -m venv "$environments/$1" < /dev/null
+  # --clear: an environment of an earlier run, made by another Python or with other packages, is emptied first.
+  "$python" -m venv --clear "$environments/$1" < /dev/null
   "$environments/$1/bin/python" -m pip install --quiet --no-input --no-cache-dir --disable-pip-version-check \
-    "$1==$2" < /dev/null
+    --only-binary :all: --require-hashes --requirement "$here/$1-requirements.txt" < /dev/null
 }
 
 install_command() { # install_command <file>: makes the standard input an executable file
@@ -124,11 +131,11 @@ mv -f "$work/gitleaks" "$work/osv-scanner" "$directory/bin/"
 
 # Each command puts its own environment first on the PATH. mobsfscan calls the semgrep it finds there, needs
 # the version it was released with, and scans less without an error with another one.
-install_python_tool semgrep "$SEMGREP"
+install_python_tool semgrep
 printf '#!/usr/bin/env bash\nPATH=%q:"$PATH" exec %q "$@"\n' \
   "$environments/semgrep/bin" "$environments/semgrep/bin/semgrep" | install_command "$directory/bin/semgrep"
 
-install_python_tool mobsfscan "$MOBSFSCAN"
+install_python_tool mobsfscan
 start_mobsfscan > "$environments/mobsfscan/start-mobsfscan.py"
 mkdir -p "$environments/mobsfscan/checked"
 semgrep_of_mobsfscan | install_command "$environments/mobsfscan/checked/semgrep"

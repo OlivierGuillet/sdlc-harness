@@ -45,3 +45,9 @@ together, the libraries it offers, and the way their code is tested.
 - Kotlin 2.5.0 with a forced metadata library: possible, but it runs Hilt with a library it was not
   tested with.
 - Managed device: closer to a phone, too slow for the end of a turn and expensive in CI.
+
+## More information
+
+- 2026-12-30: kotlinx.serialization, used with navigation only, goes from 1.9.0 to 1.13.0, the current
+  stable version. It is built with Kotlin 2.4.10, so Gradle keeps the standard library of Kotlin 2.4.21,
+  and no other dependency changes. A version built with Kotlin 2.5 would raise that library: wait for Hilt.

@@ -81,6 +81,7 @@ pilot project. The old generator can then be retired.
 9. If detekt reports findings or fails to run, then the check script shall print them as a warning and shall not fail for that reason.
 10. If the command has to start Gradle and no JDK or no Android SDK is found, then the check script shall exit with a non-zero status and print what is missing.
 11. If the check script is called with an unknown command, then the check script shall exit with a non-zero status and print its usage.
+12. If `fast`, `full` or `env` is given an argument, then the check script shall exit with a non-zero status without starting Gradle, and print this argument and its usage.
 
 ### Requirement 4: Template updates
 
@@ -104,7 +105,7 @@ pilot project. The old generator can then be retired.
 6. When a security tool reports a finding, the shared workflow shall show the tool, the rule and, when the finding has one, the file in the summary of the run, and shall never show the value of a secret.
 7. The shared workflow shall check for known vulnerabilities both the direct and the transitive dependencies of the release application.
 8. The generated project shall hold one documented place per security tool to list exceptions.
-9. The shared workflow shall pin every third-party action to a full commit SHA and every tool it installs to an exact version.
+9. The shared workflow shall pin every third-party action to a full commit SHA, and every tool it installs, with the Python packages this tool needs, to an exact version.
 10. The shared workflow shall need no secret and shall request read access to the repository contents only.
 11. When a pull request receives a new commit while its previous run is in progress, the generated project shall cancel the previous run.
 12. The shared workflow and the workflows of the generated project shall use no macOS or Windows runner.
@@ -374,6 +375,8 @@ copier.yml                          questions, exclusions, _subdirectory
 project/android/                    the template
 new-project.sh                      creates a project and its GitHub repository
 ci/install-security-tools.sh        exact versions and SHA-256 sums
+ci/semgrep-requirements.txt         Semgrep and its Python packages, with their sums
+ci/mobsfscan-requirements.txt       the same for mobsfscan
 ci/android-security.sh              runs the four tools, writes the summary
 ci/mobsfscan-accepted.txt           hardening rules accepted by default
 ci/release-lockfiles.init.gradle.kts  lists the release dependencies for OSV
@@ -676,6 +679,20 @@ assembled while the test runs, so that none is stored in this repository.
    CI sees them: these pushes need `git push --no-verify`, which Claude uses only when
    the owner asks for it explicitly.
 4. Record the measured CI minutes in this document.
+
+The pilot was created on 2026-12-30 with the three features. Its run on `main` and a pull
+request without a defect were green, and the six planted defects were refused, each by the
+tool meant for it. GitHub rounds each job up to a full minute:
+
+| Run | Time | Minutes |
+|---|---|---|
+| First run on `main`, without a cache | 538 s | 9 |
+| Pull request that finds the cache of `main` | 130 to 199 s | 3 to 4 |
+| Pull request that changes a build file or the catalog, so misses the cache | 332 and 429 s | 6 to 8 |
+
+The 2,000 minutes a month therefore pay for about 500 ordinary runs, or for at least 220 runs without
+a cache. Dependabot opened its first pull request, a run without a cache, as soon as the
+project was pushed.
 
 Afterwards, a change to the workflow is released by moving `v1` forward, and a change
 to the template by a new tag. The README describes both. A change to the workflow that
