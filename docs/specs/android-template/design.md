@@ -1,7 +1,7 @@
 # Android project template and shared CI
 
-Status: requirements and design approved on 2026-12-29. Implemented on
-2026-12-29, not released yet: the merge, the first release and the pilot remain
+Status: requirements and design approved on 2026-12-29. Released as `v1.0.0` on
+2026-12-30 and validated by a pilot project the same day, together with `v1.0.1`
 (see "Release and pilot").
 
 This is step 2 of four. Step 1 (`docs/specs/quality-hooks/`) made the harness
@@ -693,6 +693,10 @@ tool meant for it. GitHub rounds each job up to a full minute:
 The 2,000 minutes a month therefore pay for about 500 ordinary runs, or for at least 220 runs without
 a cache. Dependabot opened its first pull request, a run without a cache, as soon as the
 project was pushed.
+
+`copier update` then moved the pilot from `v1.0.0` to `v1.0.1`. It changed `scripts/check.sh`
+and `.copier-answers.yml` only, without a conflict, and the pull request that holds this
+update was green in 139 s.
 
 Afterwards, a change to the workflow is released by moving `v1` forward, and a change
 to the template by a new tag. The README describes both. A change to the workflow that
