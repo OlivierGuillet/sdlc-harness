@@ -375,6 +375,8 @@ copier.yml                          questions, exclusions, _subdirectory
 project/android/                    the template
 new-project.sh                      creates a project and its GitHub repository
 ci/install-security-tools.sh        exact versions and SHA-256 sums
+ci/semgrep-requirements.txt         Semgrep and its Python packages, with their sums
+ci/mobsfscan-requirements.txt       the same for mobsfscan
 ci/android-security.sh              runs the four tools, writes the summary
 ci/mobsfscan-accepted.txt           hardening rules accepted by default
 ci/release-lockfiles.init.gradle.kts  lists the release dependencies for OSV

@@ -544,9 +544,63 @@ https://github.com/google/osv-scanner/releases/download/v2.8.1/$osv" ] || fail "
     [ "$(cut -d ' ' -f 1 "$FAKE/sums")" = "$gitleaks_sum
 $osv_sum" ] || fail "$system: $(cat "$FAKE/sums")"
     for tool in $TOOLS; do [ -x "$D/bin/$tool" ] || fail "$system: no $tool: $(ls "$D/bin")"; done
-    [ "$(sed 's/.* //' "$FAKE/pip")" = $'semgrep==1.190.0\nmobsfscan==1.2.0' ] || fail "$system: $(cat "$FAKE/pip")"
+    [ "$(sed 's/.* --requirement //' "$FAKE/pip")" = "$REPO/ci/semgrep-requirements.txt
+$REPO/ci/mobsfscan-requirements.txt" ] || fail "$system: $(cat "$FAKE/pip")"
+    # Without them, pip accepts a package that has no hash, or runs the code of a source package to build it.
+    [ "$(grep -F -e --require-hashes "$FAKE/pip" | grep -cF -e '--only-binary :all:')" = 2 ] || fail "$system: $(cat "$FAKE/pip")"
     install_tools; [ "$STATUS" = 0 ] || fail "$system, second run: $OUT"
   done <<< "$PLATFORMS"
+}
+
+# The files hold a line per package, "name==version \" or "name==version ; condition \", then its hashes.
+REQ_android_template_5_9_pins_every_python_package() {
+  local tool file wrong
+  for tool in semgrep==1.190.0 mobsfscan==1.2.0; do
+    file="$REPO/ci/${tool%%==*}-requirements.txt"
+    [ -f "$file" ] || fail "no $file"
+    # Without --no-strip-extras, the pip that comes with Python 3.10 refuses the file: "pyjwt" does not pin "pyjwt[crypto]".
+    [ "$(sed -n 's/^#    //p' "$file")" = "uv pip compile --universal --python-version 3.10 --generate-hashes \
+--only-binary :all: --no-annotate --no-strip-extras --output-file ci/${file##*/} -" ] || fail "$file: another command: $(sed -n 2p "$file")"
+    grep -qxF "$tool \\" "$file" || fail "$file does not install $tool"
+    wrong="$(awk '
+      /^#/ || /^$/ { next }
+      /^    --hash=sha256:[0-9a-f]+( \\)?$/ && length($1) == 78 { if (!/\\$/) { package = "" }; next }
+      package != "" { print package " has no hash" }
+      { package = $1 }
+      !/^[a-z0-9-]+(\[[a-z0-9,-]+\])?==[0-9][0-9a-z.]*( ; .*)? \\$/ { print; package = "" }
+      END { if (package != "") print package " is not complete" }
+    ' "$file")"
+    [ -z "$wrong" ] || fail "$file: $wrong"
+  done
+  # The files are the only place for the versions of these tools.
+  ! grep -nE '(semgrep|mobsfscan)=+"?[0-9]' -i "$INSTALLER" || fail "the installer holds a version too"
+}
+
+# The packages have wheels for Python 3.10 to 3.14 only.
+REQ_android_template_5_9_uses_a_python_that_the_packages_support() {
+  local minor command
+  fake_download Linux x86_64; accept_downloads
+  # Every other Python of this machine is hidden. The fake one runs the test of the installer on its version.
+  cat > "$FAKE/python" <<'PYTHON'
+#!/usr/bin/env bash
+[ "$1" != -c ] || exec "$REAL_PYTHON" -c "import sys; sys.version_info = (3, $(cat "$FAKE/minor"), 1); exec(sys.argv[1])" "$2"
+exec "$FAKE/environment python" "$@"
+PYTHON
+  REAL_PYTHON="$(command -v python3)"; export REAL_PYTHON
+  mv "$FAKE/bin/python3.12" "$FAKE/environment python"; chmod +x "$FAKE/python"
+  for minor in 9 10 11 12 13 14 15 16; do
+    echo "$minor" > "$FAKE/minor"; rm -rf "$D" "$FAKE/pip"
+    for command in python3.10 python3.11 python3.12 python3.13 python3.14 python3.15 python3; do
+      cp "$FAKE/python" "$FAKE/bin/$command"
+    done
+    install_tools
+    case "$minor" in
+      9 | 15 | 16)
+        [ "$STATUS" != 0 ] && [ ! -e "$D" ] || fail "Python 3.$minor: status $STATUS: $OUT"
+        printf '%s' "$OUT" | grep -qF 'no Python 3.10 to 3.14' || fail "Python 3.$minor: message: $OUT" ;;
+      *) [ "$STATUS" = 0 ] || fail "Python 3.$minor: $OUT" ;;
+    esac
+  done
 }
 
 REQ_android_template_5_9_refuses_a_wrong_checksum() {
@@ -637,6 +691,8 @@ run_case REQ_android_template_5_6_keeps_the_reason_of_an_error_readable
 run_real_case REQ_android_template_5_3_finds_a_secret_that_git_log_hides
 run_case REQ_android_template_5_7_lists_the_release_dependencies
 run_case REQ_android_template_5_9_installs_exact_versions
+run_case REQ_android_template_5_9_pins_every_python_package
+run_case REQ_android_template_5_9_uses_a_python_that_the_packages_support
 run_case REQ_android_template_5_9_refuses_a_wrong_checksum
 run_case REQ_android_template_5_9_refuses_another_platform
 run_case REQ_android_template_5_9_mobsfscan_uses_its_own_semgrep

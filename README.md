@@ -420,7 +420,7 @@ for t in tests/*.test.sh; do "$t" || echo "FAILED: $t"; done
 
 Plain bash, no framework. Some tests need Copier or gitleaks: without them they are skipped, and fail in CI. Each case runs against a temporary project directory whose name contains a space. `workflow-docs.test.sh` checks that the README, the global rules and the project template describe the same workflow steps. `layering.test.sh` checks that the plugin and the dotfiles do not depend on the tooling of one kind of project.
 
-The tests in `tests/android/` generate Android projects, build them and plant defects in them. They need Copier, a JDK 21, the Android SDK, Python 3.10 or later and the network, and take several minutes each. Run one at a time:
+The tests in `tests/android/` generate Android projects, build them and plant defects in them. They need Copier, a JDK 21, the Android SDK, Python 3.10 to 3.14 and the network, and take several minutes each. Run one at a time:
 
 ```bash
 tests/android/combination.sh navigation-hilt-room    # or base, or other features in this order
@@ -430,6 +430,26 @@ tests/android/defects.sh
 They stop the Gradle daemons at the end, also those of your other projects that use the same Gradle version.
 
 On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects when the pull request changes the template, the setup of the harness (`templates/`), the shared workflow or the CI. Its last job, `Result`, sums up all the others. On a push to `main` with such a change, it runs only the jobs that save a cache of the downloaded files, which the next pull requests restore.
+
+### Raise the version of a security tool
+
+`ci/install-security-tools.sh` installs exact versions, and refuses a file whose SHA-256 sum is not the expected one. Nothing updates them by itself, and Dependabot does not watch them.
+
+**gitleaks, OSV-Scanner**: change the version and the two sums at the top of the script. The sums are on the release page of the tool. Copy the same values to `tests/android-security.test.sh`.
+
+**Semgrep, mobsfscan**: `ci/semgrep-requirements.txt` and `ci/mobsfscan-requirements.txt` hold the tool and every Python package that it needs. They are the only place for these versions. Never edit them by hand: write them again with [uv](https://docs.astral.sh/uv/), from the root of the repository. For example, for Semgrep:
+
+```bash
+echo "semgrep==1.190.0" | uv pip compile --universal --python-version 3.10 --generate-hashes \
+  --only-binary :all: --no-annotate --no-strip-extras --output-file ci/semgrep-requirements.txt -
+```
+
+- For mobsfscan, replace the name and the version, and the name in the output file. It brings its own version of Semgrep.
+- The command keeps the version of the other packages when it can. Add `--upgrade` to take the latest ones, for example after a security fix.
+- One file serves Linux x64 and macOS arm64, with Python 3.10 to 3.14. Python 3.15 waits for a wheel of `ruamel.yaml.clib`, which mobsfscan brings. To accept another version of Python, check that every package has a wheel for it, then change `find_python` in the script.
+- Set the new version of the tool in `tests/android-security.test.sh`, which refuses a difference. Then run that test, and `tests/android/defects.sh`, which installs the tools and plants defects for them.
+
+A change in `ci/` reaches the projects when `v1` moves: see [Release](#release).
 
 ### Shipping a change
 
