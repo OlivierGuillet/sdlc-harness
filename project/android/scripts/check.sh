@@ -137,6 +137,16 @@ command="${1:-}"
 [ "$#" -eq 0 ] || shift
 
 case "$command" in
+  fast | full | env)
+    if [ "$#" -gt 0 ]; then
+      error "$command takes no argument: $*"
+      usage
+      exit 2
+    fi
+    ;;
+esac
+
+case "$command" in
   format)
     if [ "$#" -gt 0 ]; then
       format_files "$@"

@@ -225,6 +225,28 @@ REQ_android_template_3_11_prints_its_usage() {
   assert_calls
 }
 
+# An argument that is ignored hides a mistake: "fast app/a.kt" would check the whole project.
+REQ_android_template_3_12_refuses_an_argument() {
+  new_android_project; local command
+  # Without tools too: the message is about the argument, not about what is missing.
+  export CHECK_JAVA_CANDIDATES="" CHECK_SDK_CANDIDATES=""
+  for command in fast full env; do
+    check "$command" "app/a b.kt" --info
+    [ "$STATUS" = 2 ] || fail "$command: status $STATUS: $OUT $ERR"
+    assert_error "$command takes no argument: app/a b.kt --info"; assert_error "Usage: scripts/check.sh"
+    ! printf '%s' "$ERR" | grep -qE 'JDK 21|no Android SDK' || fail "$command looks for the tools: $ERR"
+    [ -z "$OUT" ] || fail "$command: output: $OUT"
+    check "$command" ""
+    [ "$STATUS" = 2 ] || fail "$command with an empty argument: status $STATUS: $OUT $ERR"
+  done
+  export CHECK_JAVA_CANDIDATES="$JDK" CHECK_SDK_CANDIDATES="$SDK"
+  for command in fast full env; do
+    check "$command" app/a.kt
+    [ "$STATUS" = 2 ] || fail "$command with the tools: status $STATUS: $OUT $ERR"
+  done
+  assert_calls
+}
+
 REQ_android_template_3_5_is_executable_in_a_generated_project() {
   local p; p="$(new_project)"; render "$p" || fail "no project"
   [ -x "$p/scripts/check.sh" ] || fail "scripts/check.sh is not executable"
@@ -246,6 +268,7 @@ run_case REQ_android_template_3_10_reads_the_sdk_from_local_properties
 run_case REQ_android_template_3_10_reads_local_properties_without_a_final_newline
 run_case REQ_android_template_3_10_prefers_local_properties_to_the_environment
 run_case REQ_android_template_3_11_prints_its_usage
+run_case REQ_android_template_3_12_refuses_an_argument
 need_copier
 run_case REQ_android_template_3_5_is_executable_in_a_generated_project
 finish
