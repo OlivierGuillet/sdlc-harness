@@ -132,7 +132,7 @@ pilot project. The old generator can then be retired.
 
 #### Acceptance Criteria
 
-1. When `new-project.sh` is run with a name, an application ID, a list of features and a target directory, the script shall generate the project from the latest template version, set the harness up with `templates/android-setup.sh`, and create a git repository whose first commit on `main` holds the result.
+1. When `new-project.sh` is run with the platform `android`, a name, an application ID, a list of features and a target directory, the script shall generate the project from the latest template version, set the harness up with `templates/android-setup.sh`, and create a git repository whose first commit on `main` holds the result.
 2. When the project is ready locally, `new-project.sh` shall create a private GitHub repository and push `main` to it.
 3. Where the option to stay local is given, `new-project.sh` shall create no GitHub repository and shall not need `gh`.
 4. If a required tool is missing, or `gh` is needed and not signed in, then `new-project.sh` shall exit with a non-zero status before it creates anything, and print what to install or run.
@@ -582,7 +582,7 @@ message says that a secret already pushed elsewhere must be revoked, and names
 ### Project creation script
 
 ```
-./new-project.sh --name "My App" --id com.example.myapp \
+./new-project.sh --platform android --name "My App" --id com.example.myapp \
     [--with navigation,hilt,room] [--min-sdk 24] [--repo my-app] [--local] <directory>
 ```
 

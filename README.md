@@ -289,15 +289,17 @@ Then, from the clone of the harness:
 
 ```bash
 cd ~/sdlc-harness
-./new-project.sh --name "My App" --id com.example.myapp --with navigation,hilt,room ~/projects/my-app
+./new-project.sh --platform android --name "My App" --id com.example.myapp --with navigation,hilt,room ~/projects/my-app
 ```
 
 | Option | Meaning |
 |---|---|
+| `--platform <platform>` | `android` here. Required |
 | `--name <name>` | name of the application. Required |
 | `--id <application id>` | application ID, also the package of the code. Required |
 | `--with <features>` | features to include, separated by commas: `navigation` (Navigation 3), `hilt`, `room`. None by default |
 | `--min-sdk <number>` | minimum SDK, from 24 to 37. 24 by default |
+| `--min-ios <version>` | for an iOS project only |
 | `--repo <name>` | name of the GitHub repository, `name` or `owner/name`. By default, the name of the directory |
 | `--local` | creates no GitHub repository. `gh` is not needed, and the JDK and the SDK only when you build |
 | `--help` | prints the options |
