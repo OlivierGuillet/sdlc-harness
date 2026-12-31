@@ -1,6 +1,6 @@
 # 0010. iOS stack of generated projects
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-31
 - Deciders: repository owner
 - Related: docs/specs/ios-template/design.md (REQ-ios-template-1.2 to 1.9 and 2.1 to 2.9), ADR 0004, ADR 0007

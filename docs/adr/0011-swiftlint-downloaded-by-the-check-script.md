@@ -1,6 +1,6 @@
 # 0011. The check script of iOS projects downloads SwiftLint and has its own simulator
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-31
 - Deciders: repository owner
 - Related: docs/specs/ios-template/design.md (REQ-ios-template-3.5, 3.6, 3.11, 3.13), ADR 0002, ADR 0009

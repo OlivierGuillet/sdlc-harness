@@ -1,6 +1,6 @@
 # 0009. iOS projects are built and tested on the Mac, linted and scanned on Linux
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-31
 - Deciders: repository owner
 - Related: docs/specs/ios-template/design.md (REQ-ios-template-3.6, 5.2, 5.13, 7.1, 7.2, 9.1), ADR 0001, ADR 0005
