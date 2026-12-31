@@ -200,7 +200,7 @@ The tests copy the script into a git repository with a space and an accent in it
 | `REQ_ios_template_3_7_tests_even_when_the_lint_fails` | both run, status not 0 |
 | `REQ_ios_template_3_10_builds_the_release` | `full` adds the release command of Step 3; not after a failure of `fast` |
 | `REQ_ios_template_3_11_creates_its_simulator` | missing: created on the newest available iOS runtime, `27.10` after `27.9`, with the first iPhone of its supported types; present: kept; on an older runtime than the newest: deleted and created again; other devices never named in a call that creates, starts, stops or deletes |
-| `REQ_ios_template_3_11_says_what_is_missing` | no Xcode, command line tools only, Xcode 27.1, no iOS runtime: status not 0 and the message with the version found, `xcode-select` or `xcodebuild -downloadPlatform iOS` |
+| `REQ_ios_template_3_11_says_which_xcode_is_missing` | no Xcode, command line tools only, Xcode 27.1, no iOS runtime: status not 0 and the message with the version found, `xcode-select` or `xcodebuild -downloadPlatform iOS` |
 | `REQ_ios_template_3_6_runs_one_check_at_a_time` | a second run says that it waits, starts nothing before the first one ends, then passes; a process left behind by a run does not keep the lock |
 | `REQ_ios_template_3_6_stops_blocked_tests` | with `CHECK_TEST_TIMEOUT=1` and tests that sleep: status not 0, the reason, the simulator shut down, the process gone; a value that is not a number is refused |
 | `REQ_ios_template_3_6_cleans_up_when_interrupted` | `TERM` during the tests: `xcodebuild` stopped and the simulator shut down; `TERM` while it waits for the lock: neither |
