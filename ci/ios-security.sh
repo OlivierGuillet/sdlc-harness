@@ -17,67 +17,114 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
 . "$here/security-lib.sh" || exit 1
 security_setup "$@"
 
-# count_pins <Package.resolved>: prints the number of packages. Fails unless the file has the form that
+# The identity that SwiftPM gives to a package: the last part of its address, in lower case. The user, the
+# password and the parameters of the address are removed first, so it can be shown. JSON may write "/" as "\/".
+IDENTITY='def identity: ascii_downcase | gsub("\\\\/"; "/") | sub("^[a-z][a-z0-9+.-]*://[^/]*"; "")
+  | sub("[?#].*"; "") | sub("/+$"; "") | sub(".*[/:@]"; "") | sub("[.]git$"; "");'
+
+# read_pins <Package.resolved>: prints a line of JSON per package. Fails unless the file has the form that
 # OSV-Scanner reads: in the one of Swift 5.5 and older, it finds no package and says nothing.
-count_pins() {
-  jq -rs 'if length == 1 and (.[0].pins | type) == "array" then .[0].pins | length else error("unexpected form") end' \
-    "$1" 2>/dev/null
+read_pins() {
+  jq -cs "$IDENTITY"'
+    if length == 1 and (.[0].pins | type) == "array" then .[0].pins[] else error("unexpected form") end
+    | {identity: (.identity | identity), address: (.location // ""), version: (.state.version // "")}' "$1" 2>/dev/null
 }
 
-# names_remote_package <file>: whether a project file of Xcode or a Package.swift names a package that is
-# not a folder of the repository. The project file is JSON5, which jq cannot read. A comment after "//"
-# does not count, except in an address.
-names_remote_package() {
-  local pattern text
-  case "$1" in
-    *.xcproj) pattern="(^|[^A-Za-z0-9_-])[\"']?repository[\"']?[[:space:]]*:[[:space:]]*[\"'][^\"']" ;;
-    *.pbxproj) pattern='XCRemoteSwiftPackageReference' ;;
-    *) pattern='[.]package[[:space:]]*[(]([[:space:]]*name[[:space:]]*:[^,]*,)?[[:space:]]*(url|id)[[:space:]]*:' ;;
-  esac
-  text="$(LC_ALL=C sed -E 's#(^|[[:space:],({[])//.*#\1#' "$1" 2>/dev/null | LC_ALL=C tr '\n' ' ')"
-  LC_ALL=C grep -qE -e "$pattern" <<< "$text"
+# read_named_packages <file> <name to show>: prints a line of JSON per package that a project file of Xcode or
+# a Package.swift names, except the folders given by a path. Neither file can be parsed here: this looks for
+# the words that start a package, then for its address. When in doubt it finds a package too many, which
+# fails the check, never one too few: the text of a block comment counts, and an address that it cannot
+# follow gives an identity null. Only the lines that start with "//" are left out.
+read_named_packages() {
+  jq -Rsc --arg file "$2" "$IDENTITY"'
+    def gap: "(?>(?:\\s|//[^\\n]*|/\\*(?:(?!\\*/)[\\s\\S])*\\*/)*)"; # spaces and comments
+    def string: "(?:\"(?:[^\"\\\\]|\\\\.)*\"|\u0027(?:[^\u0027\\\\]|\\\\.)*\u0027)";
+    def package:
+      if $file | endswith(".xcproj") then
+        "(?<![A-Za-z0-9_-])repository[\"\u0027]?" + gap + ":" + "(?:" + gap + "(?<address>" + string + "))?"
+      elif $file | endswith(".pbxproj") then
+        "repositoryURL(?:" + gap + "=" + gap + "(?<address>" + string + "|[^\\s\";]+))?"
+      else # .package(name: ..., url: ...), where the name is optional
+        "[.]" + gap + "package" + gap + "[(]"
+        + "(?:" + gap + "(?:name" + gap + ":" + gap + "(?:" + string + "|[^,\"()/]*)" + gap + "," + gap + ")?"
+        + "(?:(?<path>path)" + gap + ":|(?:url|id)" + gap + ":" + gap + "(?<address>" + string + ")))?"
+      end;
+    split("\r") | join("\n")
+    | split("\n") | map(select((test("^\\s*//") and (contains("*/") | not)) | not)) | join("\n")
+    | capture(package; "g") | select(.path == null)
+    | {identity: ((.address // "") | gsub("^[\"\u0027]|[\"\u0027]$"; "") | identity | if . == "" then null else . end),
+      file: $file}' "$1" 2>/dev/null
 }
 
-# note_packages_not_compared <Package.resolved> ...: names the packages that OSV-Scanner leaves out or never
-# finds in its database, which knows the versions of a package by its https address
+# missing_packages: prints the packages of $work/named.json that $work/pins.json does not hold
+missing_packages() {
+  jq -nr --slurpfile pins "$work/pins.json" --slurpfile named "$work/named.json" '
+    [$named[] | select(.identity | IN($pins[].identity) | not)
+      | "\(.identity // "a package whose address cannot be read") in \(.file)" | gsub("[[:cntrl:]]+"; " ")]
+    | unique | join(", ")'
+}
+
+# note_packages_not_compared: names the packages for which OSV-Scanner finds nothing, whatever their version.
+# It removes http:// or https:// and .git from the address, and the rest has to be the one of its database,
+# such as github.com/apple/swift-nio. A user, a port, "www." or a final "/", for example, are enough to find
+# nothing. One case is not seen here: the path of the database keeps its capitals, so an address that writes
+# them in another way, such as github.com/Apple/swift-nio, looks right and gives nothing either.
 note_packages_not_compared() {
   local packages
-  packages="$(jq -rs '[.[].pins[] | select((.state.version // "") == "" or ((.location // "") | startswith("https://") | not))
-    | .identity | tostring | gsub("[[:cntrl:]]+"; " ")] | unique | join(", ")' "$@" 2>/dev/null)" || packages="unknown"
-  [ -z "$packages" ] ||
-    say "" "OSV-Scanner could not compare these packages with its database, because they have no version or no https address: $packages"
+  packages="$(jq -rs '
+    def compared: sub("^https?://"; "") | sub("[.]git$"; "")
+      | test("^(?!www[.])[a-z0-9-]+([.][a-z0-9-]+)+(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\\z") and (test("[.]git\\z"; "i") | not);
+    [.[] | select(.version == "" or (.address | compared | not)) | .identity | gsub("[[:cntrl:]]+"; " ")]
+    | unique | join(", ")' "$work/pins.json")" || packages="unknown"
+  [ -z "$packages" ] || say "" "OSV-Scanner could not compare these packages with its database, because they have \
+no version or because the database does not use this form of their address: $packages"
 }
 
+# add <text> <path>: prints the text, a list of paths, with this one, on one line
+add() { printf '%s%s' "${1:+$1, }" "$(printf '%s' "$2" | tr '[:cntrl:]' ' ')"; }
+
 run_osv_scanner() {
-  local tool=OSV-Scanner file count lockfiles=() unreadable="" remote=""
+  local tool=OSV-Scanner file name found lockfiles=() unreadable=""
   installed "$tool" osv-scanner && exported "$tool" || return
-  while IFS= read -r file; do
-    if ! count="$(count_pins "$file")"; then
-      unreadable="$unreadable${file#"$commit/"}"$'\n'
-    elif [ "$count" -gt 0 ]; then
-      lockfiles+=("$file")
+  : > "$work/pins.json"; : > "$work/named.json"
+
+  while IFS= read -r -d '' file; do
+    name="${file#"$commit/"}"
+    if ! found="$(read_pins "$file")"; then
+      unreadable="$(add "$unreadable" "$name")"
+    elif [ -n "$found" ]; then
+      lockfiles+=("$file"); printf '%s\n' "$found" >> "$work/pins.json"
     fi
-  done < <(find "$commit" -name Package.resolved | LC_ALL=C sort)
+  done < <(find "$commit" -name Package.resolved -print0)
   if [ -n "$unreadable" ]; then
-    printf '%s' "$unreadable" > "$errors"
-    could_not_run "$tool" "a Package.resolved cannot be read"
+    could_not_run "$tool" "these files do not have the form that it reads, a current Xcode must write them again: $unreadable"
     return
   fi
-  if [ "${#lockfiles[@]}" -gt 0 ]; then
-    scan_lockfiles "${lockfiles[@]}"
-    note_packages_not_compared "${lockfiles[@]}"
-    return
-  fi
-  while IFS= read -r file; do
-    ! names_remote_package "$file" || remote="$remote${file#"$commit/"}"$'\n'
+
+  while IFS= read -r -d '' file; do
+    name="${file#"$commit/"}"
+    if ! found="$(read_named_packages "$file" "$name")"; then
+      unreadable="$(add "$unreadable" "$name")"
+    elif [ -n "$found" ]; then
+      printf '%s\n' "$found" >> "$work/named.json"
+    fi
   done < <(find "$commit" \( -name project.xcproj -o -name project.pbxproj -o -name Package.swift \
-    -o -name 'Package@swift-*.swift' \) | LC_ALL=C sort)
-  if [ -n "$remote" ]; then
-    printf '%s' "$remote" > "$errors"
-    could_not_run "$tool" "the project names Swift packages, but no Package.resolved gives their versions"
+    -o -name 'Package@swift-*.swift' \) -print0)
+  if [ -n "$unreadable" ]; then
+    could_not_run "$tool" "these project files cannot be read: $unreadable"
     return
   fi
-  say "" "No Swift package."
+
+  found="$(missing_packages)" || found="unknown"
+  if [ -n "$found" ]; then
+    could_not_run "$tool" "no Package.resolved of the commit holds these packages of the project, commit \
+the one that Xcode or, for a local package, \"swift package resolve\" writes: $found"
+  elif [ "${#lockfiles[@]}" -eq 0 ]; then
+    say "" "No Swift package."
+  else
+    scan_lockfiles "${lockfiles[@]}"
+    note_packages_not_compared
+  fi
 }
 
 say "## Security checks"

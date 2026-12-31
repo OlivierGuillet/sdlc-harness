@@ -7,6 +7,8 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 MARKER='<!-- harness-sdlc:project-claude-md -->'
+# A fake secret, assembled here, so that no file holds a string that looks like one. It never was one.
+SECRET="$(printf '%s%s%s' gh p_q8Zr3LmX7cVb2NtY5w Kd9PsF4hJa6GeU1oTi)"
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 FAILED=0
@@ -180,8 +182,6 @@ $(tail -n 60 "$2")"
 # the status that the case gives it.
 
 TOOLS="gitleaks mobsfscan semgrep osv-scanner"
-# Assembled here, so that no file holds a string that looks like a secret. It never was one.
-SECRET="$(printf '%s%s%s' gh p_q8Zr3LmX7cVb2NtY5w Kd9PsF4hJa6GeU1oTi)"
 
 display_name() {
   case "$1" in semgrep) echo Semgrep ;; osv-scanner) echo OSV-Scanner ;; *) echo "$1" ;; esac

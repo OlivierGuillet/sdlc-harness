@@ -22,6 +22,8 @@ REMOTE='"packages": [
     },
   ],'
 
+MISSING="no Package.resolved of the commit holds these packages of the project"
+
 # setup: sets P, a committed project with one remote package, and what fake_security_tools sets
 setup() {
   isolate_git
@@ -66,9 +68,8 @@ assert_no_package() { # assert_no_package <what the case did>
   assert_status 0 "$1"; assert_shows "No Swift package"
   [ "$(calls_of osv-scanner)" = 0 ] || fail "$1: OSV-Scanner was called: $(cat "$FAKE/log")"
 }
-assert_not_scanned() { # assert_not_scanned <reason> <file> <what the case did>
-  assert_could_not_run osv-scanner "$3"; assert_shows "$1"
-  printf '%s' "$OUT" | grep -qF -e "$2" || fail "$3: $2 is not named: $OUT"
+assert_not_scanned() { # assert_not_scanned <reason> <what it names> <what the case did>
+  assert_could_not_run osv-scanner "$3"; assert_shows "$1"; assert_shows "$2"
   ! grep -qF "No Swift package" "$SUMMARY" || fail "$3: passed too: $(cat "$SUMMARY")"
   [ "$(calls_of osv-scanner)" = 0 ] || fail "$3: OSV-Scanner was called: $(cat "$FAKE/log")"
 }
@@ -161,63 +162,130 @@ REQ_ios_template_5_7_checks_every_resolved_package() {
 "identity": "swift-nio"' ] || fail "$(cat "$FAKE/lockfiles")"
 }
 
-# OSV-Scanner says nothing about them.
+# OSV-Scanner says nothing about them. The addresses were tried with it, on a vulnerable version.
 REQ_ios_template_5_7_names_the_packages_that_cannot_be_compared() {
-  setup; check; assert_status 0
-  ! grep -qF "could not compare" "$SUMMARY" || fail "$(cat "$SUMMARY")"
-  cat > "$P/$RESOLVED" <<JSON
-{"pins": [
-  {"identity": "swift-nio", "location": "https://github.com/apple/swift-nio.git", "state": {"version": "2.41.0"}},
-  {"identity": "on-a-branch", "location": "https://x:$SECRET@github.com/a/on-a-branch", "state": {"branch": "main", "revision": "0123"}},
-  {"identity": "over-ssh", "location": "git@github.com:a/over-ssh.git", "state": {"version": "1.0.0"}},
-  {"identity": "mona.registry", "kind": "registry", "location": "", "state": {"version": "1.0.0"}}
-], "version": 3}
-JSON
-  commit_all "$P" pins; check; assert_status 0
-  assert_shows "OSV-Scanner could not compare these packages with its database, because they have no version or no https address: mona.registry, on-a-branch, over-ssh"
-  case "$OUT" in *"$SECRET"*) fail "the secret is in the output" ;; esac
+  setup_without_package
+  local note="OSV-Scanner could not compare these packages with its database" address
+  pin() { # pin <address> [version]
+    jq -n --arg address "$1" --arg version "${2-2.41.0}" '{pins: [{identity: "swift-nio", location: $address,
+      state: {revision: "0123", version: $version}}], version: 3}' > "$P/$RESOLVED"
+    commit_all "$P" pin; check; assert_status 0 "$1"; [ "$(calls_of osv-scanner)" = 1 ] || fail "$1 is not scanned"
+  }
+  mkdir -p "$P/$(dirname "$RESOLVED")"
+  for address in https://github.com/apple/swift-nio.git https://github.com/apple/swift-nio \
+    http://github.com/apple/swift-nio.git https://gitlab.com/a-group/sub.group/swift_nio.git; do
+    pin "$address"; ! grep -qF "$note" "$SUMMARY" || fail "$address is named"
+  done
+  for address in "https://x:$SECRET@github.com/apple/swift-nio.git" https://user@github.com/apple/swift-nio.git \
+    https://www.github.com/apple/swift-nio.git https://github.com:443/apple/swift-nio.git https://github.com/apple/swift-nio/ \
+    https://github.com/apple/swift-nio.git/ https://github.com//apple/swift-nio.git https://github.com/apple/./swift-nio \
+    https://GitHub.com/apple/swift-nio.git HTTPS://github.com/apple/swift-nio.git https://github.com/apple/swift-nio.GIT \
+    "https://github.com/apple/swift-nio.git?x=1" "https://github.com/apple/swift-nio#x" https://github.com/apple/swift%2Dnio \
+    git@github.com:apple/swift-nio.git ssh://git@github.com/apple/swift-nio.git git://github.com/apple/swift-nio.git ""; do
+    pin "$address"; assert_shows "$note"; assert_shows ": swift-nio"
+    case "$OUT" in *"$SECRET"*) fail "the secret is in the output" ;; esac
+  done
+  pin https://github.com/apple/swift-nio.git ""; assert_shows "$note"
 }
 
 REQ_ios_template_5_7_refuses_a_resolved_file_that_cannot_be_read() {
   setup
-  local content
+  local content file=Packages/KIT_v2/Modules/Package.resolved
   # The last one is the form of Swift 5.5 and older: OSV-Scanner finds no package in it.
-  for content in '{"pins": [' '' '{}' '[]' '{"pins": {}}' '{"object": {"pins": [{"package": "swift-nio"}]}, "version": 1}'; do
-    printf '%s' "$content" > "$P/$RESOLVED"; resolve Kit/Package.resolved swift-log; commit_all "$P" content
-    check; assert_not_scanned "Package.resolved cannot be read" "$RESOLVED" "$content"
+  for content in '{"pins": [' '' '{}' '[]' '{"pins": {}}' '{"pins": [1]}' '{"object": {"pins": [{"package": "swift-nio"}]}, "version": 1}'; do
+    resolve "$file"; printf '%s' "$content" > "$P/$file"; commit_all "$P" content
+    check; assert_not_scanned "a current Xcode must write them again" "$file" "$content"
   done
+}
+
+REQ_ios_template_5_7_refuses_a_project_file_that_cannot_be_read() {
+  setup
+  mkdir -p "$P/Packages/KIT_v2"; ln -s nowhere "$P/Packages/KIT_v2/Package.swift"; commit_all "$P" "a broken link"
+  check; assert_not_scanned "these project files cannot be read" Packages/KIT_v2/Package.swift "a broken link"
+  git -C "$P" rm -q Packages/KIT_v2/Package.swift
+  write_manifest $'Kit\nb/Package.swift' '.package(url: "https://github.com/apple/swift-log.git", from: "1.0.0"),'
+  commit_all "$P" "a path of two lines"; check; assert_not_scanned "$MISSING" "swift-log in Kit b/Package.swift" "a path of two lines"
 }
 
 REQ_ios_template_5_7_refuses_packages_without_versions() {
   setup_without_package
-  local reason="no Package.resolved gives their versions" text
+  local text
   # As Xcode writes it, then other forms that it reads.
-  for text in "$REMOTE" "${REMOTE/https:\/\/github.com\//git@github.com:}" "${REMOTE/https:*.git/mona.LinkedList}" \
+  for text in "$REMOTE" "${REMOTE/https:\/\/github.com\//git@github.com:}" "${REMOTE/https:*.git/https:\\/\\/github.com\\/apple\\/swift-nio}" \
     "packages: [ { kind: 'remote', /* pinned */ repository: 'https://github.com/apple/swift-nio.git' } ], // end" \
-    $'"packages": [\r\n    { "kind": "remote", "repository" :\r\n "https://github.com/apple/swift-nio.git" } ],\r'; do
+    $'"packages": [\r\n    { "kind": "remote", "repository" :\r\n "https://github.com/apple/swift-nio.git" } ],\r' \
+    '"packages": [ { "repository" /* a */ : /* b * // */ "https://github.com/apple/swift-nio.git" } ],' \
+    $'"packages": [ { "repository": // the network\n "https://github.com/apple/swift-nio.git" } ],' \
+    '"path": "a/*", "packages": [ { "repository": "https://github.com/apple/swift-nio.git" } ], "other": "*/",'; do
     write_xcproj "$text"; commit_all "$P" xcproj
-    check; assert_not_scanned "$reason" "$XCPROJ" "$text"
+    check; assert_not_scanned "$MISSING" "swift-nio in $XCPROJ" "$text"
   done
-  resolve "$RESOLVED"; commit_all "$P" "no pin"; check; assert_not_scanned "$reason" "$XCPROJ" "an empty Package.resolved"
-  git -C "$P" rm -q "$RESOLVED"; commit_all "$P" "no Package.resolved"
-  resolve "$RESOLVED" swift-nio; check; assert_not_scanned "$reason" "$XCPROJ" "a Package.resolved that is not committed"
-  git -C "$P" clean -fdq
+  write_xcproj '"packages": [ { "repository": "mona.LinkedList" } ],'; commit_all "$P" registry
+  check; assert_not_scanned "$MISSING" "mona.linkedlist in $XCPROJ" "a registry"
+  resolve "$RESOLVED"; commit_all "$P" "no pin"; check; assert_not_scanned "$MISSING" "$XCPROJ" "an empty Package.resolved"
 
   write_xcproj
-  printf '\t\tA1 /* XCRemoteSwiftPackageReference "swift-nio" */ = {\n\t\t\tisa = XCRemoteSwiftPackageReference;\n' > "$P/My App.xcodeproj/project.pbxproj"
-  commit_all "$P" pbxproj; check; assert_not_scanned "$reason" "My App.xcodeproj/project.pbxproj" "the older project file"
+  printf '\t\tA1 /* XCRemoteSwiftPackageReference "swift-nio" */ = {\n\t\t\tisa = XCRemoteSwiftPackageReference;\n\t\t\trepositoryURL = "https://github.com/apple/swift-nio.git";\n' > "$P/My App.xcodeproj/project.pbxproj"
+  commit_all "$P" pbxproj; check; assert_not_scanned "$MISSING" "swift-nio in My App.xcodeproj/project.pbxproj" "the older project file"
   git -C "$P" rm -q "My App.xcodeproj/project.pbxproj"
 
+  local kit="Packages/Kit été/Package.swift"
   for text in '.package(url: "https://github.com/apple/swift-nio.git", exact: "2.41.0"),' \
-    '.package(name: "swift-nio", url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),' \
+    '.package(name: "NIO", url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),' \
+    '.package(name: networkName, url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),' \
     $'.package( // the network\n            url: "https://github.com/apple/swift-nio.git",\n from: "2.0.0"),' \
-    '.package(id: "mona.LinkedList", from: "1.0.0"),'; do
-    write_manifest "Packages/Kit été/Package.swift" "$text"; commit_all "$P" manifest
-    check; assert_not_scanned "$reason" "Packages/Kit été/Package.swift" "$text"
+    '.package(/* net */ url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),' \
+    '.package(name: "a", /* b */ url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),' \
+    '.package(name: "a/*", url: "https://github.com/apple/swift-nio.git", from: "2.0.0"), // */' \
+    '.package(name: "a //b", url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),' \
+    $'.package(path: "../Other"),\n/*\n// */ .package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),'; do
+    write_manifest "$kit" "$text"; commit_all "$P" manifest
+    check; assert_not_scanned "$MISSING" "swift-nio in $kit" "$text"
   done
-  write_manifest "Packages/Kit été/Package.swift" ""
-  write_manifest "Packages/Kit été/Package@swift-6.2.swift" "$text"; commit_all "$P" "a manifest for a version of Swift"
-  check; assert_not_scanned "$reason" "Package@swift-6.2.swift" "a manifest for a version of Swift"
+  tr '\n' '\r' < "$P/$kit" > "$FAKE/kit"; cp "$FAKE/kit" "$P/$kit"; commit_all "$P" "other line ends"
+  check; assert_not_scanned "$MISSING" "swift-nio in $kit" "other line ends"
+  # What the script cannot follow is never taken for a project without a package.
+  for text in '.package(url: server + "swift-nio.git", from: "2.0.0"),' '.package(url: "", from: "2.0.0"),' \
+    '.package(name: "a", other: 1, url: "https://github.com/apple/swift-nio.git"),'; do
+    write_manifest "$kit" "$text"; commit_all "$P" manifest
+    check; assert_not_scanned "$MISSING" "a package whose address cannot be read in $kit" "$text"
+  done
+  write_manifest "$kit" ""
+  write_manifest "Packages/Kit été/Package@swift-6.2.swift" '.package(id: "mona.LinkedList", from: "1.0.0"),'
+  commit_all "$P" "a manifest for a version of Swift"
+  check; assert_not_scanned "$MISSING" "mona.linkedlist in Packages/Kit été/Package@swift-6.2.swift" "a manifest for a version of Swift"
+}
+
+# Another Package.resolved of the commit does not replace the one that is missing or outdated.
+REQ_ios_template_5_7_refuses_a_package_that_no_resolved_file_holds() {
+  setup_without_package
+  write_xcproj "$REMOTE"; resolve Packages/Kit/Package.resolved swift-log; commit_all "$P" kit
+  printf 'Package.resolved\n' > "$P/.gitignore"; resolve "$RESOLVED" swift-nio; commit_all "$P" "an ignored file"
+  check; assert_not_scanned "$MISSING" "swift-nio in $XCPROJ" "a Package.resolved that git ignores"
+  resolve "$RESOLVED" swift-log; git -C "$P" add -f "$RESOLVED"; commit_all "$P" outdated
+  check; assert_not_scanned "$MISSING" "swift-nio in $XCPROJ" "an outdated Package.resolved"
+  ! grep -qF swift-log "$SUMMARY" || fail "a package that is not missing: $(cat "$SUMMARY")"
+
+  local address
+  for address in "https://x:$SECRET@github.com/a/private-kit.git?token=$SECRET" "https://x:$SECRET#1@github.com/a/private-kit" \
+    "https:\\/\\/x:$SECRET?1@github.com\\/a\\/private-kit.git"; do
+    write_xcproj "${REMOTE/https:*.git/$address}"; commit_all "$P" credentials
+    check; assert_not_scanned "$MISSING" "private-kit in $XCPROJ" "an address with credentials"
+    case "$OUT" in *"$SECRET"*) fail "the secret is in the output" ;; esac
+  done
+}
+
+REQ_ios_template_5_7_finds_a_named_package_among_the_pins() {
+  setup
+  local address
+  for address in https://github.com/Apple/Swift-NIO.git/ git@github.com:apple/swift-nio.git server:swift-nio.git \
+    "https://x:y@github.com/apple/swift-nio?a#b"; do
+    write_xcproj "${REMOTE/https:*.git/$address}"; commit_all "$P" "$address"
+    check; assert_status 0 "$address"; [ "$(calls_of osv-scanner)" = 1 ] || fail "$address: $(cat "$FAKE/log")"
+  done
+  # In the file of another folder too, as Xcode writes the packages of a local package.
+  write_manifest Packages/Kit/Package.swift '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),'
+  commit_all "$P" kit; check; assert_status 0 "a local package"
 }
 
 REQ_ios_template_5_8_passes_without_a_package() {
@@ -229,6 +297,7 @@ REQ_ios_template_5_8_passes_without_a_package() {
     // { "kind": "remote", "repository": "https://github.com/apple/swift-nio.git" },
   ],'
   write_manifest Packages/Kit/Package.swift '        .package(path: "../Other"),
+        .package(name: "Third", /* near */ path: "../Third"),
         // .package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
     ],
     targets: [
@@ -245,6 +314,9 @@ run_case REQ_ios_template_5_6_names_the_finding_without_the_secret
 run_case REQ_ios_template_5_7_checks_every_resolved_package
 run_case REQ_ios_template_5_7_names_the_packages_that_cannot_be_compared
 run_case REQ_ios_template_5_7_refuses_a_resolved_file_that_cannot_be_read
+run_case REQ_ios_template_5_7_refuses_a_project_file_that_cannot_be_read
 run_case REQ_ios_template_5_7_refuses_packages_without_versions
+run_case REQ_ios_template_5_7_refuses_a_package_that_no_resolved_file_holds
+run_case REQ_ios_template_5_7_finds_a_named_package_among_the_pins
 run_case REQ_ios_template_5_8_passes_without_a_package
 finish
