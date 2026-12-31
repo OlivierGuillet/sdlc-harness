@@ -444,9 +444,11 @@ repository uses, as for Android:
 
 `ci/ios-security.sh` differs from the Android script in three places: mobsfscan with
 `--type ios`; Semgrep with `p/swift` and `p/security-audit`; and OSV-Scanner on every
-`Package.resolved` of the commit, or "No Swift package" when there is none. A project
-that names a package but has no `Package.resolved` fails, because its packages cannot be
-checked.
+`Package.resolved` of the commit, or "No Swift package" when there is none. Each
+remote package that the project names must be in a committed `Package.resolved`, or the
+check fails. Xcode leaves out of its own file what only the tests of a local package use:
+such a local package commits its own. A package that OSV-Scanner cannot look up, such as one
+fetched by SSH, gets a note in the summary.
 
 The value of these two scanners on Swift is limited, as the facts above show. They stay
 because they cost seconds; the compiler, the review and later MobSF do the rest.
