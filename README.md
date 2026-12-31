@@ -534,7 +534,7 @@ ci/install-security-tools.sh "$tools" && PATH="$tools/bin:$PATH" tests/ios/defec
 - `combination.sh` and `defects.sh` leave the simulator `Harness tests` running, as the check script does.
 - `install-ios.sh` is for the CI. **It downloads several gigabytes** when the iOS version of the selected Xcode is missing, and does nothing when it is there.
 
-On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects of a platform when the pull request changes its template, the setup of the harness (`templates/`), its shared workflow or the CI. `tests/changed.sh` decides which platforms are concerned: a file that both use, such as `copier.yml`, counts for both. Its last job, `Result`, sums up all the others. On a push to `main` with such a change, it runs only the jobs that save a cache of the downloaded files, which the next pull requests restore, and for iOS, which has no cache, the shared workflow.
+On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects of a platform when the pull request changes its template, the setup of the harness (`templates/`), its shared workflow or the CI. `tests/changed.sh` decides which platforms are concerned: a file that both use, such as `copier.yml`, counts for both. Its last job, `Result`, sums up all the others. On a push to `main` with such a change, it runs only the jobs that save a cache of the downloaded files, which the next pull requests restore, and for iOS, which has no cache, the archive and the shared workflow.
 
 The iOS projects are built there on macOS runners, which are free for a public repository. The CI of the projects themselves uses none.
 
