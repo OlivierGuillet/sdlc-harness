@@ -1,7 +1,7 @@
 # iOS project template and shared CI
 
 Status: requirements approved on 2026-12-31, with iOS 18.0 as the default minimum
-version. The rest of the design waits for approval.
+version. Design approved on 2026-12-31.
 
 This is the first half of step 3 of four. Step 2
 (`docs/specs/android-template/`) added the Copier template, the shared workflow
@@ -288,7 +288,7 @@ Linux runner. The CI of this repository verifies it.
 
 ### How a push checks what it sends
 
-1. **Proposed: refuse the push when the checkout is not exactly the pushed commit.** The
+1. **Chosen by the owner: refuse the push when the checkout is not exactly the pushed commit.** The
    check then really covers what is sent. In exchange, unfinished work has to be committed
    or set aside before a push.
 2. Test a clean copy of the commit. Nothing to set aside, but a full build in a new
@@ -550,9 +550,7 @@ REQ-android-template-8.1 says so.
 
 ## Decisions
 
-Written as ADRs once this design is approved:
-
-- iOS: build and tests on the Mac, lint and security on Linux, no Xcode Cloud.
-- iOS stack: iOS 18.0, SwiftUI, Swift 6, SwiftData, no third-party package, an Xcode
-  project written by the template.
-- SwiftLint downloaded by the check script with a pinned version.
+- ADR 0009: iOS projects are built and tested on the Mac, linted and scanned on Linux.
+- ADR 0010: iOS stack: iOS 18.0, SwiftUI, Swift 6, SwiftData, no package, an Xcode project
+  written by the template.
+- ADR 0011: the check script downloads SwiftLint and has its own simulator.
