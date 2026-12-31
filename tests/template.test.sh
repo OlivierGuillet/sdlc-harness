@@ -41,7 +41,7 @@ expect_clean_text() { # expect_clean_text <project>: no template code and no dou
   # ${{ }} belongs to GitHub Actions, not to Copier.
   found="$(cd "$1" && grep -rnIF -e '{%' -e '{{' . | grep -v '^\./\.github/workflows/.*\${{')"
   [ -z "$found" ] || fail "template code is left: $found"
-  found="$(find "$1" \( -name '*.kt' -o -name '*.kts' \) -exec awk '
+  found="$(find "$1" \( -name '*.kt' -o -name '*.kts' -o -name '*.swift' \) -exec awk '
     FNR == 1 { blank = 0 }
     /^[ \t]*$/ { if (++blank == 2) print FILENAME ":" FNR; next }
     { blank = 0 }
@@ -508,6 +508,47 @@ BuildableName = \"${name}Tests.xctest\"" ] || fail "the scheme builds: $(grep Bu
     "ReferencedContainer = \"container:$name.xcodeproj\"" ] || fail "the scheme names another project"
 }
 
+expect_ios_features_only() { # expect_ios_features_only <project> <navigation> <swiftdata>
+  local p="$1" navigation="$2" swiftdata="$3" file key texts=homeGreeting
+  local catalog="$p/App/Resources/Localizable.xcstrings"
+
+  for file in Destination NavigationState MainTabView HomeDetailView; do
+    expect_file "$navigation" "$p" "App/Navigation/$file.swift"
+  done
+  expect_file "$navigation" "$p" AppTests/NavigationTests.swift
+  "$navigation" || [ ! -e "$p/App/Navigation" ] || fail "$COMBINATION: unexpected App/Navigation"
+  expect_text "$navigation" "$p" App/RootView.swift 'MainTabView()'
+
+  for file in App/Storage/Item.swift App/Storage/ItemStore.swift AppTests/ItemStoreTests.swift; do
+    expect_file "$swiftdata" "$p" "$file"
+  done
+  "$swiftdata" || [ ! -e "$p/App/Storage" ] || fail "$COMBINATION: unexpected App/Storage"
+  expect_text "$swiftdata" "$p" App/MainApp.swift 'import SwiftData'
+  expect_text "$swiftdata" "$p" App/MainApp.swift '.environment(\.itemStore, '
+
+  if "$navigation"; then
+    texts="favoritesMessage favoritesTitle homeDetailLink homeDetailTitle homeGreeting homeTitle profileMessage profileTitle"
+  fi
+  [ "$(jq -r '.strings | keys | join(" ")' "$catalog")" = "$texts" ] \
+    || fail "$COMBINATION: texts: $(jq -c '.strings | keys' "$catalog")"
+  for key in $texts; do
+    grep -rqE --include='*.swift' "[( ]\.$key([^A-Za-z]|\$)" "$p/App" || fail "$COMBINATION: no Swift file uses the text $key"
+  done
+}
+
+REQ_ios_template_1_5_contains_the_chosen_features_only() {
+  local p navigation swiftdata COMBINATION
+  for navigation in false true; do
+    for swiftdata in false true; do
+      COMBINATION="navigation=$navigation swiftdata=$swiftdata"
+      p="$(new_project)"
+      render_ios "$p" "navigation=$navigation" "swiftdata=$swiftdata" || fail "$COMBINATION: copier exited $?"
+      expect_ios_features_only "$p" "$navigation" "$swiftdata"
+      (expect_clean_text "$p") || fail "in $COMBINATION"
+    done
+  done
+}
+
 REQ_ios_template_1_7_holds_no_path_nor_team() {
   local p; p="$(new_project)"
   render_ios "$p" || fail "copier exited $?"
@@ -587,6 +628,7 @@ run_case REQ_ios_template_1_1_asks_the_questions_of_the_platform
 run_case REQ_ios_template_1_3_refuses_an_invalid_bundle_identifier
 run_case REQ_ios_template_1_3_refuses_a_minimum_version_out_of_range
 run_case REQ_ios_template_1_4_uses_the_name_and_the_identifier
+run_case REQ_ios_template_1_5_contains_the_chosen_features_only
 run_case REQ_ios_template_1_7_holds_no_path_nor_team
 run_case REQ_ios_template_1_9_uses_synchronized_folders
 run_case REQ_ios_template_1_10_leaves_android_projects_alone

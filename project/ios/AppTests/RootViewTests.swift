@@ -8,6 +8,8 @@ import UIKit
 struct RootViewTests {
     @Test("REQ-ios-template-2.1 shows a light or dark screen")
     func followsTheSystemColours() throws {
+        // This key of Info.plist would force one style on the whole application.
+        #expect(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") == nil)
         #expect(try backgroundLuminance(of: RootView(), in: .light) > 0.5)
         #expect(try backgroundLuminance(of: RootView(), in: .dark) < 0.5)
     }

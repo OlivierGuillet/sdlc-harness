@@ -1,0 +1,116 @@
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import AppModule
+
+struct NavigationTests {
+    @Test("REQ-ios-template-2.3 each destination shows its own screen")
+    func showsEachDestination() async throws {
+        let titles = Destination.allCases.map { String(localized: $0.title) }
+        #expect(Set(titles).count == 3)
+
+        let navigation = NavigationState(restoring: nil)
+        let window = try show(MainTabView(navigation: navigation))
+        defer { window.isHidden = true }
+        for destination in [Destination.favorites, .profile, .home] {
+            navigation.selected = destination
+            #expect(await window.showsTitle(destination.title), "\(destination)")
+        }
+    }
+
+    @Test("REQ-ios-template-2.4 a destination keeps its state")
+    func keepsTheStateOfADestination() async throws {
+        let navigation = NavigationState(restoring: nil)
+        let window = try show(MainTabView(navigation: navigation))
+        defer { window.isHidden = true }
+        navigation.paths[.home] = ["sample"]
+        #expect(await window.showsTitle(.homeDetailTitle))
+        navigation.selected = .favorites
+        #expect(await window.showsTitle(Destination.favorites.title))
+        navigation.selected = .home
+        #expect(await window.showsTitle(.homeDetailTitle))
+        #expect(navigation.paths[.home] == ["sample"])
+    }
+
+    @Test("REQ-ios-template-2.5 the destination is restored")
+    func restoresTheDestination() {
+        let state = NavigationState(restoring: nil)
+        state.selected = .profile
+        state.paths = [.home: ["sample"], .profile: ["one", "two"]]
+        let restored = NavigationState(restoring: state.restorationData)
+        #expect(restored.selected == .profile)
+        #expect(restored.paths == state.paths)
+    }
+
+    @Test(
+        "REQ-ios-template-2.5 unreadable data gives the first destination",
+        arguments: [nil, "", "x", "{}", "[]", #"{"selected":1,"paths":{}}"#, #"{"selected":"profile","paths":[]}"#])
+    func ignoresUnreadableData(_ text: String?) {
+        let state = NavigationState(restoring: text.map { Data($0.utf8) })
+        #expect(state.selected == .home)
+        #expect(state.paths.isEmpty)
+    }
+
+    @Test("REQ-ios-template-2.5 a destination of another version is left out")
+    func ignoresAnUnknownDestination() {
+        let data = Data(#"{"selected":"search","paths":{"search":["a"],"home":["sample"]},"added":true}"#.utf8)
+        let state = NavigationState(restoring: data)
+        #expect(state.selected == .home)
+        #expect(state.paths == [.home: ["sample"]])
+    }
+
+    /// A scene only stores the state of the window that the application opened itself.
+    @Test("REQ-ios-template-2.5 the scene stores the destination")
+    func storesTheDestinationWithTheScene() async throws {
+        let scene = try applicationScene()
+        let tabs = try #require(scene.windows.lazy.compactMap { tabBarController(in: $0.rootViewController) }.first)
+        for destination in [Destination.favorites, .home] {
+            tabs.selectedIndex = try #require(Destination.allCases.firstIndex(of: destination))
+            let stored = await eventually {
+                let activity = scene.delegate?.stateRestorationActivity?(for: scene)
+                guard let data = activity?.userInfo?["navigation"] as? Data else { return false }
+                return NavigationState(restoring: data).selected == destination
+            }
+            #expect(stored, "\(destination)")
+        }
+    }
+
+    private func applicationScene() throws -> UIWindowScene {
+        try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    }
+
+    private func show(_ view: some View) throws -> UIWindow {
+        let window = UIWindow(windowScene: try applicationScene())
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        return window
+    }
+
+    private func tabBarController(in controller: UIViewController?) -> UITabBarController? {
+        if let tabs = controller as? UITabBarController { return tabs }
+        return controller?.children.lazy.compactMap { tabBarController(in: $0) }.first
+    }
+}
+
+extension UIWindow {
+    /// The only navigation bar on the screen gets this title.
+    fileprivate func showsTitle(_ title: LocalizedStringResource) async -> Bool {
+        await eventually { navigationBars(in: self).map { $0.topItem?.title } == [String(localized: title)] }
+    }
+
+    private func navigationBars(in view: UIView) -> [UINavigationBar] {
+        guard !view.isHidden else { return [] }
+        return (view as? UINavigationBar).map { [$0] } ?? view.subviews.flatMap(navigationBars)
+    }
+}
+
+/// Waits for SwiftUI to update the screen, five seconds at most.
+private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<100 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+    return condition()
+}

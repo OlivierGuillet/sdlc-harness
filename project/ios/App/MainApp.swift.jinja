@@ -1,10 +1,28 @@
+{% if swiftdata -%}
+import SwiftData
+{% endif -%}
 import SwiftUI
 
 @main
 struct MainApp: App {
+{%- if swiftdata %}
+    private let container: ModelContainer
+
+    init() {
+        do {
+            container = try ModelContainer(for: Item.self)
+        } catch {
+            // Without its data the application has nothing to show, and replacing the file would lose this data.
+            fatalError("The store cannot be opened: \(error)")
+        }
+    }
+{% endif %}
     var body: some Scene {
         WindowGroup {
             RootView()
+{%- if swiftdata %}
+                .environment(\.itemStore, ItemStore(context: container.mainContext))
+{%- endif %}
         }
     }
 }

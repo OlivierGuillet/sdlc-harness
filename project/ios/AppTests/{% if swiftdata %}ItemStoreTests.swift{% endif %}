@@ -1,0 +1,39 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import AppModule
+
+struct ItemStoreTests {
+    private let container: ModelContainer
+    private let store: ItemStore
+
+    init() throws {
+        container = try ModelContainer(
+            for: Item.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        store = ItemStore(context: container.mainContext)
+    }
+
+    @Test("REQ-ios-template-2.6 an item is inserted, read, listed and deleted")
+    func storesItems() throws {
+        let items = ["C", "A", "D", "B"].map { Item(title: $0) }
+        for item in items { try store.insert(item) }
+        #expect(try store.item(id: items[2].id)?.title == "D")
+        #expect(try store.item(id: UUID()) == nil)
+        #expect(try store.items().map(\.title) == ["A", "B", "C", "D"])
+
+        try store.delete(items[2])
+        #expect(try store.item(id: items[2].id) == nil)
+        #expect(try store.items().map(\.title) == ["A", "B", "C"])
+    }
+
+    @Test("REQ-ios-template-2.6 the changes are saved")
+    func savesChanges() throws {
+        let item = Item(title: "A")
+        try store.insert(item)
+        // Another context only sees what was saved.
+        #expect(try ItemStore(context: ModelContext(container)).items().map(\.title) == ["A"])
+        try store.delete(item)
+        #expect(try ItemStore(context: ModelContext(container)).items().isEmpty)
+    }
+}
