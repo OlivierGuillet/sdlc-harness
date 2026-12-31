@@ -755,11 +755,44 @@ REQ_ios_template_9_1_builds_the_next_combinations_after_a_failure() {
 }
 
 REQ_ios_template_9_1_uses_xcode_27_3_on_a_mac() {
-  expect_builds 'ios | map_values([.["runs-on"], .["timeout-minutes"]])' "$(jq -nc '{"ios-combinations": ["xcode-27", 60],
-    "ios-defects": ["xcode-27", 45], "ios-archive": ["ubuntu-24.04", 10], "ios-shared-workflow": [null, null]}')"
+  expect_builds 'ios | map_values([.["runs-on"], .["timeout-minutes"]])' "$(jq -nc '{"ios-combinations": ["xcode-27", 90],
+    "ios-defects": ["xcode-27", 90], "ios-archive": ["ubuntu-24.04", 10], "ios-shared-workflow": [null, null]}')"
+  # In one place. The jobs on Linux do not read it.
+  expect_yaml "$OWN" .env.DEVELOPER_DIR '"/Applications/Xcode_27.3.app/Contents/Developer"'
   # A new simulator is slow on this machine, with three processors.
-  expect_builds "[$IOS_ON_A_MAC | .[].env] | unique" \
-    '[{"DEVELOPER_DIR":"/Applications/Xcode_27.3.app/Contents/Developer","CHECK_TEST_TIMEOUT":600}]'
+  expect_builds "[$IOS_ON_A_MAC | .[].env] | unique" '[{"CHECK_TEST_TIMEOUT":600}]'
+}
+
+# GitHub may keep no log of a job that reaches its own limit: the limits of the long steps must come first, with ten
+# minutes for the other steps.
+REQ_ios_template_9_1_a_long_step_stops_before_its_job() {
+  expect_builds "$IOS_ON_A_MAC | map_values([.steps[] | select(has(\"timeout-minutes\")) | [.name, .[\"timeout-minutes\"]]])" \
+    "$(jq -nc '{"ios-combinations": [["Install the iOS version of Xcode", 35], ["Generate the projects and check them", 45]],
+      "ios-defects": [["Install the iOS version of Xcode", 35], ["Check that each defect is refused", 45]]}')"
+  expect_builds "[$IOS_ON_A_MAC | .[] | .[\"timeout-minutes\"] - ([.steps[][\"timeout-minutes\"] // 0] | add)]" '[10,10]'
+}
+
+# The scripts keep the output of a check until it ends. Without this, a run that is stopped would not say where it was.
+REQ_ios_template_9_1_shows_what_is_running() {
+  local directory script out; directory="$(new_project)"
+  for script in combination defects; do
+    grep -qx 'show_progress' "$REPO/tests/ios/$script.sh" || fail "$script.sh does not show its progress"
+  done
+  cp "$REPO/tests/lib.sh" "$directory/lib.sh"
+  cat > "$directory/x.sh" <<'SCRIPT'
+#!/usr/bin/env bash
+. "$(dirname "$0")/lib.sh"
+show_progress
+echo "$TMP_ROOT"
+bash -c 'tail -f /dev/null & sleep 3; kill $!' > /dev/null 2>&1
+SCRIPT
+  # The pipe would stay open for 60 seconds if something were left behind.
+  SECONDS=0
+  out="$(PROGRESS_INTERVAL=1 bash "$directory/x.sh" 2>&1 | cat)" || fail "status of the script: $out"
+  [ "$SECONDS" -lt 20 ] || fail "ended after $SECONDS seconds"
+  printf '%s\n' "$out" | grep -qE '^ +[0-9:]{8} tail -f /dev/null \(load [0-9]' || fail "no line for the running command: $out"
+  ! printf '%s\n' "$out" | sed 1d | grep -vE '^ +[0-9:]{8} ' || fail "another line: $out"
+  [ ! -e "$(printf '%s\n' "$out" | sed -n 1p)" ] || fail "the temporary directory is still there"
 }
 
 REQ_ios_template_9_1_prepares_the_tools_of_the_builds() {
@@ -790,21 +823,25 @@ check.sh|env" ] || fail "calls: $(cat "$CALLS")"
 }
 
 # install_ios <versions that are there> <versions that the first download adds> <the second one>: runs install-ios.sh with an
-# Xcode that has the SDK of iOS 27.3. DOWNLOADS is then the number of downloads.
+# Xcode that has the SDK of iOS 27.3. DOWNLOADS is then the number of downloads, and OUT the output. "late" at the end of a
+# version: the simulators only see it when the script has waited three times. IOS_SIMCTL replaces the answer of simctl.
 install_ios() {
   local workspace status=0; workspace="$(new_project)"
   export IOS_STATE="$workspace"
   printf '%s\n' "$1" > "$workspace/0"; printf '%s\n' "$2" > "$workspace/1"; printf '%s\n' "$3" > "$workspace/2"
-  echo 0 > "$workspace/downloads"
+  echo 0 > "$workspace/downloads"; : > "$workspace/waits"
   mkdir "$workspace/bin"
   cat > "$workspace/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
   "--sdk iphoneos --show-sdk-version") echo 27.3 ;;
   "simctl list runtimes --json")
+    if [ -n "${IOS_SIMCTL:-}" ]; then eval "$IOS_SIMCTL"; exit; fi
+    late="$([ "$(wc -l < "$IOS_STATE/waits")" -ge 3 ] || echo yes)"
     i=0
     while [ "$i" -le "$(cat "$IOS_STATE/downloads")" ]; do [ ! -f "$IOS_STATE/$i" ] || cat "$IOS_STATE/$i"; i=$((i + 1)); done |
-      jq -Rn '{runtimes: [inputs | select(. != "") | split(" ") | {platform: .[0], version: .[1], isAvailable: (.[2] != "unavailable")}]}' ;;
+      jq -Rn --arg late "$late" '{runtimes: [inputs | select(. != "") | split(" ") | select(.[2] != "late" or $late == "")
+        | {platform: .[0], version: .[1], isAvailable: (.[2] != "unavailable")}]}' ;;
   *) echo "unexpected: xcrun $*" >&2; exit 64 ;;
 esac
 FAKE
@@ -812,14 +849,18 @@ FAKE
 #!/usr/bin/env bash
 [ "$*" = "-downloadPlatform iOS" ] || { echo "unexpected: xcodebuild $*" >&2; exit 64; }
 echo $(($(cat "$IOS_STATE/downloads") + 1)) > "$IOS_STATE/downloads"
-[ -s "$IOS_STATE/$(cat "$IOS_STATE/downloads")" ]
+[ -n "$(cat "$IOS_STATE/$(cat "$IOS_STATE/downloads")")" ]
 FAKE
-  chmod +x "$workspace/bin/xcrun" "$workspace/bin/xcodebuild"
+  printf '#!/usr/bin/env bash\necho "$1" >> "$IOS_STATE/waits"\n' > "$workspace/bin/sleep"
+  chmod +x "$workspace/bin/"*
   PATH="$workspace/bin:$PATH" "$REPO/tests/ios/install-ios.sh" > "$workspace/output" 2>&1 || status=$?
   DOWNLOADS="$(cat "$workspace/downloads")"
+  WAITED="$(awk '{ s += $1 } END { print s + 0 }' "$workspace/waits")"
   OUT="$(cat "$workspace/output")"
   return "$status"
 }
+
+expect_said() { case "$OUT" in *"$1"*) ;; *) fail "the output does not say \"$1\": $OUT" ;; esac; }
 
 # Xcode builds an application for a device only when the iOS version of its SDK is installed for the simulator too.
 REQ_ios_template_9_1_installs_the_ios_version_of_xcode() {
@@ -833,11 +874,38 @@ iOS 27.3"; do
     install_ios "$there" "iOS 27.3" "" || fail "with $there: $OUT"
     [ "$DOWNLOADS" = 1 ] || fail "with $there: $DOWNLOADS downloads"
   done
-  # A download can fail, or end well without its result.
-  install_ios "iOS 27.2" "" "iOS 27.3" || fail "no second try: $OUT"
-  install_ios "iOS 27.2" "tvOS 27.3" "iOS 27.3" || fail "no second try: $OUT"
-  if install_ios "iOS 27.2" "" ""; then fail "accepted without iOS 27.3"; fi
-  case "$OUT" in *"iOS 27.3"*) ;; *) fail "the message does not name the version: $OUT" ;; esac
+}
+
+REQ_ios_template_9_1_waits_for_the_simulators_to_see_a_download() {
+  install_ios "iOS 27.2" "iOS 27.3 late" "" || fail "refused: $OUT"
+  [ "$DOWNLOADS" = 1 ] || fail "$DOWNLOADS downloads"
+}
+
+REQ_ios_template_9_1_tries_a_second_download() {
+  install_ios "iOS 27.2" "" "iOS 27.3" || fail "after a failed download: $OUT"
+  [ "$DOWNLOADS|$WAITED" = "2|0" ] || fail "after a failed download: $DOWNLOADS downloads, waited $WAITED seconds"
+  install_ios "iOS 27.2" "tvOS 27.3" "iOS 27.3" || fail "after a download that the simulators do not see: $OUT"
+  [ "$DOWNLOADS" = 2 ] || fail "after a download that the simulators do not see: $DOWNLOADS downloads"
+  if install_ios "iOS 27.2" "tvOS 27.3" "tvOS 27.3"; then fail "accepted without iOS 27.3"; fi
+  expect_said "iOS 27.3 could not be installed"
+  # Two downloads of 15 minutes and these waits must end within the 35 minutes of the step.
+  [ "$DOWNLOADS" = 2 ] && [ "$WAITED" -ge 60 ] && [ "$WAITED" -le 300 ] || fail "$DOWNLOADS downloads, waited $WAITED seconds"
+}
+
+# Not knowing what is installed is no reason to download gigabytes.
+REQ_ios_template_9_1_downloads_nothing_when_the_versions_are_unknown() {
+  local answer directory
+  for answer in "echo broken service >&2; exit 1" "echo not JSON" "echo '{}'" true; do
+    if IOS_SIMCTL="$answer" install_ios "iOS 27.3" "iOS 27.3" ""; then fail "accepted: $answer"; fi
+    [ "$DOWNLOADS" = 0 ] || fail "$answer: $DOWNLOADS downloads"
+    expect_said "cannot list the iOS versions"
+  done
+  if IOS_SIMCTL="echo broken service >&2; exit 1" install_ios "" "" ""; then fail "accepted"; fi
+  expect_said "broken service"
+  # Without jq.
+  directory="$(new_project)"; fake_script "$directory/xcrun" 0; ln -s "$(command -v bash)" "$directory/bash"
+  if OUT="$(CALLS="$directory/calls" PATH="$directory" "$BASH" "$REPO/tests/ios/install-ios.sh" 2>&1)"; then fail "accepted without jq"; fi
+  expect_said "jq is missing"
 }
 
 REQ_ios_template_9_2_runs_the_shared_workflow_of_the_pull_request() {
@@ -991,6 +1059,11 @@ run_case REQ_ios_template_9_1_builds_the_next_combinations_after_a_failure
 run_case REQ_ios_template_9_1_uses_xcode_27_3_on_a_mac
 run_case REQ_ios_template_9_1_prepares_the_tools_of_the_builds
 run_case REQ_ios_template_9_1_installs_the_ios_version_of_xcode
+run_case REQ_ios_template_9_1_waits_for_the_simulators_to_see_a_download
+run_case REQ_ios_template_9_1_tries_a_second_download
+run_case REQ_ios_template_9_1_downloads_nothing_when_the_versions_are_unknown
+run_case REQ_ios_template_9_1_a_long_step_stops_before_its_job
+run_case REQ_ios_template_9_1_shows_what_is_running
 run_case REQ_ios_template_9_2_runs_the_shared_workflow_of_the_pull_request
 run_case REQ_ios_template_9_3_plants_the_defects
 run_case REQ_ios_template_9_4_builds_only_the_platform_that_changes

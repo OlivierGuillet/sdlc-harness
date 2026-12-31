@@ -263,6 +263,41 @@ stop_gradle_at_exit() {
 
 # For tests/ios.
 
+# running_commands <process>: prints the commands that this script waits for, without the shells between them and
+# what they start themselves, for example "/.../xcodebuild test-without-building ...". It leaves out what <process>,
+# a child of this script, runs.
+running_commands() {
+  ps -axo pid=,ppid=,command= | awk -v script="$$" -v self="$1" '
+    { pid = $1; parent[pid] = $2; name = $3; sub(/.*\//, "", name)
+      shell[pid] = name ~ /^-?(ba|z|da)?sh$/; waits[pid] = name ~ /^\(?sleep\)?$/
+      $1 = $2 = ""; command[pid] = substr($0, 3, 160) }
+    END {
+      for (pid in command) {
+        if (shell[pid] || waits[pid]) continue
+        above = parent[pid]
+        while (shell[above] && above != script && above != self) above = parent[above]
+        if (above == script) print command[pid]
+      }
+    }'
+}
+
+# show_progress: until the script ends, prints every minute what is running and the load of the machine. The scripts
+# keep the output of a check until its end, so a run that is stopped would not say where it was.
+show_progress() {
+  (
+    trap - EXIT
+    self="$(exec sh -c 'echo "$PPID"')"
+    # sleep must not keep the output of the script open after its end.
+    while sleep "${PROGRESS_INTERVAL:-60}" > /dev/null 2>&1 && kill -0 "$$" 2> /dev/null; do
+      running="$(running_commands "$self" | tr '\n' ';')"
+      printf '     %s %s (load %s)\n' "$(date +%T)" "${running%;}" "$(uptime | sed 's/.*averages\{0,1\}: *//')"
+    done
+  ) &
+  PROGRESS=$!
+  disown "$PROGRESS" # so that bash says nothing when it is stopped
+  trap 'kill "$PROGRESS" 2> /dev/null; rm -rf "$TMP_ROOT"' EXIT
+}
+
 # ios_test_results <project>: prints the result and the name of each test that the last check of the project
 # ran, for example "Passed REQ-ios-template-2.1 shows a light or dark screen", in the order of the names
 ios_test_results() {

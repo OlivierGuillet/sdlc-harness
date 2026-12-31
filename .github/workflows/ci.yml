@@ -31,6 +31,8 @@ env:
   COPIER_VERSION: 9.19.3
   # The same as in android-ci.yml, which says why. A called workflow does not receive this one.
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=8
+  # The Xcode of the macOS jobs. The default one of their image is too old for the template. Linux ignores it.
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
   # What a build downloads, and nothing that it makes: every job must really build. Gradle asks not to copy
   # its lock files and gc.properties. The jobs that save and restore the cache need the same paths and key.
   DEPENDENCIES: |
@@ -289,12 +291,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' && github.event_name == 'pull_request' }}
     runs-on: xcode-27
-    timeout-minutes: 60
-    # Not the default Xcode of the image, which is too old for the template. The first start of a simulator keeps
-    # the three processors of this machine busy for minutes, during which the tests are much slower than on a
-    # Mac: they get twice the time that a project gives them. The same in "ios-defects".
+    # The limits of the two long steps, 35 and 45 minutes, end them before the job reaches its own: GitHub may keep no
+    # log of a job that does. The first is for two downloads. For the second, this step takes 3.5 minutes on a Mac,
+    # and users of this image report builds ten times slower while a simulator runs.
+    timeout-minutes: 90
+    # The first start of a simulator keeps the three processors of this machine busy for minutes, during which the
+    # tests are much slower than on a Mac: they get twice the time that a project gives them.
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       CHECK_TEST_TIMEOUT: 600
     steps:
       - name: Check out the repository
@@ -306,7 +309,7 @@ jobs:
         run: pipx install "copier==$COPIER_VERSION"
 
       - name: Install the iOS version of Xcode
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: tests/ios/install-ios.sh
 
       # Of Xcode, of iOS and of SwiftLint, to compare a failure with a run on a Mac.
@@ -314,6 +317,7 @@ jobs:
         run: project/ios/scripts/check.sh env
 
       - name: Generate the projects and check them
+        timeout-minutes: 45
         run: |
           status=0
           for combination in base navigation swiftdata navigation-swiftdata; do
@@ -326,9 +330,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' && github.event_name == 'pull_request' }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 90 # these limits and the next one as in "ios-combinations"
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       CHECK_TEST_TIMEOUT: 600
     steps:
       - name: Check out the repository
@@ -351,7 +354,7 @@ jobs:
           echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
 
       - name: Install the iOS version of Xcode
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: tests/ios/install-ios.sh
 
       # Of Xcode, of iOS and of SwiftLint, to compare a failure with a run on a Mac.
@@ -359,6 +362,7 @@ jobs:
         run: project/ios/scripts/check.sh env
 
       - name: Check that each defect is refused
+        timeout-minutes: 45
         run: tests/ios/defects.sh
 
   ios-archive:

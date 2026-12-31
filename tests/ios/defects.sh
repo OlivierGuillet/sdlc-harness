@@ -204,18 +204,22 @@ REQ_ios_template_9_3_refuses_a_secret() {
   expect_accepted_without_the_defect run_security ios
 }
 
+# try_and_name <function>: try, with the name of the case also before it starts
+try_and_name() { echo "...  $1"; try "$1"; }
+
+show_progress
 "$REPO/tests/ios/generate.sh" navigation-swiftdata "$PROJECT" || exit 1
 FRESH="$(git -C "$PROJECT" rev-parse HEAD)" && cd "$PROJECT" || exit 1
 
-try REQ_ios_template_3_1_formats_only_the_given_file
-try REQ_ios_template_9_3_accepts_a_project_without_a_defect
-try REQ_ios_template_9_3_refuses_a_formatting_defect
-try REQ_ios_template_9_3_refuses_a_lint_defect
-try REQ_ios_template_3_8_refuses_a_compiler_warning
-try REQ_ios_template_9_3_refuses_a_failing_test
-try REQ_ios_template_1_9_compiles_a_new_file
-try REQ_ios_template_7_2_refuses_an_uncommitted_file
-try REQ_ios_template_9_3_refuses_a_vulnerable_package
-try REQ_ios_template_9_3_refuses_insecure_code
-try REQ_ios_template_9_3_refuses_a_secret
+try_and_name REQ_ios_template_3_1_formats_only_the_given_file
+try_and_name REQ_ios_template_9_3_accepts_a_project_without_a_defect
+try_and_name REQ_ios_template_9_3_refuses_a_formatting_defect
+try_and_name REQ_ios_template_9_3_refuses_a_lint_defect
+try_and_name REQ_ios_template_3_8_refuses_a_compiler_warning
+try_and_name REQ_ios_template_9_3_refuses_a_failing_test
+try_and_name REQ_ios_template_1_9_compiles_a_new_file
+try_and_name REQ_ios_template_7_2_refuses_an_uncommitted_file
+try_and_name REQ_ios_template_9_3_refuses_a_vulnerable_package
+try_and_name REQ_ios_template_9_3_refuses_insecure_code
+try_and_name REQ_ios_template_9_3_refuses_a_secret
 finish

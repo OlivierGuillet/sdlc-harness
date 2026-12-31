@@ -87,6 +87,7 @@ REQ_ios_template_3_9_leaves_the_checkout_unchanged() {
 }
 
 echo "== $COMBINATION, minimum iOS $MIN_IOS"
+show_progress
 "$REPO/tests/ios/generate.sh" "$COMBINATION" "$PROJECT" ${2:+"$2"} || exit 1
 
 FULL_STATUS=0
