@@ -129,7 +129,7 @@ and before each push, and GitHub checks on Linux what needs no Xcode.
 2. When the iOS project is ready locally, `new-project.sh` shall create a private GitHub repository and push `main` to it, unless the option to stay local is given.
 3. If the platform is not given, then `new-project.sh` shall exit with a non-zero status before it creates anything, and print the two platforms.
 4. If an option or a feature that belongs to the other platform is given, then `new-project.sh` shall exit with a non-zero status before it creates anything, and name this option or feature.
-5. If a tool that the chosen platform needs is missing, then `new-project.sh` shall exit with a non-zero status before it creates anything, and print what to install or run.
+5. If a tool that this run of `new-project.sh` needs for the chosen platform is missing, then `new-project.sh` shall exit with a non-zero status before it creates anything, and print what to install or run.
 
 ### Requirement 9: CI of this repository
 
@@ -469,6 +469,7 @@ package, and criterion 6.1 is changed with the owner's agreement.
   `--min-sdk`.
 - The checks, the setup script and the last message depend on the platform. For iOS,
   `project/ios/scripts/check.sh env` replaces the search for a JDK and an SDK.
+  As for Android, `--local` skips it, since nothing is built then.
 - gitleaks stays optional, as for Android: the hook says when it skips the scan, and the
   shared workflow scans anyway.
 - The rest (temporary copy, first commit, GitHub repository, push, commands to resume)
