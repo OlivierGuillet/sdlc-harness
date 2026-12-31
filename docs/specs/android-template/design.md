@@ -608,9 +608,10 @@ On each pull request to `main`:
 
 - `tests`: every `tests/*.test.sh`, on Linux. They are run on macOS before a merge,
   because the hooks must also work with its bash 3.2 and BSD tools.
-- `changes`: whether the pull request touches `copier.yml`, `project/`, `ci/`,
-  `.github/workflows/`, `tests/android/`, or `templates/` and `tests/lib.sh`, which
-  the build tests use. The jobs that build depend on it.
+- `changes`: runs `tests/changed.sh`, which says for each platform whether the pull request
+  touches its files: its directory of `project/`, its shared workflow, its scripts of `ci/`
+  and `templates/`, its directory of `tests/`, and what both platforms use, such as
+  `copier.yml` or this workflow. The jobs that build depend on it.
 - `dependencies`: keeps in a cache the files that a build downloads: libraries, Gradle and
   the Android image of Robolectric, never what a build makes. When there is no cache for
   the versions of the template, it builds the project with the three features and saves
@@ -624,15 +625,17 @@ On each pull request to `main`:
   goes through `android-ci.yml` of the pull request as an archive.
 - `defects`: the same project receives one defect at a time, and the script checks
   that the right tool refuses it.
-- `result`: always runs, and passes only when `tests` and `changes` succeeded and the
-  jobs that build all succeeded, or were all skipped because there is nothing to
-  build. Its check, `Result`, is the only one to require on `main`. GitHub accepts a
+- `result`: always runs, and passes only when `tests` and `changes` succeeded and, for each
+  platform, the jobs that build all succeeded, or were all skipped because there is nothing
+  to build. Its check, `Result`, is the only one to require on `main`. GitHub accepts a
   skipped check as passed, and a skipped matrix job or call of a shared workflow does
   not have the name it has when it runs, so the others cannot be required.
 
+The jobs of iOS are described in `docs/specs/ios-template/design.md`.
+
 Every job that runs Gradle uses the init script of the shared workflow for Robolectric.
 
-On each push to `main` that changes the same files, only `changes`, `dependencies`,
+On each push to `main` that changes the files of Android, only `changes`, `dependencies`,
 `archive` and `shared-workflow` run. GitHub shares between pull requests only the caches of
 the default branch, and the cache of `android-ci.yml` is saved only there. A pull request
 that changes a version of the template finds none of them: `dependencies` then downloads

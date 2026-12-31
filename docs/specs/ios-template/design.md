@@ -483,7 +483,13 @@ package, and criterion 6.1 is changed with the owner's agreement.
   combinations and runs `check.sh full` on each, one after the other; another one plants
   the defects of criterion 9.3 one by one and expects each to be refused, by the tool
   meant for it.
-- On Linux: the shared workflow on the project with both features.
+- That image holds Xcode 27.3 without iOS 27.3 for the simulator. In that state, earlier versions
+  of Xcode refused to build for a device. `tests/ios/install-ios.sh` therefore downloads the iOS
+  version of the selected Xcode when it is missing.
+- The machine has three processors, which the first start of a simulator keeps busy for minutes:
+  both jobs set `CHECK_TEST_TIMEOUT` to 600 seconds.
+- On Linux: the shared workflow on the project with both features. As for Android, it also runs
+  on a push to `main` that changes the iOS files.
 - `Result` also needs these jobs.
 - The pull request that adds iOS changes `copier.yml`, so it builds both platforms.
 

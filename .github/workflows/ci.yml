@@ -1,10 +1,12 @@
 # The CI of this repository. "Tests" runs on every pull request. The other jobs build generated projects,
-# only when the pull request changes the template, the setup of the harness, the shared workflow or the CI.
+# only when the pull request changes the template, the setup of the harness, the shared workflow or the CI of
+# their platform. Those of iOS have a name that starts with "iOS"; the others are those of Android.
 # "Result" sums them up: it is the only check to require on main.
 #
 # "Dependencies" keeps in a cache the files that a build downloads, so that the others do not ask Maven
 # Central for them all at once. Pull requests share only the caches of main. A commit there with such a
 # change therefore runs the jobs that save one: "Dependencies" and the shared workflow, which has its own.
+# For iOS, where nothing is kept in a cache, it runs the shared workflow too.
 #
 # Every job that runs Gradle first puts in place the init script that takes Robolectric from Google's mirror of
 # Maven Central: its largest file is the one that Maven Central refused for longer than the tries last.
@@ -75,7 +77,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      template: ${{ steps.changes.outputs.template }}
+      android: ${{ steps.changes.outputs.android }}
+      ios: ${{ steps.changes.outputs.ios }}
     steps:
       # The full history holds both commits and their common ancestor.
       - name: Check out the repository
@@ -84,14 +87,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Look for changes to the template
+      - name: Look for the platforms that change
         id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          template="$(tests/android/changed.sh "$BASE_SHA" "$HEAD_SHA")"
-          echo "template=$template" >> "$GITHUB_OUTPUT"
+        run: tests/changed.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   # The condition of this job and of the next ones: GitHub counts a skipped job as passed, so only a clear
   # "false" skips them. They run when a job they need has failed.
@@ -102,7 +103,7 @@ jobs:
   dependencies:
     name: Dependencies
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -156,7 +157,7 @@ jobs:
   combinations:
     name: Combination ${{ matrix.combination }}
     needs: [changes, dependencies]
-    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -211,7 +212,7 @@ jobs:
   archive:
     name: Archive
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -240,7 +241,7 @@ jobs:
   shared-workflow:
     name: Shared workflow
     needs: [changes, dependencies, archive]
-    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     uses: ./.github/workflows/android-ci.yml
     with:
       artifact: generated-project
@@ -248,7 +249,7 @@ jobs:
   defects:
     name: Defects
     needs: [changes, dependencies]
-    if: ${{ !cancelled() && needs.changes.outputs.template != 'false' && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -282,11 +283,127 @@ jobs:
       - name: Check that each defect is refused
         run: tests/android/defects.sh
 
+  # One job for the four, because few macOS jobs can run at once. A failure does not stop the next ones.
+  ios-combinations:
+    name: iOS combinations
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' && github.event_name == 'pull_request' }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    # Not the default Xcode of the image, which is too old for the template. The first start of a simulator keeps
+    # the three processors of this machine busy for minutes, during which the tests are much slower than on a
+    # Mac: they get twice the time that a project gives them. The same in "ios-defects".
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      CHECK_TEST_TIMEOUT: 600
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      - name: Install the iOS version of Xcode
+        timeout-minutes: 20
+        run: tests/ios/install-ios.sh
+
+      # Of Xcode, of iOS and of SwiftLint, to compare a failure with a run on a Mac.
+      - name: Show the versions
+        run: project/ios/scripts/check.sh env
+
+      - name: Generate the projects and check them
+        run: |
+          status=0
+          for combination in base navigation swiftdata navigation-swiftdata; do
+            tests/ios/combination.sh "$combination" || status=1
+          done
+          exit "$status"
+
+  ios-defects:
+    name: iOS defects
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' && github.event_name == 'pull_request' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      CHECK_TEST_TIMEOUT: 600
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The one of the image, 3.15, is too new for a package of the security tools.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      - name: Install the security tools
+        run: |
+          ci/install-security-tools.sh "$RUNNER_TEMP/security-tools"
+          echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Install the iOS version of Xcode
+        timeout-minutes: 20
+        run: tests/ios/install-ios.sh
+
+      # Of Xcode, of iOS and of SwiftLint, to compare a failure with a run on a Mac.
+      - name: Show the versions
+        run: project/ios/scripts/check.sh env
+
+      - name: Check that each defect is refused
+        run: tests/ios/defects.sh
+
+  ios-archive:
+    name: iOS archive
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Copier
+        run: pipx install "copier==$COPIER_VERSION"
+
+      - name: Generate the project
+        run: |
+          tests/ios/generate.sh navigation-swiftdata "$RUNNER_TEMP/project"
+          tar -cf "$RUNNER_TEMP/project.tar" -C "$RUNNER_TEMP/project" .
+
+      - name: Upload the project
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-ios-project
+          path: ${{ runner.temp }}/project.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  ios-shared-workflow:
+    name: iOS shared workflow
+    needs: [changes, ios-archive]
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
+    uses: ./.github/workflows/ios-quality.yml
+    with:
+      artifact: generated-ios-project
+
   # The only check to require on main. A skipped matrix job, or a skipped call of the shared workflow, does
   # not have the name it has when it runs: a check required under that name would never come.
   result:
     name: Result
-    needs: [tests, changes, dependencies, combinations, archive, shared-workflow, defects]
+    needs:
+      [tests, changes, dependencies, combinations, archive, shared-workflow, defects,
+       ios-combinations, ios-defects, ios-archive, ios-shared-workflow]
     # Without it, a failed job would skip this one, and GitHub accepts a skipped check as passed.
     if: ${{ always() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
@@ -297,10 +414,14 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          # The builds can only be skipped together, and because "changes" said that there is nothing to build.
+          # The builds of a platform can only be skipped together, and because "changes" said that there is
+          # nothing to build for it.
           jq -e '
-            (.changes.outputs.template == "false") as $nothing_to_build
+            def accepted($changed): map(.value.result)
+              | all(. == "success") or ($changed == "false" and all(. == "skipped"));
+            .changes.outputs as $changed
             | .tests.result == "success" and .changes.result == "success"
-              and ([del(.tests, .changes)[].result]
-                | all(. == "success") or ($nothing_to_build and all(. == "skipped")))
+              and (del(.tests, .changes) | to_entries | map(.ios = (.key | startswith("ios-")))
+                | (map(select(.ios)) | accepted($changed.ios))
+                  and (map(select(.ios | not)) | accepted($changed.android)))
           ' <<< "$NEEDS" > /dev/null || { echo "At least one job failed, or was skipped or cancelled."; exit 1; }

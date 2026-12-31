@@ -134,7 +134,8 @@ REQ_android_template_5_2_prepares_the_tools_of_the_check() {
   expect_steps "using(\"actions/cache\")[].with.key | contains(\"hashFiles('project/gradle/libs.versions.toml')\")" true
 }
 
-RUNS_GRADLE='def runs_gradle: (.run // "") | test("(check|android-security|combination|defects)[.]sh|gradlew");'
+# The scripts of iOS run no Gradle.
+RUNS_GRADLE='def runs_gradle: (.run // "") | test("(check|android-security|combination|defects)[.]sh|gradlew") and (contains("/ios/") | not);'
 # Each step that runs Gradle, with the GRADLE_OPTS that its workflow, its job and itself give it.
 GRADLE_STEPS="$RUNS_GRADLE"' . as $workflow | [.jobs[] | . as $job | .steps[]? | select(runs_gradle)
   | [.name, ($workflow.env + $job.env + .env).GRADLE_OPTS]]'
@@ -362,6 +363,12 @@ REQ_ios_template_5_14_says_what_was_not_checked() {
 
 # The CI of this repository.
 
+# The jobs that build the projects of a platform. The names of those of iOS start with "ios-".
+BUILDS='def builds($ios): .jobs | del(.tests, .changes, .result) | with_entries(select((.key | startswith("ios-")) == $ios));
+  def android: builds(false); def ios: builds(true);'
+
+expect_builds() { expect_yaml "$OWN" "$BUILDS $1" "$2"; } # expect_builds <jq filter> <expected compact JSON>
+
 # fake_script <file> <exit status>: a script that writes its name and its arguments in $CALLS
 fake_script() {
   mkdir -p "$(dirname "$1")"
@@ -467,7 +474,7 @@ combination.sh|base|" ] || fail "calls: $(cat "$CALLS")"
 
 REQ_android_template_9_2_prepares_the_tools_of_the_builds() {
   local WORKFLOW="$OWN"
-  expect_yaml "$OWN" '[.jobs | to_entries[] | select([.value.steps[]?.run // ""]
+  expect_yaml "$OWN" "$BUILDS"' [(.jobs | {tests}) + android | to_entries[] | select([.value.steps[]?.run // ""]
     | any(contains("pipx install \"copier==$COPIER_VERSION\""))) | .key]' '["tests","dependencies","combinations","archive","defects"]'
   expect_yaml "$OWN" '[.jobs | to_entries[] | select([.value.steps[]?.uses // ""]
     | any(startswith("actions/setup-java@"))) | .key]' '["dependencies","combinations","defects"]'
@@ -475,18 +482,17 @@ REQ_android_template_9_2_prepares_the_tools_of_the_builds() {
 }
 
 REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request() {
-  local WORKFLOW="$OWN"
-  expect_yaml "$OWN" '[.jobs[] | select(has("uses")) | [.uses, .with, .needs]]' \
+  expect_builds '[android[] | select(has("uses")) | [.uses, .with, .needs]]' \
     '[["./.github/workflows/android-ci.yml",{"artifact":"generated-project"},["changes","dependencies","archive"]]]'
-  expect_steps 'using("actions/upload-artifact") | map(.with | [.name, .path, .["if-no-files-found"]])' \
-    '[["generated-project","${{ runner.temp }}/project.tar","error"]]'
-  expect_steps 'running("defects.sh") | map(.run)' '["tests/android/defects.sh"]'
+  expect_builds "[android[] | .steps[]? | select(.uses // \"\" | startswith(\"actions/upload-artifact@\"))
+    | .with | [.name, .path, .[\"if-no-files-found\"]]]" '[["generated-project","${{ runner.temp }}/project.tar","error"]]'
+  expect_builds '[android[] | .steps[]?.run // "" | select(contains("defects.sh"))]' '["tests/android/defects.sh"]'
 }
 
 REQ_android_template_9_3_archives_a_project_with_the_three_features() { # needs Copier
   local workspace feature file; workspace="$(new_project)"
   export RUNNER_TEMP="$TMP_ROOT/runner temp"; mkdir -p "$RUNNER_TEMP/artifact"
-  WORKFLOW="$OWN" run_steps 'running("project.tar")' "$REPO" || fail "the archive could not be made"
+  WORKFLOW="$OWN" run_steps '.jobs.archive.steps | map(select(.name == "Generate the project"))' "$REPO" || fail "the archive could not be made"
   # What the shared workflow does with it.
   mv "$RUNNER_TEMP/project.tar" "$RUNNER_TEMP/artifact/"
   run_steps 'running("project.tar")' "$workspace" || fail "the archive could not be unpacked"
@@ -501,11 +507,23 @@ REQ_android_template_9_3_archives_a_project_with_the_three_features() { # needs 
   [ "$(git -C "$workspace/project" status --porcelain 2>&1)" = "" ] || fail "the project is not a clean repository"
 }
 
-changed() { # changed <directory> <base> <head>
-  (cd "$1" && "$REPO/tests/android/changed.sh" "$2" "$3")
+changed() { # changed <directory> <base> <head>: prints the platforms whose projects have to be built
+  local out; out="$(cd "$1" && "$REPO/tests/changed.sh" "$2" "$3")" || return
+  case "$out" in
+    "android=true
+ios=true") echo both ;;
+    "android=true
+ios=false") echo android ;;
+    "android=false
+ios=true") echo ios ;;
+    "android=false
+ios=false") echo none ;;
+    *) echo "not an output of the job: $out" ;;
+  esac
 }
 
-expect_changed() { # expect_changed <true|false> <repository> <file>: the answer for a pull request that adds the file
+# expect_changed <android|ios|both|none> <repository> <file>: the answer for a pull request that adds the file
+expect_changed() {
   local value
   git -C "$2" switch -q -c "feat/$RANDOM$RANDOM" main
   mkdir -p "$(dirname "$2/$3")"; echo change > "$2/$3"; commit_all "$2" "Add $3"
@@ -516,32 +534,35 @@ expect_changed() { # expect_changed <true|false> <repository> <file>: the answer
 REQ_android_template_9_4_builds_nothing_for_other_changes() {
   isolate_git
   local file repository; repository="$(new_project)"; git_repo "$repository"
-  for file in copier.yml project/android/lint.xml "project/android/a b/é.kt" ci/android-security.sh \
-    .github/workflows/android-ci.yml tests/android/defects.sh tests/lib.sh templates/project.CLAUDE.md \
-    templates/githooks/pre-push; do
-    expect_changed true "$repository" "$file"
+  for file in project/android/lint.xml "project/android/a b/é.kt" ci/android-security.sh \
+    ci/robolectric-mirror.init.gradle.kts .github/workflows/android-ci.yml tests/android/defects.sh \
+    templates/android-setup.sh templates/android.settings.json; do
+    expect_changed android "$repository" "$file"
+  done
+  for file in copier.yml tests/lib.sh templates/project.CLAUDE.md templates/githooks/pre-push; do
+    expect_changed both "$repository" "$file"
   done
   for file in plugins/x.sh plugins/project/x.sh plugins/templates/x.sh docs/copier.yml README.md dotfiles/x.sh \
     tests/x.test.sh tests/x/lib.sh projects/x copier.yml.bak .github/dependabot.yml; do
-    expect_changed false "$repository" "$file"
+    expect_changed none "$repository" "$file"
   done
-  expect_yaml "$OWN" '.jobs | keys' \
-    '["archive","changes","combinations","defects","dependencies","result","shared-workflow","tests"]'
-  expect_yaml "$OWN" '[.jobs | del(.tests, .changes, .result)[] | [.needs] | flatten | index("changes") | type] | unique' '["number"]'
+  expect_builds 'android | keys' '["archive","combinations","defects","dependencies","shared-workflow"]'
+  expect_builds '[android[] | [.needs] | flatten | index("changes") | type] | unique' '["number"]'
 }
 
 REQ_android_template_9_4_reads_only_what_the_pull_request_changes() {
   isolate_git
   local repository; repository="$(new_project)"; git_repo "$repository"
-  mkdir "$repository/project" "$repository/docs"; echo a > "$repository/project/a"; commit_all "$repository" "Add a file"
+  mkdir -p "$repository/project/android" "$repository/docs"
+  echo a > "$repository/project/android/a"; commit_all "$repository" "Add a file"
   git -C "$repository" switch -q -c feat/x
   echo b > "$repository/docs/b"; commit_all "$repository" "Change the documentation"
   git -C "$repository" switch -q main
-  echo b > "$repository/project/b"; commit_all "$repository" "Change the template on main"
-  [ "$(changed "$repository" main feat/x)" = false ] || fail "a change of main counts"
+  echo b > "$repository/project/android/b"; commit_all "$repository" "Change the template on main"
+  [ "$(changed "$repository" main feat/x)" = none ] || fail "a change of main counts"
   git -C "$repository" switch -q feat/x
-  git -C "$repository" mv project/a docs/a; commit_all "$repository" "Move a file"
-  [ "$(changed "$repository/docs" main feat/x)" = true ] || fail "a file that leaves the template does not count"
+  git -C "$repository" mv project/android/a docs/a; commit_all "$repository" "Move a file"
+  [ "$(changed "$repository/docs" main feat/x)" = android ] || fail "a file that leaves the template does not count"
 }
 
 # GitHub counts a skipped job as passed: when the comparison fails, the builds must run.
@@ -549,14 +570,15 @@ REQ_android_template_9_4_builds_when_the_changes_are_unknown() {
   isolate_git
   local WORKFLOW="$OWN" none=0000000000000000000000000000000000000000 step='.jobs.changes.steps | map(select(.run))'
   local workspace base head out; workspace="$(new_project)"; git_repo "$workspace"
-  mkdir -p "$workspace/tests/android"; cp "$REPO/tests/android/changed.sh" "$workspace/tests/android/"
+  mkdir -p "$workspace/tests"; cp "$REPO/tests/changed.sh" "$workspace/tests/"
   base="$(git -C "$workspace" rev-parse HEAD)"
   commit_all "$workspace" "Change the tests"
   head="$(git -C "$workspace" rev-parse HEAD)"
 
   export GITHUB_OUTPUT="$workspace/output"
   BASE_SHA="$base" HEAD_SHA="$head" run_steps "$step" "$workspace" || fail "the step failed"
-  [ "$(cat "$GITHUB_OUTPUT")" = template=true ] || fail "output: $(cat "$GITHUB_OUTPUT")"
+  [ "$(cat "$GITHUB_OUTPUT")" = "android=true
+ios=true" ] || fail "output: $(cat "$GITHUB_OUTPUT")"
   for out in "$none|$head" "$base|$none" "|$head" "$base|"; do
     : > "$GITHUB_OUTPUT"
     if BASE_SHA="${out%|*}" HEAD_SHA="${out#*|}" run_steps "$step" "$workspace" 2>/dev/null; then fail "accepted: $out"; fi
@@ -565,27 +587,28 @@ REQ_android_template_9_4_builds_when_the_changes_are_unknown() {
 
   expect_yaml "$OWN" '.jobs.changes.steps[] | select(.run) | [.id, .env]' \
     '["changes",{"BASE_SHA":"${{ github.event.pull_request.base.sha || github.event.before }}","HEAD_SHA":"${{ github.event.pull_request.head.sha || github.sha }}"}]'
-  expect_yaml "$OWN" .jobs.changes.outputs '{"template":"${{ steps.changes.outputs.template }}"}'
+  expect_yaml "$OWN" .jobs.changes.outputs \
+    '{"android":"${{ steps.changes.outputs.android }}","ios":"${{ steps.changes.outputs.ios }}"}'
   # The two commits and their common ancestor must be there.
   expect_yaml "$OWN" '.jobs.changes.steps[0].with["fetch-depth"]' 0
-  expect_yaml "$OWN" "[.jobs | del(.tests, .changes, .result)[] | .if
-    | startswith(\"\${{ !cancelled() && needs.changes.outputs.template != 'false'\")] | unique" '[true]'
+  expect_builds "[android[] | .if | startswith(\"\${{ !cancelled() && needs.changes.outputs.android != 'false'\")] | unique" '[true]'
 }
 
-expect_jobs() { # expect_jobs <event> <output of "changes"> <the jobs that run, in alphabetical order>
+# expect_jobs <event> <output "android" of "changes"> <output "ios"> <the jobs that run, in alphabetical order>
+expect_jobs() {
   # The conditions of the workflow use only operators that Ruby shares with GitHub.
   local condition name found=""
   yaml "$OWN" -r '.jobs | to_entries[] | "\(.key) \(.value.if // "true")"' | LC_ALL=C sort > "$TMP_ROOT/conditions"
   while read -r name condition; do
     condition="$(printf '%s\n' "$condition" | sed -e 's/^\${{ *//' -e 's/ *}}$//' -e "s/github\.event_name/'$1'/g" \
-      -e "s/needs\.changes\.outputs\.template/'$2'/g" -e 's/cancelled()/false/g' -e 's/always()/true/g')"
+      -e "s/needs\.changes\.outputs\.android/'$2'/g" -e "s/needs\.changes\.outputs\.ios/'$3'/g" -e 's/cancelled()/false/g' -e 's/always()/true/g')"
     case "$(ruby -e 'p eval(ARGV[0])' "$condition" 2>&1)" in
       true) found="$found $name" ;;
       false) ;;
       *) fail "$name: cannot evaluate $condition" ;;
     esac
   done < "$TMP_ROOT/conditions"
-  [ "$found" = " $3" ] || fail "$1, template=$2:$found"
+  [ "$found" = " $4" ] || fail "$1, android=$2, ios=$3:$found"
 }
 
 # GitHub shares between pull requests only the caches of main: a commit there that changes the template
@@ -594,11 +617,11 @@ REQ_android_template_9_4_builds_on_main_only_what_saves_a_cache() {
   expect_yaml "$OWN" '.["true"] | [keys, .push]' '[["pull_request","push"],{"branches":["main"]}]'
   local value
   for value in true ""; do
-    expect_jobs pull_request "$value" "archive changes combinations defects dependencies result shared-workflow tests"
-    expect_jobs push "$value" "archive changes dependencies shared-workflow"
+    expect_jobs pull_request "$value" false "archive changes combinations defects dependencies result shared-workflow tests"
+    expect_jobs push "$value" false "archive changes dependencies shared-workflow"
   done
-  expect_jobs pull_request false "changes result tests"
-  expect_jobs push false changes
+  expect_jobs pull_request false false "changes result tests"
+  expect_jobs push false false changes
 }
 
 # The downloaded files that the jobs share. Without the cache, all of them ask Maven Central at once for
@@ -651,13 +674,18 @@ REQ_android_template_9_2_a_cache_never_fails_a_job() {
   expect_yaml "$OWN" '[.jobs[] | select(has("continue-on-error"))]' '[]'
 }
 
-result_of() { # result_of <tests> <changes> <template> <the five building jobs>...: runs the job "result" on these results
+# result_of <tests> <changes> <android> <the five jobs of Android>... [<ios> <the four jobs of iOS>...]: runs the job
+# "result" on these results. Without the last five, a pull request that changes nothing for iOS.
+result_of() {
   local needs
+  [ "$#" -gt 8 ] || set -- "$@" false skipped skipped skipped skipped
   needs="$(jq -nc '$ARGS.positional as $r | {tests: {result: $r[0], outputs: {}},
-    changes: {result: $r[1], outputs: (if $r[2] == "" then {} else {template: $r[2]} end)},
+    changes: {result: $r[1], outputs: ({android: $r[2], ios: $r[8]} | with_entries(select(.value != "")))},
     dependencies: {result: $r[3], outputs: {}}, combinations: {result: $r[4], outputs: {}},
     archive: {result: $r[5], outputs: {}}, "shared-workflow": {result: $r[6], outputs: {}},
-    defects: {result: $r[7], outputs: {}}}' --args "$@")"
+    defects: {result: $r[7], outputs: {}}, "ios-combinations": {result: $r[9], outputs: {}},
+    "ios-defects": {result: $r[10], outputs: {}}, "ios-archive": {result: $r[11], outputs: {}},
+    "ios-shared-workflow": {result: $r[12], outputs: {}}}' --args "$@")"
   NEEDS="$needs" WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > "$TMP_ROOT/result" 2>&1
 }
 
@@ -696,6 +724,218 @@ $ok $ok true $ok $ok $ok $no $ok"
   # "changes" gave no answer.
   if result_of $ok $ok "" $no $no $no $no $no; then fail "accepted without the answer of changes"; fi
   if NEEDS='' WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > /dev/null 2>&1; then fail "accepted without results"; fi
+}
+
+# The jobs of iOS. They use the functions above.
+
+IOS_ON_A_MAC='ios | with_entries(select(.value["runs-on"] == "xcode-27"))'
+
+REQ_ios_template_9_1_builds_the_four_combinations() {
+  local WORKFLOW="$OWN" workspace step='.jobs["ios-combinations"].steps | map(select(.run // "" | contains("combination.sh")))'
+  workspace="$(new_project)"
+  export CALLS="$workspace/calls"
+  fake_script "$workspace/tests/ios/combination.sh" 0
+  run_steps "$step" "$workspace" || fail "the step fails, and every combination passes"
+  [ "$(cat "$CALLS")" = "combination.sh|base
+combination.sh|navigation
+combination.sh|swiftdata
+combination.sh|navigation-swiftdata" ] || fail "calls: $(cat "$CALLS")"
+}
+
+REQ_ios_template_9_1_builds_the_next_combinations_after_a_failure() {
+  local WORKFLOW="$OWN" workspace failing step='.jobs["ios-combinations"].steps | map(select(.run // "" | contains("combination.sh")))'
+  workspace="$(new_project)"
+  export CALLS="$workspace/calls"
+  for failing in base swiftdata navigation-swiftdata; do
+    : > "$CALLS"
+    fake_script "$workspace/tests/ios/combination.sh" "\$([ \"\$1\" != $failing ]; echo \$?)"
+    if run_steps "$step" "$workspace"; then fail "the failure of $failing is hidden"; fi
+    [ "$(wc -l < "$CALLS" | tr -d ' ')" = 4 ] || fail "after the failure of $failing: $(cat "$CALLS")"
+  done
+}
+
+REQ_ios_template_9_1_uses_xcode_27_3_on_a_mac() {
+  expect_builds 'ios | map_values([.["runs-on"], .["timeout-minutes"]])' "$(jq -nc '{"ios-combinations": ["xcode-27", 60],
+    "ios-defects": ["xcode-27", 45], "ios-archive": ["ubuntu-24.04", 10], "ios-shared-workflow": [null, null]}')"
+  # A new simulator is slow on this machine, with three processors.
+  expect_builds "[$IOS_ON_A_MAC | .[].env] | unique" \
+    '[{"DEVELOPER_DIR":"/Applications/Xcode_27.3.app/Contents/Developer","CHECK_TEST_TIMEOUT":600}]'
+}
+
+REQ_ios_template_9_1_prepares_the_tools_of_the_builds() {
+  local WORKFLOW="$OWN" workspace job; workspace="$(new_project)"
+  expect_builds '.jobs["ios-combinations"].steps | map(.name)' "$(jq -nc '["Check out the repository", "Install Copier",
+    "Install the iOS version of Xcode", "Show the versions", "Generate the projects and check them"]')"
+  expect_builds '.jobs["ios-defects"].steps | map(.name)' "$(jq -nc '["Check out the repository", "Set up Python", "Install Copier",
+    "Install the security tools", "Install the iOS version of Xcode", "Show the versions", "Check that each defect is refused"]')"
+  # The default Python of the image is too new for ci/install-security-tools.sh.
+  expect_builds '[ios[] | .steps[]? | select(.uses // "" | startswith("actions/setup-python@")) | .with]' '[{"python-version":"3.12"}]'
+
+  export CALLS="$workspace/calls" RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path" COPIER_VERSION=9.19.3
+  fake_script "$workspace/ci/install-security-tools.sh" 0
+  fake_script "$workspace/tests/ios/install-ios.sh" 0
+  fake_script "$workspace/project/ios/scripts/check.sh" 0
+  fake_script "$workspace/bin/pipx" 0
+  for job in ios-combinations ios-defects; do
+    PATH="$workspace/bin:$PATH" run_steps ".jobs[\"$job\"].steps[:-1] | map(select(.run))" "$workspace" || fail "$job: a step failed"
+  done
+  [ "$(cat "$CALLS")" = "pipx|install|copier==9.19.3
+install-ios.sh
+check.sh|env
+pipx|install|copier==9.19.3
+install-security-tools.sh|$RUNNER_TEMP/security-tools
+install-ios.sh
+check.sh|env" ] || fail "calls: $(cat "$CALLS")"
+  [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "path: $(cat "$GITHUB_PATH")"
+}
+
+# install_ios <versions that are there> <versions that the first download adds> <the second one>: runs install-ios.sh with an
+# Xcode that has the SDK of iOS 27.3. DOWNLOADS is then the number of downloads.
+install_ios() {
+  local workspace status=0; workspace="$(new_project)"
+  export IOS_STATE="$workspace"
+  printf '%s\n' "$1" > "$workspace/0"; printf '%s\n' "$2" > "$workspace/1"; printf '%s\n' "$3" > "$workspace/2"
+  echo 0 > "$workspace/downloads"
+  mkdir "$workspace/bin"
+  cat > "$workspace/bin/xcrun" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  "--sdk iphoneos --show-sdk-version") echo 27.3 ;;
+  "simctl list runtimes --json")
+    i=0
+    while [ "$i" -le "$(cat "$IOS_STATE/downloads")" ]; do [ ! -f "$IOS_STATE/$i" ] || cat "$IOS_STATE/$i"; i=$((i + 1)); done |
+      jq -Rn '{runtimes: [inputs | select(. != "") | split(" ") | {platform: .[0], version: .[1], isAvailable: (.[2] != "unavailable")}]}' ;;
+  *) echo "unexpected: xcrun $*" >&2; exit 64 ;;
+esac
+FAKE
+  cat > "$workspace/bin/xcodebuild" <<'FAKE'
+#!/usr/bin/env bash
+[ "$*" = "-downloadPlatform iOS" ] || { echo "unexpected: xcodebuild $*" >&2; exit 64; }
+echo $(($(cat "$IOS_STATE/downloads") + 1)) > "$IOS_STATE/downloads"
+[ -s "$IOS_STATE/$(cat "$IOS_STATE/downloads")" ]
+FAKE
+  chmod +x "$workspace/bin/xcrun" "$workspace/bin/xcodebuild"
+  PATH="$workspace/bin:$PATH" "$REPO/tests/ios/install-ios.sh" > "$workspace/output" 2>&1 || status=$?
+  DOWNLOADS="$(cat "$workspace/downloads")"
+  OUT="$(cat "$workspace/output")"
+  return "$status"
+}
+
+# Xcode builds an application for a device only when the iOS version of its SDK is installed for the simulator too.
+REQ_ios_template_9_1_installs_the_ios_version_of_xcode() {
+  local there
+  for there in "iOS 27.3" "iOS 27.3.1" "iOS 27.2
+iOS 27.3"; do
+    install_ios "$there" "" "" || fail "with $there: $OUT"
+    [ "$DOWNLOADS" = 0 ] || fail "with $there: $DOWNLOADS downloads"
+  done
+  for there in "" "iOS 27.2" "tvOS 27.3" "iOS 27.30" "iOS 27.3 unavailable"; do
+    install_ios "$there" "iOS 27.3" "" || fail "with $there: $OUT"
+    [ "$DOWNLOADS" = 1 ] || fail "with $there: $DOWNLOADS downloads"
+  done
+  # A download can fail, or end well without its result.
+  install_ios "iOS 27.2" "" "iOS 27.3" || fail "no second try: $OUT"
+  install_ios "iOS 27.2" "tvOS 27.3" "iOS 27.3" || fail "no second try: $OUT"
+  if install_ios "iOS 27.2" "" ""; then fail "accepted without iOS 27.3"; fi
+  case "$OUT" in *"iOS 27.3"*) ;; *) fail "the message does not name the version: $OUT" ;; esac
+}
+
+REQ_ios_template_9_2_runs_the_shared_workflow_of_the_pull_request() {
+  expect_builds '[ios[] | select(has("uses")) | [.uses, .with, .needs]]' \
+    '[["./.github/workflows/ios-quality.yml",{"artifact":"generated-ios-project"},["changes","ios-archive"]]]'
+  # Two artifacts of one run cannot have the same name.
+  expect_builds "[ios[] | .steps[]? | select(.uses // \"\" | startswith(\"actions/upload-artifact@\"))
+    | .with | [.name, .path, .[\"if-no-files-found\"]]]" '[["generated-ios-project","${{ runner.temp }}/project.tar","error"]]'
+}
+
+REQ_ios_template_9_2_archives_a_project_with_the_two_features() { # needs Copier
+  local workspace feature file; workspace="$(new_project)"
+  export RUNNER_TEMP="$TMP_ROOT/runner temp of ios"; mkdir -p "$RUNNER_TEMP/artifact"
+  WORKFLOW="$OWN" run_steps '.jobs["ios-archive"].steps | map(select(.name == "Generate the project"))' "$REPO" ||
+    fail "the archive could not be made"
+  # What the shared workflow does with it.
+  mv "$RUNNER_TEMP/project.tar" "$RUNNER_TEMP/artifact/"
+  WORKFLOW="$IOS" run_steps 'running("project.tar")' "$workspace" || fail "the archive could not be unpacked"
+  for feature in "platform: ios" "navigation: true" "swiftdata: true"; do
+    grep -qxF "$feature" "$workspace/project/.copier-answers.yml" || fail "no $feature"
+  done
+  for file in .harness .githooks/pre-push CLAUDE.md .claude/settings.json; do
+    git -C "$workspace/project" cat-file -e "HEAD:$file" || fail "$file is not in the commit"
+  done
+  [ -x "$workspace/project/scripts/check.sh" ] || fail "the check script is not executable"
+  [ "$(git -C "$workspace/project" status --porcelain 2>&1)" = "" ] || fail "the project is not a clean repository"
+}
+
+REQ_ios_template_9_3_plants_the_defects() {
+  expect_builds '.jobs["ios-defects"].steps[-1].run' '"tests/ios/defects.sh"'
+  expect_builds '[ios[] | ., .steps[]? | select(has("continue-on-error"))]' '[]'
+}
+
+REQ_ios_template_9_4_builds_only_the_platform_that_changes() {
+  isolate_git
+  local file repository value; repository="$(new_project)"; git_repo "$repository"
+  for file in project/ios/README.md.jinja "project/ios/a b/é.swift" ci/ios-security.sh .github/workflows/ios-quality.yml \
+    templates/ios-setup.sh templates/ios.settings.json tests/ios/defects.sh; do
+    expect_changed ios "$repository" "$file"
+  done
+  for file in ci/security-lib.sh ci/install-security-tools.sh ci/mobsfscan-accepted.txt .github/workflows/ci.yml \
+    templates/lib.sh templates/install-claude-md.sh tests/changed.sh; do
+    expect_changed both "$repository" "$file"
+  done
+  for file in templates/web-setup.sh templates/web.settings.json tests/changed.sh.bak tests/ios-setup.test.sh \
+    docs/project/ios/x x/ci/y; do
+    expect_changed none "$repository" "$file"
+  done
+  # Two files, one for each platform.
+  git -C "$repository" switch -q -c feat/both main
+  mkdir -p "$repository/project/ios" "$repository/project/android"
+  echo a > "$repository/project/ios/a"; echo a > "$repository/project/android/a"; commit_all "$repository" "Change both"
+  value="$(changed "$repository" main HEAD)"
+  [ "$value" = both ] || fail "a file for each platform: $value"
+
+  expect_builds 'ios | keys' '["ios-archive","ios-combinations","ios-defects","ios-shared-workflow"]'
+  expect_yaml "$OWN" '.jobs | keys | map(select(startswith("ios-") | not))' \
+    '["archive","changes","combinations","defects","dependencies","result","shared-workflow","tests"]'
+  expect_builds '[ios[] | [.needs] | flatten | index("changes") | type] | unique' '["number"]'
+}
+
+REQ_ios_template_9_4_builds_when_the_changes_are_unknown() {
+  expect_builds "[ios[] | .if | startswith(\"\${{ !cancelled() && needs.changes.outputs.ios != 'false'\")] | unique" '[true]'
+  local value
+  for value in true ""; do
+    expect_jobs pull_request false "$value" "changes ios-archive ios-combinations ios-defects ios-shared-workflow result tests"
+    # As for Android, a commit on main runs the shared workflow only.
+    expect_jobs push false "$value" "changes ios-archive ios-shared-workflow"
+  done
+  expect_jobs pull_request true true "archive changes combinations defects dependencies ios-archive ios-combinations ios-defects ios-shared-workflow result shared-workflow tests"
+}
+
+REQ_ios_template_9_4_gives_a_single_result_for_both_platforms() {
+  local ok=success no=skipped results bad job android_built android_skipped
+  android_built="$ok $ok true $ok $ok $ok $ok $ok"; android_skipped="$ok $ok false $no $no $no $no $no"
+  # shellcheck disable=SC2086
+  for results in "$android_built true $ok $ok $ok $ok" "$android_skipped true $ok $ok $ok $ok" \
+    "$android_built false $no $no $no $no" "$android_skipped false $no $no $no $no"; do
+    result_of $results || fail "refused: $results: $(cat "$TMP_ROOT/result")"
+    for job in ios-combinations ios-defects ios-archive ios-shared-workflow; do
+      grep -q "^$job: " "$TMP_ROOT/result" || fail "no result of $job: $(cat "$TMP_ROOT/result")"
+    done
+  done
+  for bad in failure cancelled skipped; do
+    for results in "true $bad $ok $ok $ok" "true $ok $bad $ok $ok" "true $ok $ok $bad $ok" "true $ok $ok $ok $bad" \
+      "false $ok $no $no $no" "false $bad $no $no $ok" "true $no $no $no $no" "unknown $no $no $no $no"; do
+      # shellcheck disable=SC2086
+      if result_of $android_built $results; then fail "accepted: $android_built $results"; fi
+      # shellcheck disable=SC2086
+      if result_of $android_skipped $results; then fail "accepted: $android_skipped $results"; fi
+    done
+  done
+  # The jobs of Android were skipped, and only iOS did not change.
+  # shellcheck disable=SC2086
+  if result_of $ok $ok true $no $no $no $no $no false $no $no $no $no; then fail "accepted without the jobs of Android"; fi
+  # "changes" gave no answer for iOS.
+  # shellcheck disable=SC2086
+  if result_of $android_built "" $no $no $no $no; then fail "accepted without the answer for iOS"; fi
 }
 
 run_case REQ_android_template_5_2_runs_the_full_check_on_linux
@@ -746,6 +986,17 @@ run_case REQ_android_template_9_4_reads_only_what_the_pull_request_changes
 run_case REQ_android_template_9_4_builds_when_the_changes_are_unknown
 run_case REQ_android_template_9_4_builds_on_main_only_what_saves_a_cache
 run_case REQ_android_template_9_4_gives_a_single_result_to_require
+run_case REQ_ios_template_9_1_builds_the_four_combinations
+run_case REQ_ios_template_9_1_builds_the_next_combinations_after_a_failure
+run_case REQ_ios_template_9_1_uses_xcode_27_3_on_a_mac
+run_case REQ_ios_template_9_1_prepares_the_tools_of_the_builds
+run_case REQ_ios_template_9_1_installs_the_ios_version_of_xcode
+run_case REQ_ios_template_9_2_runs_the_shared_workflow_of_the_pull_request
+run_case REQ_ios_template_9_3_plants_the_defects
+run_case REQ_ios_template_9_4_builds_only_the_platform_that_changes
+run_case REQ_ios_template_9_4_builds_when_the_changes_are_unknown
+run_case REQ_ios_template_9_4_gives_a_single_result_for_both_platforms
 need_copier
 run_case REQ_android_template_9_3_archives_a_project_with_the_three_features
+run_case REQ_ios_template_9_2_archives_a_project_with_the_two_features
 finish
