@@ -68,6 +68,32 @@ REQ_ios_template_3_1_formats_only_the_given_file() {
   [ "$(changed_files)" = App/MainApp.swift ] || fail "different from the last commit: $(changed_files)"
 }
 
+# The two tools must agree on the layout: swift-format puts a comma after the last element of a literal on several
+# lines, and the brace below a condition or a list of protocols on several lines.
+REQ_ios_template_3_5_accepts_what_format_writes() {
+  cat > App/Formatted.swift <<'SWIFT'
+protocol FirstProtocolWithALongName {}
+protocol SecondProtocolWithALongName {}
+struct Formatted: FirstProtocolWithALongName, SecondProtocolWithALongName, CustomStringConvertible, Equatable, Hashable {
+    let description = "formatted"
+    let values = [
+        "one",
+        "two"
+    ]
+    func isKnown(_ names: [String]) -> Bool {
+        if let first = names.first(where: { $0 == description }), let last = names.last(where: { $0 != description }), first != last { return true }
+        return false
+    }
+}
+SWIFT
+  run_check format App/Formatted.swift
+  expect_accepted
+  grep -q '"two",$' App/Formatted.swift && grep -q '^{$' App/Formatted.swift ||
+    fail "swift-format has another layout now: $(cat App/Formatted.swift)"
+  run_check lint
+  expect_accepted
+}
+
 # Without it, a refusal below could have another cause than the defect.
 REQ_ios_template_9_3_accepts_a_project_without_a_defect() {
   run_check fast
@@ -224,6 +250,7 @@ show_progress
 FRESH="$(git -C "$PROJECT" rev-parse HEAD)" && cd "$PROJECT" || exit 1
 
 try_and_name REQ_ios_template_3_1_formats_only_the_given_file
+try_and_name REQ_ios_template_3_5_accepts_what_format_writes
 try_and_name REQ_ios_template_9_3_accepts_a_project_without_a_defect
 try_and_name REQ_ios_template_9_3_refuses_a_formatting_defect
 try_and_name REQ_ios_template_9_3_refuses_a_lint_defect
