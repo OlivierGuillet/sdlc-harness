@@ -527,13 +527,15 @@ expect_ios_features_only() { # expect_ios_features_only <project> <navigation> <
   expect_text "$swiftdata" "$p" App/MainApp.swift '.environment(\.itemStore, '
 
   if "$navigation"; then
-    texts="favoritesMessage favoritesTitle homeDetailLink homeDetailTitle homeGreeting homeTitle profileMessage profileTitle"
+    texts="favoritesMessage favoritesTitle homeDetailLink homeDetailMessage homeDetailTitle homeGreeting homeTitle"
+    texts="$texts profileMessage profileTitle"
   fi
   [ "$(jq -r '.strings | keys | join(" ")' "$catalog")" = "$texts" ] \
     || fail "$COMBINATION: texts: $(jq -c '.strings | keys' "$catalog")"
   for key in $texts; do
     grep -rqE --include='*.swift' "[( ]\.$key([^A-Za-z]|\$)" "$p/App" || fail "$COMBINATION: no Swift file uses the text $key"
   done
+  ! grep -rnE --include='*.swift' 'Text\((verbatim:|")' "$p/App" || fail "$COMBINATION: a text is not in the catalog"
 }
 
 REQ_ios_template_1_5_contains_the_chosen_features_only() {

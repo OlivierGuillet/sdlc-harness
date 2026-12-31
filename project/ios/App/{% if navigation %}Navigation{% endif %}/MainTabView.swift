@@ -5,6 +5,7 @@ struct MainTabView: View {
     @SceneStorage("navigation") private var savedNavigation: Data?
     @State private var navigation: NavigationState
 
+    /// What the scene stored replaces the content of the given state when the view appears.
     init(navigation: NavigationState = NavigationState(restoring: nil)) {
         _navigation = State(initialValue: navigation)
     }
@@ -50,7 +51,7 @@ struct MainTabView: View {
                 Text(.homeGreeting)
                 NavigationLink(value: "sample") { Text(.homeDetailLink) }
             }
-            .navigationDestination(for: String.self) { HomeDetailView(name: $0) }
+            .navigationDestination(for: String.self) { _ in HomeDetailView() }
         case .favorites:
             Text(.favoritesMessage)
         case .profile:

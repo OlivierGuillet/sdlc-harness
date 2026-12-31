@@ -9,12 +9,13 @@ struct NavigationTests {
     @Test("REQ-ios-template-2.3 each destination shows its own screen")
     func showsEachDestination() async throws {
         let titles = Destination.allCases.map { String(localized: $0.title) }
-        #expect(Set(titles).count == 3)
+        #expect(Set(titles).count == titles.count)
 
         let navigation = NavigationState(restoring: nil)
         let window = try show(MainTabView(navigation: navigation))
         defer { window.isHidden = true }
-        for destination in [Destination.favorites, .profile, .home] {
+        // The first destination comes last: it is selected at the start.
+        for destination in Destination.allCases.reversed() {
             navigation.selected = destination
             #expect(await window.showsTitle(destination.title), "\(destination)")
         }
@@ -66,7 +67,7 @@ struct NavigationTests {
     func storesTheDestinationWithTheScene() async throws {
         let scene = try applicationScene()
         let tabs = try #require(scene.windows.lazy.compactMap { tabBarController(in: $0.rootViewController) }.first)
-        for destination in [Destination.favorites, .home] {
+        for destination in Destination.allCases.reversed() {
             tabs.selectedIndex = try #require(Destination.allCases.firstIndex(of: destination))
             let stored = await eventually {
                 let activity = scene.delegate?.stateRestorationActivity?(for: scene)

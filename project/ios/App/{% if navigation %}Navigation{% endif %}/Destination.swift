@@ -1,7 +1,7 @@
 import Foundation
 
 /// A tab of the application. The scene stores its raw value: keep it when you rename a case.
-enum Destination: String, CaseIterable, Codable, Identifiable {
+enum Destination: String, CaseIterable, Identifiable {
     case home, favorites, profile
 
     var id: Self { self }
