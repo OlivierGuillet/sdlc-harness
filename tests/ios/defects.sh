@@ -126,7 +126,10 @@ REQ_ios_template_1_9_compiles_a_new_file() {
   expect_accepted
   ios_test_results . > "$LOG"
   expect_named "Passed the added file is compiled"
-  [ -z "$(git status --porcelain -- '*.xcodeproj')" ] || fail "the project file changed"
+  # The project file is not among them.
+  [ "$(changed_files)" = "App/RootView.swift
+App/AddedView.swift
+AppTests/AddedViewTests.swift" ] || fail "different from the last commit: $(changed_files)"
 }
 
 # The same files as above, which "fast" accepts when nothing is pushed.

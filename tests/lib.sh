@@ -156,17 +156,17 @@ render_ios() {
 
 # For the scripts of tests/android and tests/ios, which build a generated project.
 
-# feature_answers <combination> <feature> ...: prints the answer to the question of each feature. A
-# combination is "base", without any feature, or features joined by "-".
-feature_answers() {
-  local combination="$1" feature; shift
-  for feature in "$@"; do
-    case "-$combination-" in *"-$feature-"*) echo "$feature=true" ;; *) echo "$feature=false" ;; esac
-  done
+# included <feature> [combination]: is it in the combination, $COMBINATION by default? A combination is "base",
+# without any feature, or features joined by "-".
+included() {
+  case "-${2:-$COMBINATION}-" in *"-$1-"*) return 0 ;; *) return 1 ;; esac
 }
 
-included() { # included <feature>: is it in $COMBINATION?
-  case "-$COMBINATION-" in *"-$1-"*) return 0 ;; *) return 1 ;; esac
+feature_answers() { # feature_answers <combination> <feature> ...: prints the answer to the question of each feature
+  local combination="$1" feature; shift
+  for feature in "$@"; do
+    if included "$feature" "$combination"; then echo "$feature=true"; else echo "$feature=false"; fi
+  done
 }
 
 # generate_committed <platform> <directory> [question=value ...]: generates a project from the template of the

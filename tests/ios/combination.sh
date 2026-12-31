@@ -15,6 +15,7 @@ MIN_IOS="${2:-18.0}"
 PROJECT="$TMP_ROOT/my project"
 LOG="$TMP_ROOT/full.log"
 RESULTS="$TMP_ROOT/results"
+RESULTS_ERRORS="$TMP_ROOT/results-errors.log"
 APPLICATION="$PROJECT/.build/DerivedData/Build/Products/Release-iphoneos/My App.app"
 
 expected_tests() { # prints the name of each test that a project with these features has
@@ -36,8 +37,13 @@ expected_tests() { # prints the name of each test that a project with these feat
   fi
 }
 
+expect_results() { # at least one test ran, and its result could be read
+  [ -s "$RESULTS" ] || fail_with_log "no result of a test could be read" "$RESULTS_ERRORS"
+}
+
 expect_passed() { # expect_passed <criterion>: at least one test has its ID, and all of those that have it passed
-  local results; results="$(grep -F -e " REQ-ios-template-$1 " "$RESULTS")" || fail "no test of the criterion $1 ran"
+  local results; expect_results
+  results="$(grep -F -e " REQ-ios-template-$1 " "$RESULTS")" || fail "no test of the criterion $1 ran"
   ! printf '%s\n' "$results" | grep -v '^Passed ' || fail "a test of the criterion $1 did not pass"
 }
 
@@ -69,6 +75,7 @@ REQ_ios_template_2_5_restores_the_destination() { expect_passed 2.5; }
 REQ_ios_template_2_6_stores_the_sample_entity() { expect_passed 2.6; }
 
 REQ_ios_template_2_9_runs_only_the_tests_of_its_features() {
+  expect_results
   expected_tests | LC_ALL=C sort > "$TMP_ROOT/expected"
   sed 's/^[^ ]* //' "$RESULTS" | LC_ALL=C sort > "$TMP_ROOT/found"
   diff "$TMP_ROOT/expected" "$TMP_ROOT/found" || fail "the tests that ran (>) are not the expected ones (<)"
@@ -84,7 +91,7 @@ echo "== $COMBINATION, minimum iOS $MIN_IOS"
 
 FULL_STATUS=0
 "$PROJECT/scripts/check.sh" full > "$LOG" 2>&1 || FULL_STATUS=$?
-ios_test_results "$PROJECT" > "$RESULTS" 2> /dev/null # without a result, the cases below say what is missing
+ios_test_results "$PROJECT" > "$RESULTS" 2> "$RESULTS_ERRORS"
 
 run_case REQ_ios_template_1_6_full_check_passes
 run_case REQ_ios_template_1_8_builds_without_another_tool
