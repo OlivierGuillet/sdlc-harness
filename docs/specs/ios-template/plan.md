@@ -189,7 +189,7 @@ The tests copy the script into a git repository with a space and an accent in it
 **Interfaces:**
 - Consumes: Task 4.
 - Produces: `env` prints `XCODE=<version>`, `SIMULATOR=<iOS version>` and `SWIFTLINT=<version>` and creates nothing. `CHECK_TEST_TIMEOUT` in seconds, default 300. `CHECK_PUSHED_COMMITS`, commit identifiers separated by spaces, given by the pre-push hook to `check.sh fast` on every platform.
-- The simulator is named `Harness tests`. The lock is `${TMPDIR:-/tmp}/harness-ios-check.lock`. Results are in `.build/tests.xcresult`, products in `.build/DerivedData`.
+- The simulator is named `Harness tests`. The lock is `harness-ios-check.lock` in the directory that `getconf DARWIN_USER_TEMP_DIR` gives, the same for every session of the user. Results are in `.build/tests.xcresult`, products in `.build/DerivedData`.
 
 - [ ] **Step 1: Write the failing tests**, with a fake `xcodebuild` and an `xcrun` that answers `simctl` and `xcresulttool` from JSON files of the case. The fake `lockf` uses `flock` on Linux.
 
