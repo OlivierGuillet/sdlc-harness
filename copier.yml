@@ -8,6 +8,9 @@ _subdirectory: "project/{{ platform }}"
 # tooling: the update merges their changes. A new template file goes here, or in the list of tooling
 # files of tests/template-update.test.sh.
 _exclude:
+  - "{% if _copier_operation == 'update' %}/App/{% endif %}"
+  - "{% if _copier_operation == 'update' %}/AppTests/{% endif %}"
+  - "{% if _copier_operation == 'update' %}/*.xcodeproj/{% endif %}"
   - "{% if _copier_operation == 'update' %}/app/{% endif %}"
   - "{% if _copier_operation == 'update' %}/build.gradle.kts{% endif %}"
   - "{% if _copier_operation == 'update' %}/settings.gradle.kts{% endif %}"

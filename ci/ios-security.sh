@@ -59,9 +59,13 @@ read_named_packages() {
 # missing_packages: prints the packages of $work/named.json that $work/pins.json does not hold
 missing_packages() {
   jq -nr --slurpfile pins "$work/pins.json" --slurpfile named "$work/named.json" '
-    [$named[] | select(.identity | IN($pins[].identity) | not)
-      | "\(.identity // "a package whose address cannot be read") in \(.file)" | gsub("[[:cntrl:]]+"; " ")]
-    | unique | join(", ")'
+    [$named[] | select(.identity != null and (.identity | IN($pins[].identity) | not))
+      | "\(.identity) in \(.file)" | gsub("[[:cntrl:]]+"; " ")] | unique | join(", ")'
+}
+
+# files_without_address: prints the files of $work/named.json with a package whose address could not be read
+files_without_address() {
+  jq -rs '[.[] | select(.identity == null) | .file | gsub("[[:cntrl:]]+"; " ")] | unique | join(", ")' "$work/named.json"
 }
 
 # note_packages_not_compared: names the packages for which OSV-Scanner finds nothing, whatever their version.
@@ -84,7 +88,7 @@ no version or because the database does not use this form of their address: $pac
 add() { printf '%s%s' "${1:+$1, }" "$(printf '%s' "$2" | tr '[:cntrl:]' ' ')"; }
 
 run_osv_scanner() {
-  local tool=OSV-Scanner file name found lockfiles=() unreadable=""
+  local tool=OSV-Scanner file name found lockfiles=() unreadable="" without_address
   installed "$tool" osv-scanner && exported "$tool" || return
   : > "$work/pins.json"; : > "$work/named.json"
 
@@ -115,10 +119,18 @@ run_osv_scanner() {
     return
   fi
 
+  without_address="$(files_without_address)" || without_address="unknown"
+  if [ -n "$without_address" ]; then
+    could_not_run "$tool" "these files name a package without a literal address, write one or, if the package \
+is commented out, remove it: $without_address"
+  fi
   found="$(missing_packages)" || found="unknown"
   if [ -n "$found" ]; then
     could_not_run "$tool" "no Package.resolved of the commit holds these packages of the project, commit \
 the one that Xcode or, for a local package, \"swift package resolve\" writes: $found"
+  fi
+  if [ -n "$without_address$found" ]; then
+    return
   elif [ "${#lockfiles[@]}" -eq 0 ]; then
     say "" "No Swift package."
   else

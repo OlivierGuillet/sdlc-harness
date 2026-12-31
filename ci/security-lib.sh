@@ -64,9 +64,13 @@ mask_errors() {
     | sub("\\n+$"; "")' 2>/dev/null | tail -n 40 || echo "Its errors could not be shown."
 }
 
-could_not_run() { # could_not_run <tool> <reason>
-  say "" "**$1 could not run**: $2. See the log of this step."
-  mask_errors < "$errors"
+could_not_run() { # could_not_run <tool> <reason>: the log of the run also gets what the tool wrote in $errors
+  if [ -s "$errors" ]; then
+    say "" "**$1 could not run**: $2. See the log of this step."
+    mask_errors < "$errors"
+  else
+    say "" "**$1 could not run**: $2."
+  fi
   failed=1
 }
 

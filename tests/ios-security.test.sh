@@ -23,6 +23,8 @@ REMOTE='"packages": [
   ],'
 
 MISSING="no Package.resolved of the commit holds these packages of the project"
+LOG="See the log of this step."
+UNREADABLE="these files name a package without a literal address"
 
 # setup: sets P, a committed project with one remote package, and what fake_security_tools sets
 setup() {
@@ -68,9 +70,13 @@ assert_no_package() { # assert_no_package <what the case did>
   assert_status 0 "$1"; assert_shows "No Swift package"
   [ "$(calls_of osv-scanner)" = 0 ] || fail "$1: OSV-Scanner was called: $(cat "$FAKE/log")"
 }
+assert_no_log() { # assert_no_log <what the case did>: nothing sends the reader to a log that says no more
+  case "$OUT" in *"$LOG"*) fail "$1: nothing is in the log: $OUT" ;; esac
+}
 assert_not_scanned() { # assert_not_scanned <reason> <what it names> <what the case did>
   assert_could_not_run osv-scanner "$3"; assert_shows "$1"; assert_shows "$2"
   ! grep -qF "No Swift package" "$SUMMARY" || fail "$3: passed too: $(cat "$SUMMARY")"
+  assert_no_log "$3"
   [ "$(calls_of osv-scanner)" = 0 ] || fail "$3: OSV-Scanner was called: $(cat "$FAKE/log")"
 }
 
@@ -142,6 +148,20 @@ REQ_ios_template_5_6_names_the_finding_without_the_secret() {
     assert_shows '| github.com/apple/swift-nio | 2.41.0 | GHSA-0000, CVE-1111 |'
     ! grep -qF "$SECRET" "$SUMMARY" || fail "$round: the secret is in the summary"
     case "$OUT" in *"$SECRET"*) fail "$round: the secret is in the output" ;; esac
+  done
+}
+
+REQ_ios_template_5_6_names_the_log_only_when_it_says_more() {
+  setup
+  local tool
+  for tool in $TOOLS; do
+    tool_reports "$tool" 3 ''; check; assert_could_not_run "$tool" "a crash without a word"; assert_no_log "$tool"
+    echo "a reason" > "$FAKE/$tool.err"; check; assert_could_not_run "$tool" "a crash"; assert_shows "$LOG"
+    case "$OUT" in *"$LOG"$'\n'"a reason"*) ;; *) fail "$tool: no reason in the log: $OUT" ;; esac
+    rm "$FAKE/$tool.err"; clean "$tool"
+    mv "$FAKE/bin/$tool" "$FAKE/$tool.away"; PATH="$FAKE/bin:/usr/bin:/bin:/usr/sbin:/sbin" check
+    assert_could_not_run "$tool" "a missing tool"; assert_no_log "$tool, missing"
+    mv "$FAKE/$tool.away" "$FAKE/bin/$tool"
   done
 }
 
@@ -246,10 +266,16 @@ REQ_ios_template_5_7_refuses_packages_without_versions() {
   check; assert_not_scanned "$MISSING" "swift-nio in $kit" "other line ends"
   # What the script cannot follow is never taken for a project without a package.
   for text in '.package(url: server + "swift-nio.git", from: "2.0.0"),' '.package(url: "", from: "2.0.0"),' \
-    '.package(name: "a", other: 1, url: "https://github.com/apple/swift-nio.git"),'; do
+    '.package(name: "a", other: 1, url: "https://github.com/apple/swift-nio.git"),' \
+    '/* .package(url: server + "swift-nio.git", from: "2.0.0"), */'; do
     write_manifest "$kit" "$text"; commit_all "$P" manifest
-    check; assert_not_scanned "$MISSING" "a package whose address cannot be read in $kit" "$text"
+    check; assert_not_scanned "$UNREADABLE" "$kit" "$text"
+    # No Package.resolved would help.
+    case "$OUT" in *"$MISSING"*) fail "$text: asks for a Package.resolved: $OUT" ;; esac
   done
+  write_xcproj "$REMOTE"; commit_all "$P" "two reasons"
+  check; assert_not_scanned "$MISSING" "writes: swift-nio in $XCPROJ" "two reasons"; assert_shows "$UNREADABLE"; assert_shows ": $kit"
+  write_xcproj
   write_manifest "$kit" ""
   write_manifest "Packages/Kit été/Package@swift-6.2.swift" '.package(id: "mona.LinkedList", from: "1.0.0"),'
   commit_all "$P" "a manifest for a version of Swift"
@@ -311,6 +337,7 @@ run_case REQ_ios_template_5_3_runs_the_four_tools
 run_case REQ_ios_template_5_4_runs_the_other_tools_after_a_failure
 run_case REQ_ios_template_5_5_accepts_the_declared_exceptions
 run_case REQ_ios_template_5_6_names_the_finding_without_the_secret
+run_case REQ_ios_template_5_6_names_the_log_only_when_it_says_more
 run_case REQ_ios_template_5_7_checks_every_resolved_package
 run_case REQ_ios_template_5_7_names_the_packages_that_cannot_be_compared
 run_case REQ_ios_template_5_7_refuses_a_resolved_file_that_cannot_be_read

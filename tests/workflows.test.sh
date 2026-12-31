@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests for the GitHub workflows: the one that generated projects share, the one of this repository, and
-# the rules that all follow.
+# Tests for the GitHub workflows: those that generated projects share, one per platform, the one of this
+# repository, and the rules that all follow.
 . "$(dirname "$0")/lib.sh"
 SHARED="$REPO/.github/workflows/android-ci.yml"
+IOS="$REPO/.github/workflows/ios-quality.yml"
 OWN="$REPO/.github/workflows/ci.yml"
 WORKFLOW="$SHARED" # the one that expect_steps and run_steps read
 
@@ -25,8 +26,94 @@ run_steps() {
   done < "$TMP_ROOT/steps"
 }
 
-workflows() { # prints the path of every workflow of this repository and of the template
-  find "$REPO/.github/workflows" "$REPO/project/android/.github/workflows" -type f
+# What the shared workflows of both platforms do in the same way. These functions read $WORKFLOW.
+
+expect_project_of_the_caller_or_of_an_artifact() {
+  expect_yaml "$WORKFLOW" '.["true"] | keys' '["workflow_call"]'
+  expect_yaml "$WORKFLOW" '.["true"].workflow_call | [keys, (.inputs | map_values([.type, .required]))]' \
+    '[["inputs"],{"artifact":["string",false]}]'
+  # The security checks read the full history.
+  expect_steps 'using("actions/checkout")[0] | [.if, .with.path, .with["fetch-depth"], .with.repository, .with.ref]' \
+    '["${{ !inputs.artifact }}","project",0,null,null]'
+  expect_steps 'using("actions/download-artifact")[] | [.if, .with.name, .with.path]' \
+    '["${{ inputs.artifact }}","${{ inputs.artifact }}","${{ runner.temp }}/artifact"]'
+  expect_steps 'running("project.tar") | map(.if)' '["${{ inputs.artifact }}"]'
+}
+
+expect_unpacked_project() {
+  isolate_git
+  local workspace origin; workspace="$(new_project)"; origin="$(new_project)"
+  export RUNNER_TEMP="$TMP_ROOT/runner temp"
+  git_repo "$origin"
+  fake_check "$origin"
+  commit_all "$origin" "Add the check"
+  mkdir -p "$RUNNER_TEMP/artifact"
+  tar -cf "$RUNNER_TEMP/artifact/project.tar" -C "$origin" .
+  run_steps 'running("project.tar")' "$workspace" || fail "the step failed"
+  [ -x "$workspace/project/scripts/check.sh" ] || fail "the check script is not executable"
+  [ "$(git -C "$workspace/project" log --format=%s)" = "Add the check
+init" ] || fail "git cannot read the history"
+  [ -z "$(git -C "$workspace/project" status --porcelain)" ] || fail "the project has changed"
+}
+
+expect_security_script_of_the_same_commit() { # expect_security_script_of_the_same_commit <name of the script>
+  local workspace script security="$1"; workspace="$(new_project)"
+  expect_steps 'using("actions/checkout") | length' 2
+  expect_steps 'using("actions/checkout")[1] | [.if, .with.repository, .with.ref, .with.path]' \
+    '[null,"${{ job.workflow_repository }}","${{ job.workflow_sha }}","harness"]'
+
+  export RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path" CALLS="$workspace/calls"
+  mkdir -p "$workspace/project" "$workspace/harness/ci" "$RUNNER_TEMP"
+  for script in install-security-tools "$security"; do
+    [ -x "$REPO/ci/$script.sh" ] || fail "this repository has no ci/$script.sh"
+    # shellcheck disable=SC2016
+    printf '#!/usr/bin/env bash\necho "%s|$#|$1" >> "$CALLS"\n' "$script" > "$workspace/harness/ci/$script.sh"
+    chmod +x "$workspace/harness/ci/$script.sh"
+  done
+  run_steps 'running("harness/ci/") | map(select(.run | contains("security")))' "$workspace" || fail "a step failed"
+  [ "$(cat "$CALLS")" = "install-security-tools|1|$RUNNER_TEMP/security-tools
+$security|1|project" ] || fail "calls: $(cat "$CALLS")"
+  [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "path: $(cat "$GITHUB_PATH")"
+}
+
+expect_installed_tools_on_the_path() { # even when one could not be installed
+  local workspace; workspace="$(new_project)"
+  export RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path"
+  mkdir -p "$workspace/harness/ci" "$RUNNER_TEMP"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$workspace/harness/ci/install-security-tools.sh"
+  chmod +x "$workspace/harness/ci/install-security-tools.sh"
+  if run_steps 'running("install-security-tools.sh")' "$workspace"; then fail "the failure is hidden"; fi
+  [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "the tools are not on the path"
+}
+
+expect_no_secret_and_read_access() {
+  expect_yaml "$WORKFLOW" .permissions '{"contents":"read"}'
+  expect_yaml "$WORKFLOW" '[.jobs[] | .permissions | values]' '[]'
+  if grep -nE 'secrets\b' "$WORKFLOW"; then fail "the workflow uses a secret"; fi
+  expect_steps 'using("actions/checkout") | map(.with["persist-credentials"])' '[false,false]'
+}
+
+expect_no_text_of_the_caller() {
+  # An expression inside a script would run what the caller, or the name of a branch, puts there.
+  expect_steps 'steps | map(.run // "" | select(contains("${{")))' '[]'
+}
+
+expect_no_concurrency() {
+  # The group of the caller, used again here, would cancel the run itself.
+  expect_yaml "$WORKFLOW" '[., .jobs[] | select(has("concurrency"))]' '[]'
+}
+
+expect_linux_runners() { # expect_linux_runners <workflow> ...
+  local file runners runner count=0
+  for file in "$@"; do
+    runners="$(yaml "$file" '.jobs[] | select(has("uses") | not) | .["runs-on"]')" || fail "cannot read $(basename "$file")"
+    while IFS= read -r runner; do
+      [ -n "$runner" ] || continue
+      count=$((count + 1))
+      case "$runner" in '"ubuntu-'*) ;; *) fail "$(basename "$file") runs on $runner" ;; esac
+    done <<< "$runners"
+  done
+  [ "$count" -gt 0 ] || fail "no runner found"
 }
 
 REQ_android_template_5_2_runs_the_full_check_on_linux() {
@@ -105,31 +192,11 @@ REQ_android_template_5_2_runs_the_steps_in_order() {
 }
 
 REQ_android_template_5_2_checks_the_calling_project_or_the_one_of_an_artifact() {
-  expect_yaml "$SHARED" '.["true"] | keys' '["workflow_call"]'
-  expect_yaml "$SHARED" '.["true"].workflow_call | [keys, (.inputs | map_values([.type, .required]))]' \
-    '[["inputs"],{"artifact":["string",false]}]'
-  # The security checks read the full history.
-  expect_steps 'using("actions/checkout")[0] | [.if, .with.path, .with["fetch-depth"], .with.repository, .with.ref]' \
-    '["${{ !inputs.artifact }}","project",0,null,null]'
-  expect_steps 'using("actions/download-artifact")[] | [.if, .with.name, .with.path]' \
-    '["${{ inputs.artifact }}","${{ inputs.artifact }}","${{ runner.temp }}/artifact"]'
-  expect_steps 'running("project.tar") | map(.if)' '["${{ inputs.artifact }}"]'
+  expect_project_of_the_caller_or_of_an_artifact
 }
 
 REQ_android_template_5_2_unpacks_the_project_of_an_artifact() {
-  isolate_git
-  local workspace origin; workspace="$(new_project)"; origin="$(new_project)"
-  export RUNNER_TEMP="$TMP_ROOT/runner temp"
-  git_repo "$origin"
-  fake_check "$origin"
-  commit_all "$origin" "Add the check"
-  mkdir -p "$RUNNER_TEMP/artifact"
-  tar -cf "$RUNNER_TEMP/artifact/project.tar" -C "$origin" .
-  run_steps 'running("project.tar")' "$workspace" || fail "the step failed"
-  [ -x "$workspace/project/scripts/check.sh" ] || fail "the check script is not executable"
-  [ "$(git -C "$workspace/project" log --format=%s)" = "Add the check
-init" ] || fail "git cannot read the history"
-  [ -z "$(git -C "$workspace/project" status --porcelain)" ] || fail "the project has changed"
+  expect_unpacked_project
 }
 
 REQ_android_template_5_2_keys_the_gradle_cache_on_the_version_catalog() {
@@ -146,25 +213,9 @@ REQ_android_template_5_2_keys_the_gradle_cache_on_the_version_catalog() {
 }
 
 REQ_android_template_5_3_runs_the_security_script_of_the_same_commit() {
-  local workspace script; workspace="$(new_project)"
-  expect_steps 'using("actions/checkout") | length' 2
-  expect_steps 'using("actions/checkout")[1] | [.if, .with.repository, .with.ref, .with.path]' \
-    '[null,"${{ job.workflow_repository }}","${{ job.workflow_sha }}","harness"]'
+  expect_security_script_of_the_same_commit android-security
   # The template would count in the key of the Gradle cache of every project.
   expect_steps 'using("actions/checkout")[1].with["sparse-checkout"]' '"ci"'
-
-  export RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path" CALLS="$workspace/calls"
-  mkdir -p "$workspace/project" "$workspace/harness/ci" "$RUNNER_TEMP"
-  for script in install-security-tools android-security; do
-    [ -x "$REPO/ci/$script.sh" ] || fail "this repository has no ci/$script.sh"
-    # shellcheck disable=SC2016
-    printf '#!/usr/bin/env bash\necho "%s|$#|$1" >> "$CALLS"\n' "$script" > "$workspace/harness/ci/$script.sh"
-    chmod +x "$workspace/harness/ci/$script.sh"
-  done
-  run_steps 'running("harness/ci/") | map(select(.run | contains("security")))' "$workspace" || fail "a step failed"
-  [ "$(cat "$CALLS")" = "install-security-tools|1|$RUNNER_TEMP/security-tools
-android-security|1|project" ] || fail "calls: $(cat "$CALLS")"
-  [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "path: $(cat "$GITHUB_PATH")"
 }
 
 REQ_android_template_5_5_checks_security_after_a_failed_check() {
@@ -175,13 +226,7 @@ REQ_android_template_5_5_checks_security_after_a_failed_check() {
 }
 
 REQ_android_template_5_5_uses_the_installed_tools_when_one_cannot_be_installed() {
-  local workspace; workspace="$(new_project)"
-  export RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path"
-  mkdir -p "$workspace/harness/ci" "$RUNNER_TEMP"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$workspace/harness/ci/install-security-tools.sh"
-  chmod +x "$workspace/harness/ci/install-security-tools.sh"
-  if run_steps 'running("install-security-tools.sh")' "$workspace"; then fail "the failure is hidden"; fi
-  [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "the tools are not on the path"
+  expect_installed_tools_on_the_path
 }
 
 REQ_android_template_5_6_keeps_only_the_reports_of_the_check() {
@@ -206,33 +251,111 @@ REQ_android_template_5_9_pins_every_action() {
 }
 
 REQ_android_template_5_10_needs_no_secret_and_reads_only() {
-  expect_yaml "$SHARED" .permissions '{"contents":"read"}'
-  expect_yaml "$SHARED" '[.jobs[] | .permissions | values]' '[]'
-  if grep -nE 'secrets\b' "$SHARED"; then fail "the workflow uses a secret"; fi
-  expect_steps 'using("actions/checkout") | map(.with["persist-credentials"])' '[false,false]'
+  expect_no_secret_and_read_access
 }
 
 REQ_android_template_5_10_runs_no_text_of_the_caller() {
-  # An expression inside a script would run what the caller, or the name of a branch, puts there.
-  expect_steps 'steps | map(.run // "" | select(contains("${{")))' '[]'
+  expect_no_text_of_the_caller
 }
 
 REQ_android_template_5_11_leaves_the_concurrency_to_the_caller() {
-  # The group of the caller, used again here, would cancel the run itself.
-  expect_yaml "$SHARED" '[., .jobs[] | select(has("concurrency"))]' '[]'
+  expect_no_concurrency
 }
 
 REQ_android_template_5_12_uses_linux_runners_only() {
-  local file runners runner count=0
-  while IFS= read -r file; do
-    runners="$(yaml "$file" '.jobs[] | select(has("uses") | not) | .["runs-on"]')" || fail "cannot read $(basename "$file")"
-    while IFS= read -r runner; do
-      [ -n "$runner" ] || continue
-      count=$((count + 1))
-      case "$runner" in '"ubuntu-'*) ;; *) fail "$(basename "$file") runs on $runner" ;; esac
-    done <<< "$runners"
-  done < <(workflows)
-  [ "$count" -gt 0 ] || fail "no runner found"
+  # Not the CI of this repository: iOS projects are built on macOS there, where these runners are free.
+  local files=() file
+  while IFS= read -r file; do files+=("$file"); done < <(
+    find "$REPO/.github/workflows" "$REPO/project/android/.github/workflows" -type f ! -path "$OWN")
+  expect_linux_runners "${files[@]}"
+}
+
+# The shared workflow of iOS projects.
+
+REQ_ios_template_5_2_runs_the_lint_on_linux() {
+  local WORKFLOW="$IOS" workspace; workspace="$(new_project)"
+  expect_yaml "$IOS" '.jobs | map_values([.name, .["runs-on"], .["timeout-minutes"]])' '{"check":["Check","ubuntu-24.04",15]}'
+  fake_check "$workspace/project"
+  export CHECK_LOG="$workspace/check.log"
+  run_steps 'steps | map(select(.name == "Check the lint"))' "$workspace" || fail "the check failed"
+  [ "$(cat "$CHECK_LOG")" = "lint||$workspace/project" ] || fail "calls: $(cat "$CHECK_LOG")"
+  # The project decides whether a problem fails the check.
+  if CHECK_EXIT=3 run_steps 'steps | map(select(.name == "Check the lint"))' "$workspace"; then fail "a failed check is hidden"; fi
+}
+
+REQ_ios_template_5_2_runs_the_steps_in_order() {
+  local WORKFLOW="$IOS"
+  expect_steps 'steps | map(.name)' "$(jq -nc '["Check out the project", "Download the project", "Unpack the project",
+    "Check out the harness", "Check the lint", "Install the security tools", "Check the security", "Say what was not checked"]')"
+}
+
+REQ_ios_template_5_2_checks_the_calling_project_or_the_one_of_an_artifact() {
+  local WORKFLOW="$IOS"; expect_project_of_the_caller_or_of_an_artifact
+}
+
+REQ_ios_template_5_2_unpacks_the_project_of_an_artifact() {
+  local WORKFLOW="$IOS"; expect_unpacked_project
+}
+
+REQ_ios_template_5_3_runs_the_security_script_of_the_same_commit() {
+  local WORKFLOW="$IOS"; expect_security_script_of_the_same_commit ios-security
+  expect_steps 'using("actions/checkout")[1].with["sparse-checkout"]' '"ci"'
+  expect_steps 'steps | map(select(.name == "Check the security") | .run)' '["harness/ci/ios-security.sh project"]'
+}
+
+REQ_ios_template_5_4_checks_security_after_a_failed_lint() {
+  local WORKFLOW="$IOS"
+  expect_steps 'running("install-security-tools.sh")[].if' '"${{ !cancelled() }}"'
+  expect_steps 'running("ios-security.sh")[].if' '"${{ !cancelled() }}"'
+  # A failed step still fails the run.
+  expect_steps '[.jobs[], steps[] | select(has("continue-on-error"))]' '[]'
+}
+
+REQ_ios_template_5_4_uses_the_installed_tools_when_one_cannot_be_installed() {
+  local WORKFLOW="$IOS"; expect_installed_tools_on_the_path
+}
+
+REQ_ios_template_5_10_pins_the_actions_of_the_android_workflow() {
+  # With the comment that gives the version.
+  actions() { sed -n 's/^ *\(- \)\{0,1\}uses: *//p' "$1" | LC_ALL=C sort -u; }
+  local action
+  [ -n "$(actions "$IOS")" ] || fail "no action found"
+  while IFS= read -r action; do
+    printf '%s\n' "$action" | grep -qE '^[^@]+@[0-9a-f]{40} # v[0-9.]+$' || fail "not pinned: $action"
+    actions "$SHARED" | grep -qxF -e "$action" || fail "not the same as in android-ci.yml: $action"
+  done < <(actions "$IOS")
+}
+
+REQ_ios_template_5_11_needs_no_secret_and_reads_only() {
+  local WORKFLOW="$IOS"; expect_no_secret_and_read_access
+}
+
+REQ_ios_template_5_11_runs_no_text_of_the_caller() {
+  local WORKFLOW="$IOS"; expect_no_text_of_the_caller
+}
+
+REQ_ios_template_5_12_leaves_the_concurrency_to_the_caller() {
+  local WORKFLOW="$IOS"; expect_no_concurrency
+}
+
+REQ_ios_template_5_13_uses_linux_runners_only() {
+  local files=("$IOS") file
+  expect_linux_runners "$IOS" # the other files may only call it
+  while IFS= read -r file; do files+=("$file"); done < <(find "$REPO"/project/*/.github/workflows -type f)
+  [ "${#files[@]}" -ge 3 ] || fail "not a workflow per platform: ${files[*]}"
+  expect_linux_runners "${files[@]}"
+}
+
+REQ_ios_template_5_14_says_what_was_not_checked() {
+  local WORKFLOW="$IOS" step='steps | map(select(.name == "Say what was not checked"))' workspace text
+  workspace="$(new_project)"
+  expect_steps "$step | map(.if)" '["${{ always() }}"]'
+  export GITHUB_STEP_SUMMARY="$workspace/the summary"
+  echo before > "$GITHUB_STEP_SUMMARY"
+  run_steps "$step" "$workspace" || fail "the step failed"
+  for text in before 'neither built nor tested' '`scripts/check.sh fast`'; do
+    grep -qF -e "$text" "$GITHUB_STEP_SUMMARY" || fail "no '$text' in the summary: $(cat "$GITHUB_STEP_SUMMARY")"
+  done
 }
 
 # The CI of this repository.
@@ -265,6 +388,12 @@ REQ_android_template_9_1_runs_the_tests_on_pull_requests() {
   [ "$(tr '\n' ' ' < "$CALLS")" = "a.test.sh b.test.sh c.test.sh " ] || fail "calls: $(cat "$CALLS")"
   fake_script "$workspace/tests/b.test.sh" 0
   run_steps "$RUN_THE_TESTS" "$workspace" || fail "the step fails, and every test passes"
+}
+
+# A test updates a project from the last version of the template before iOS. A checkout has one commit by default.
+REQ_ios_template_1_10_gives_the_history_to_the_tests() {
+  local WORKFLOW="$OWN"
+  expect_yaml "$OWN" '.jobs.tests.steps | map(select(.uses // "" | startswith("actions/checkout@")) | .with["fetch-depth"])' '[0]'
 }
 
 REQ_android_template_9_1_installs_the_tools_of_the_tests() {
@@ -585,6 +714,20 @@ run_case REQ_android_template_5_11_leaves_the_concurrency_to_the_caller
 run_case REQ_android_template_5_12_uses_linux_runners_only
 run_case REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle
 run_case REQ_android_template_5_13_asks_the_mirror_for_robolectric_only
+run_case REQ_ios_template_5_2_runs_the_lint_on_linux
+run_case REQ_ios_template_5_2_runs_the_steps_in_order
+run_case REQ_ios_template_5_2_checks_the_calling_project_or_the_one_of_an_artifact
+run_case REQ_ios_template_5_2_unpacks_the_project_of_an_artifact
+run_case REQ_ios_template_5_3_runs_the_security_script_of_the_same_commit
+run_case REQ_ios_template_5_4_checks_security_after_a_failed_lint
+run_case REQ_ios_template_5_4_uses_the_installed_tools_when_one_cannot_be_installed
+run_case REQ_ios_template_5_10_pins_the_actions_of_the_android_workflow
+run_case REQ_ios_template_5_11_needs_no_secret_and_reads_only
+run_case REQ_ios_template_5_11_runs_no_text_of_the_caller
+run_case REQ_ios_template_5_12_leaves_the_concurrency_to_the_caller
+run_case REQ_ios_template_5_13_uses_linux_runners_only
+run_case REQ_ios_template_5_14_says_what_was_not_checked
+run_case REQ_ios_template_1_10_gives_the_history_to_the_tests
 run_case REQ_android_template_9_1_runs_the_tests_on_pull_requests
 run_case REQ_android_template_9_1_installs_the_tools_of_the_tests
 run_case REQ_android_template_9_1_a_missing_tool_fails_the_tests_in_ci

@@ -58,8 +58,16 @@ exception, with its reason, to the file of the tool:
 ## Swift packages
 
 The project has none. When you add one in Xcode, commit the `Package.resolved` that Xcode writes: the CI looks for
-vulnerabilities in it and fails without it. Choose a version rule such as "Up to Next Major Version": Dependabot
-updates `Package.resolved`, but not an exact version written in the project.
+vulnerabilities in it. Choose a version rule such as "Up to Next Major Version": Dependabot updates
+`Package.resolved`, but not an exact version written in the project.
+
+The CI fails when a remote package that the project names, in Xcode or in a `Package.swift`, is in no committed
+`Package.resolved`:
+
+- Xcode leaves out the packages of a local package that the application does not use, such as test libraries. That
+  local package needs a `Package.resolved` of its own: run `swift package resolve` in its folder and commit the file.
+- A package whose address is not a literal text, for example a variable of `Package.swift`, cannot be checked. Write
+  the address itself.
 
 ## Template updates
 

@@ -593,6 +593,43 @@ REQ_ios_template_2_8_supports_iphone_and_ipad() {
   expect_xcode "$p" '[.. | objects | .TARGETED_DEVICE_FAMILY // empty]' '["1,2"]'
 }
 
+REQ_ios_template_5_1_calls_the_shared_workflow() {
+  local p ci; p="$(new_project)"; ci="$p/.github/workflows/ci.yml"
+  render_ios "$p" || fail "copier exited $?"
+  expect_yaml "$ci" '.["true"]' '{"pull_request":{"branches":["main"]},"push":{"branches":["main"]}}'
+  expect_yaml "$ci" '[.jobs[]]' \
+    '[{"uses":"OlivierGuillet/sdlc-harness/.github/workflows/ios-quality.yml@v1"}]'
+}
+
+REQ_ios_template_5_11_requests_read_access_only() {
+  local p ci; p="$(new_project)"; ci="$p/.github/workflows/ci.yml"
+  render_ios "$p" || fail "copier exited $?"
+  expect_yaml "$ci" .permissions '{"contents":"read"}'
+  expect_yaml "$ci" '[.jobs[] | .. | objects | select(has("permissions") or has("secrets"))]' '[]'
+}
+
+REQ_ios_template_5_12_cancels_the_previous_run_of_a_pull_request() {
+  local p; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  # The same group as an Android project: on main, each commit has its own, and no run is cancelled.
+  expect_yaml "$p/.github/workflows/ci.yml" .concurrency \
+    '{"group":"ci-${{ github.event.pull_request.number || github.sha }}","cancel-in-progress":true}'
+  expect_yaml "$REPO/project/android/.github/workflows/ci.yml" .concurrency \
+    "$(yaml "$p/.github/workflows/ci.yml" .concurrency)"
+}
+
+REQ_ios_template_6_1_updates_packages_and_actions_weekly() {
+  local p dependabot name; p="$(new_project)"; dependabot="$p/.github/dependabot.yml"
+  render_ios "$p" || fail "copier exited $?"
+  expect_yaml "$dependabot" .version 2
+  expect_yaml "$dependabot" \
+    '[.updates[] | [.["package-ecosystem"], .directory, .schedule.interval, .["open-pull-requests-limit"]]]' \
+    '[["swift","/","weekly",5],["github-actions","/","weekly",5]]'
+  expect_yaml "$dependabot" '[.updates[] | .ignore // []]' '[[],[{"dependency-name":"OlivierGuillet/sdlc-harness*"}]]'
+  name=OlivierGuillet/sdlc-harness/.github/workflows/ios-quality.yml
+  [ "$(ignored_versions "$dependabot" github-actions "$name")" = all ] || fail "the shared workflow is not ignored"
+}
+
 REQ_ios_template_5_9_has_one_exception_file_per_security_tool() {
   local p file; p="$(new_project)"
   render_ios "$p" || fail "copier exited $?"
@@ -636,5 +673,9 @@ run_case REQ_ios_template_1_9_uses_synchronized_folders
 run_case REQ_ios_template_1_10_leaves_android_projects_alone
 run_case REQ_ios_template_2_7_uses_swift_6_and_no_package
 run_case REQ_ios_template_2_8_supports_iphone_and_ipad
+run_case REQ_ios_template_5_1_calls_the_shared_workflow
+run_case REQ_ios_template_5_11_requests_read_access_only
+run_case REQ_ios_template_5_12_cancels_the_previous_run_of_a_pull_request
+run_case REQ_ios_template_6_1_updates_packages_and_actions_weekly
 run_case REQ_ios_template_5_9_has_one_exception_file_per_security_tool
 finish
