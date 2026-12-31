@@ -65,6 +65,8 @@ vulnerabilities in it. Choose a version rule such as "Up to Next Major Version":
 `Package.resolved`, but not an exact version written in the project. GitHub neither builds nor tests its pull
 requests: check out the branch and run `scripts/check.sh fast` before you merge one.
 
+`scripts/check.sh` neither fails on the compiler warnings of a local package nor runs its tests.
+
 The CI fails when a remote package that the project names, in Xcode or in a `Package.swift`, is in no committed
 `Package.resolved`:
 

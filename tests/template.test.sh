@@ -567,6 +567,15 @@ REQ_ios_template_1_7_holds_no_path_nor_team() {
   ! grep -rqF DEVELOPMENT_TEAM "$p" || fail "a file names a development team"
 }
 
+REQ_ios_template_1_7_ignores_signing_files_and_archives() {
+  local p file; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  isolate_git; git init -q "$p"
+  for file in AuthKey_1.p8 certificate.p12 App.mobileprovision "My App.ipa" "My App.xcarchive/Info.plist"; do
+    git -C "$p" check-ignore -q "keys/$file" || fail "git does not ignore $file"
+  done
+}
+
 # The files of such a folder join its target without being listed.
 REQ_ios_template_1_9_uses_synchronized_folders() {
   local p; p="$(new_project)"
@@ -680,6 +689,7 @@ run_case REQ_ios_template_1_3_refuses_a_minimum_version_out_of_range
 run_case REQ_ios_template_1_4_uses_the_name_and_the_identifier
 run_case REQ_ios_template_1_5_contains_the_chosen_features_only
 run_case REQ_ios_template_1_7_holds_no_path_nor_team
+run_case REQ_ios_template_1_7_ignores_signing_files_and_archives
 run_case REQ_ios_template_1_9_uses_synchronized_folders
 run_case REQ_ios_template_1_10_leaves_android_projects_alone
 run_case REQ_ios_template_2_7_uses_swift_6_and_no_package
