@@ -465,6 +465,15 @@ REQ_ios_template_1_1_asks_the_questions_of_the_platform() {
     || fail "answers for iOS: $(answered "$p")"
 }
 
+REQ_ios_template_1_2_asks_the_five_questions() {
+  local p answers='[.project_name, .bundle_id, .min_ios, .navigation, .swiftdata]'; p="$(new_project)"
+  render_ios "$p" "project_name=Other App" bundle_id=com.example.other min_ios=26.1 navigation=true swiftdata=true ||
+    fail "copier exited $?"
+  expect_yaml "$p/.copier-answers.yml" "$answers" '["Other App","com.example.other","26.1",true,true]'
+  p="$(new_project)"; render_ios "$p" || fail "copier exited $?"
+  expect_yaml "$p/.copier-answers.yml" "$answers" '["My App","com.example.myapp","18.0",false,false]'
+}
+
 REQ_ios_template_1_3_refuses_an_invalid_bundle_identifier() {
   local id p
   for id in myapp com..x com.example. com.1app com.my_app com.app- 'com.ex ample'; do
@@ -665,6 +674,7 @@ run_case REQ_android_template_6_1_updates_gradle_and_actions_weekly
 run_case REQ_android_template_6_1_ignores_what_the_template_updates
 run_case REQ_android_template_6_2_groups_kotlin_ksp_and_compose
 run_case REQ_ios_template_1_1_asks_the_questions_of_the_platform
+run_case REQ_ios_template_1_2_asks_the_five_questions
 run_case REQ_ios_template_1_3_refuses_an_invalid_bundle_identifier
 run_case REQ_ios_template_1_3_refuses_a_minimum_version_out_of_range
 run_case REQ_ios_template_1_4_uses_the_name_and_the_identifier
