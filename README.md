@@ -6,10 +6,10 @@ Personal SDLC harness for Claude Code, shipped as a plugin marketplace plus dotf
 - **Execution** with superpowers: TDD, subagent-driven development, code review, verification.
 - **Guardrails** with the `harness-sdlc` plugin: EARS and ADR skills, plus hooks that enforce them in opted-in projects. When a project has an executable `scripts/check.sh`, hooks also run its formatter, lint and tests.
 
-To [add it to a project](#add-the-harness-to-a-project), you need nothing else. For Android only, this repository also offers two optional parts:
+To [add it to a project](#add-the-harness-to-a-project), you need nothing else. For Android and iOS, this repository also offers two optional parts:
 
-- **A project template**: one command [creates an Android project](#create-an-android-project) with its checks, its CI and the harness in place.
-- **A shared CI workflow**, which the created projects [call from GitHub Actions](#the-shared-android-workflow).
+- **A project template**: one command creates an [Android](#create-an-android-project) or an [iOS](#create-an-ios-project) project with its checks, its CI and the harness in place.
+- **Shared CI workflows**, which the created projects call from GitHub Actions: one for [Android](#the-shared-android-workflow), one for [iOS](#the-shared-ios-workflow).
 
 ```
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
@@ -24,12 +24,14 @@ dotfiles/install.sh                 links both files into ~/.claude
 templates/                          per-project settings (iOS, Android, web), setup scripts, project CLAUDE.md
   templates/ios-setup.sh, templates/android-setup.sh, templates/web-setup.sh
   templates/githooks/pre-push       git hook that the setup scripts install in projects
-new-project.sh                      creates an Android project from the template
-copier.yml, project/android/        the Android template: its questions and its files
+new-project.sh                      creates an Android or iOS project from the template
+copier.yml                          the questions of the template
+project/android/, project/ios/      the files of the template, for each platform
 .github/workflows/android-ci.yml    the CI workflow that the Android projects share
+.github/workflows/ios-quality.yml   the one that the iOS projects share
 .github/workflows/ci.yml            the CI of this repository
-ci/                                 the security checks that the shared workflow runs
-tests/                              bash tests; those in tests/android/ build generated projects
+ci/                                 the security checks that the shared workflows run
+tests/                              bash tests; those in tests/android/ and tests/ios/ build generated projects
 ```
 
 ## Install on a fresh machine
@@ -104,13 +106,13 @@ Remove `.harness` to turn the guardrails off for a project. Skills stay availabl
 
 ## The check script
 
-A project can provide one entry point for its formatter, lint and tests: an executable file `scripts/check.sh` at its root. The project owns it, and the setup scripts do not install one. A project made from the [Android template](#create-an-android-project) already has one. Any project can write its own, in any language, as long as it follows this contract:
+A project can provide one entry point for its formatter, lint and tests: an executable file `scripts/check.sh` at its root. The project owns it, and the setup scripts do not install one. A project made from the template, for [Android](#create-an-android-project) or [iOS](#create-an-ios-project), already has one. Any project can write its own, in any language, as long as it follows this contract:
 
 | Call | Does | Exit status |
 |---|---|---|
 | `scripts/check.sh format [file…]` | reformats the given files in place, ignoring those it does not handle; without a file, the whole checkout | 0, or non-zero when a file cannot be formatted |
 | `scripts/check.sh fast` | lint and unit tests | 0 when everything passes |
-| `scripts/check.sh full` | everything; CI only, the harness never calls it | 0 when everything passes |
+| `scripts/check.sh full` | everything; for a CI or by hand, the harness never calls it | 0 when everything passes |
 
 **Warning:** a project that already has an executable `scripts/check.sh` with another meaning will see it called with `format` after each edit and with `fast` at the end of each turn. Rename that script, or make it follow the contract, before you add or update the harness.
 
@@ -139,7 +141,7 @@ The setup scripts install `templates/githooks/pre-push` in the project as `.gith
   - Remove the secret from the commits, and revoke it if it was already pushed elsewhere.
   - Declare a false positive in `.gitleaks.toml`, at the root of the repository. Keep `useDefault = true` under `[extend]` there: without it, the default rules do not run.
   - gitleaks does not see a change made only in a merge of three or more branches or, with a git older than 2.35, in any merge commit. When a merge had a conflict in the file, the path it gives starts with `b/`.
-- Then it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits.
+- Then it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits. The script receives these commits, separated by spaces, in the variable `CHECK_PUSHED_COMMITS`, and may ignore it. The one of the iOS template refuses the push when the checkout is [not exactly the pushed commit](#what-runs-where).
 - `git push --no-verify` bypasses the whole hook once. Claude uses it only when you ask for that bypass explicitly.
 
 Git runs the hook only when `core.hooksPath` is `.githooks`, a setting that is not cloned with the repository. The setup script sets it in the clone where you run it. On every fresh clone, run:
@@ -151,6 +153,8 @@ git config core.hooksPath .githooks
 That command turns off the hooks the clone already uses: those of another `core.hooksPath`, or active hooks in the repository's `hooks` directory, such as git-lfs. To keep them, call `.githooks/pre-push` from their `pre-push` instead.
 
 In a `.harness` project, the SessionStart hook reminds you when this is missing, and says which other hooks are in use.
+
+The hook does not update itself. To give an existing project its latest version, pull the clone of the harness and run the setup script of the project again.
 
 The setup scripts never replace hooks that the project already uses:
 
@@ -191,6 +195,8 @@ Then always start Claude Code from the directory that contains `.harness`. Start
 - **Where it runs:** only in a directory that contains `.harness`.
 
 ### iOS
+
+This recipe is for a project that already exists. For a new application, [create the project](#create-an-ios-project) instead: it already holds the harness.
 
 ```bash
 ~/sdlc-harness/templates/ios-setup.sh /path/to/project
@@ -301,7 +307,7 @@ cd ~/sdlc-harness
 | `--min-sdk <number>` | minimum SDK, from 24 to 37. 24 by default |
 | `--min-ios <version>` | for an iOS project only |
 | `--repo <name>` | name of the GitHub repository, `name` or `owner/name`. By default, the name of the directory |
-| `--local` | creates no GitHub repository. `gh` is not needed, and the JDK and the SDK only when you build |
+| `--local` | creates no GitHub repository. `gh` is not needed. The script does not look for the JDK and the SDK either: you need them when you build |
 | `--help` | prints the options |
 
 `--template <source>` and `--template-ref <ref>` are for tests: they take the template from another place or at another git reference.
@@ -326,6 +332,74 @@ copier update --defaults       # --defaults keeps your answers and asks nothing
 - Do not edit `.copier-answers.yml`: Copier records there the version of the template and your answers.
 - The files of the harness (`CLAUDE.md`, `.claude/settings.json`, the pre-push hook) do not come from the template. To update them, run `templates/android-setup.sh` again.
 
+## Create an iOS project
+
+With `--platform ios`, the same script creates an application for iPhone and iPad, written in Swift with SwiftUI. It gets the same parts as an Android project, with one difference: [GitHub does not build it](#what-runs-where), your Mac does.
+
+The template offers iOS from the first tag after `v1.0.1` on. Until that tag exists, Copier refuses `--platform ios` and nothing is created.
+
+You need the harness, [installed](#install-on-a-fresh-machine) from a clone of this repository, and:
+
+- Xcode 27.2 or later, selected with `xcode-select`;
+- an iOS version for the simulator, which `xcodebuild -downloadPlatform iOS` installs;
+- `git`, `jq`, Copier and `gh`, as for [Android](#create-an-android-project), and gitleaks, recommended.
+
+`git` comes with Xcode, and `jq` with macOS. Homebrew installs the others:
+
+```bash
+brew install copier gh gitleaks
+```
+
+Then, from the clone of the harness:
+
+```bash
+cd ~/sdlc-harness
+./new-project.sh --platform ios --name "My App" --id com.example.myapp --with navigation,swiftdata ~/projects/my-app
+```
+
+| Option | Meaning |
+|---|---|
+| `--platform <platform>` | `ios` here. Required |
+| `--name <name>` | name of the application, also of the Xcode project. Required |
+| `--id <bundle identifier>` | bundle identifier. Required |
+| `--with <features>` | features to include, separated by commas: `navigation` (three tabs), `swiftdata` (a sample store). None by default |
+| `--min-ios <version>` | minimum iOS version: `18.x`, `26.x` or `27.x`. 18.0 by default |
+| `--repo <name>` | as for Android |
+| `--local` | creates no GitHub repository. `gh` is not needed. The script does not look for Xcode and an iOS version either: you need them when you build |
+
+The script works [as for Android](#create-an-android-project): it takes the latest released version of the template, asks no question, needs a directory that is empty or does not exist yet, and keeps the project when the push fails.
+
+If Xcode was missing, a warning says that its agent skills were not exported. Run `templates/ios-setup.sh` on the project once Xcode is installed.
+
+The `README.md` of the new project describes its checks, its files for security exceptions, and what to do when you add a Swift package.
+
+### What runs where
+
+| Where | When | What |
+|---|---|---|
+| Your Mac | at the end of a turn that changed files, and before a push | `scripts/check.sh fast`: the lint, the build and the unit tests on a simulator |
+| Your Mac | when you run it | `scripts/check.sh full`: the same, then the release build, without signing |
+| GitHub, on Linux | for each pull request to `main` and each commit on `main` | `scripts/check.sh lint` and four security tools |
+
+GitHub does not build iOS projects and does not run their tests. An iOS application only builds on macOS, and the CI minutes of private repositories leave no room for that ([ADR 0009](docs/adr/0009-ios-built-on-the-mac-checked-on-linux.md)).
+
+- **Nobody builds** a pull request of Dependabot, a change made on GitHub or a push with `--no-verify`, and a green run on GitHub does not say that they build. Check the branch out on a Mac and run `scripts/check.sh fast` before the merge.
+- **On every fresh clone**, run `git config core.hooksPath .githooks`. Without it, nothing is built before a push.
+- **A push is refused when the checkout is not exactly the pushed commit**: another commit is checked out, or a file that git does not ignore is changed or new. Xcode compiles every file of a folder, so the check would pass with a file that the push does not send. Commit your work or set it aside, then push again.
+- **The tests run on a simulator named `Harness tests`**, with the newest iOS version installed. The script creates it, shares it between projects and leaves it running. It touches no other simulator. One check uses it at a time: a second one waits.
+- **The tests are stopped after 300 seconds.** `CHECK_TEST_TIMEOUT` sets another limit in seconds. At the end of a turn, [the limit of the harness](#the-check-script), 540 seconds, covers everything, the wait for the simulator and the build included.
+
+### Update an iOS project
+
+It works [as for Android](#update-a-project), with the same command, on a new branch of the project:
+
+```bash
+copier update --defaults
+```
+
+- Only the tooling files change: `scripts/check.sh`, `.swift-format`, `.swiftlint.yml`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`. The application code, the Xcode project and every other file stay as they are.
+- The files of the harness, among them the pre-push hook, do not come from the template. To update them, run `templates/ios-setup.sh` again.
+
 ## The shared Android workflow
 
 The projects made from the template have almost no CI code. Their `.github/workflows/ci.yml` calls `.github/workflows/android-ci.yml` of this repository at `@v1`, for each pull request to `main` and each commit on `main`. When `v1` changes, every project gets the change at its next run, without a commit or an update in the project. This also means that the CI of a project runs code that the owner of this repository controls.
@@ -345,6 +419,15 @@ In one job on Linux, the workflow runs `scripts/check.sh full`, then four securi
 - The workflow needs no secret and only reads the repository.
 - The Semgrep rules and the list of vulnerabilities are downloaded at each run, so a run can fail without a change in the project.
 - On GitHub Free, a failed run does not prevent the merge of a pull request in a private repository. Look at the result before you merge.
+
+## The shared iOS workflow
+
+The `.github/workflows/ci.yml` of an iOS project calls `.github/workflows/ios-quality.yml` of this repository at `@v1`. What is said above of the [Android workflow](#the-shared-android-workflow) applies: when it runs, how a change reaches the projects, the four tools, their files for exceptions. These points differ:
+
+- It runs `scripts/check.sh lint` instead of `full`. The summary of each run says that the application was neither built nor tested.
+- mobsfscan and Semgrep use their rules for iOS and for Swift.
+- OSV-Scanner reads each `Package.resolved` of the commit. A project without a Swift package passes. The run fails when the project names a remote package that no committed `Package.resolved` holds. A package that OSV-Scanner cannot look up, for example one fetched by SSH, only gets a note in the summary.
+- It keeps no report: the findings are in the output and in the summary of the run.
 
 ## Daily workflow
 
@@ -431,7 +514,29 @@ tests/android/defects.sh
 
 They stop the Gradle daemons at the end, also those of your other projects that use the same Gradle version.
 
-On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects when the pull request changes the template, the setup of the harness (`templates/`), the shared workflow or the CI. Its last job, `Result`, sums up all the others. On a push to `main` with such a change, it runs only the jobs that save a cache of the downloaded files, which the next pull requests restore.
+The scripts in `tests/ios/` do the same for iOS. All but `generate.sh` need a Mac:
+
+| Script | Does | Needs |
+|---|---|---|
+| `tests/ios/generate.sh <combination> <directory>` | generates a project with the harness and commits it. It builds nothing | Copier, `jq` |
+| `tests/ios/combination.sh <combination>` | generates a project, runs its `scripts/check.sh full` and checks the requirements of the template | the same, Xcode 27.2 or later, an iOS version for the simulator, the network |
+| `tests/ios/defects.sh` | plants one defect at a time in the project with the two features, and checks that the right tool refuses it | the same, and the tools of `ci/install-security-tools.sh` on the `PATH` |
+| `tests/ios/install-ios.sh` | installs the iOS version of the selected Xcode for the simulator | `jq`, Xcode, the network |
+
+A combination is `base`, `navigation`, `swiftdata` or `navigation-swiftdata`. `generate.sh` and `combination.sh` also take a minimum iOS version, after the other arguments. For example:
+
+```bash
+tests/ios/combination.sh navigation-swiftdata
+tools="$(mktemp -d)"                       # the installer needs Python 3.10 to 3.14
+ci/install-security-tools.sh "$tools" && PATH="$tools/bin:$PATH" tests/ios/defects.sh
+```
+
+- `combination.sh` and `defects.sh` leave the simulator `Harness tests` running, as the check script does.
+- `install-ios.sh` is for the CI. **It downloads several gigabytes** when the iOS version of the selected Xcode is missing, and does nothing when it is there.
+
+On GitHub, `.github/workflows/ci.yml` runs the quick tests on each pull request to `main`. It also builds the generated projects of a platform when the pull request changes its template, the setup of the harness (`templates/`), its shared workflow or the CI. `tests/changed.sh` decides which platforms are concerned: a file that both use, such as `copier.yml`, counts for both. Its last job, `Result`, sums up all the others. On a push to `main` with such a change, it runs only the jobs that save a cache of the downloaded files, which the next pull requests restore, and for iOS, which has no cache, the shared workflow.
+
+The iOS projects are built there on macOS runners, which are free for a public repository. The CI of the projects themselves uses none.
 
 ### Raise the version of a security tool
 
@@ -463,13 +568,32 @@ echo "semgrep==1.190.0" | uv pip compile --universal --python-version 3.10 --gen
   ```
 
   A package that fails with "from versions: none" or a list of other versions has no Linux wheel for this version. A wheel for another `manylinux` level than these three, which a new version may need, makes it fail too: add the level it names.
-- Then run `tests/android/defects.sh`, which installs the tools and plants defects for them.
+- Then run `tests/android/defects.sh`, which installs the tools and plants defects for them, and [`tests/ios/defects.sh`](#tests), for which you install them first.
 
 A change in `ci/` reaches the projects when `v1` moves: see [Release](#release).
 
+### Raise the version of SwiftLint
+
+The check script of the iOS projects, `project/ios/scripts/check.sh`, downloads one exact version of SwiftLint, and refuses a file whose SHA-256 sum is not the expected one. Nothing updates it by itself.
+
+1. In this script, change `SWIFTLINT_VERSION` and the two sums of `install_swiftlint`: `portable_swiftlint.zip` for macOS, `swiftlint_linux_amd64.zip` for Linux. The sums are on the release page of SwiftLint.
+2. Replace the old version and the old sums everywhere in `tests/check-script-ios.test.sh`, then run it. It uses a fake SwiftLint.
+3. Run `tests/ios/combination.sh navigation-swiftdata` and `tests/ios/defects.sh`, which use the real one. On a Mac they try the file for macOS only: the job `iOS shared workflow` of the pull request tries the one for Linux.
+
+The projects get the new version with `copier update`, after a new tag: see [Release](#release). It can bring new rules, which their code then has to follow.
+
+### Raise the version of Xcode in the CI
+
+The macOS jobs of this repository use the Xcode that `DEVELOPER_DIR` names, in one place: the top of `.github/workflows/ci.yml`. The image of these jobs, `xcode-27`, must hold this version.
+
+1. Change it there, and the value that `tests/workflows.test.sh` expects, then run this test.
+2. With this Xcode selected on your Mac, run `tests/ios/combination.sh` for each combination, then `tests/ios/defects.sh`. The pull request also runs them on GitHub, where `tests/ios/install-ios.sh` first installs the iOS version of this Xcode if the image does not have it.
+
+The minimum version of the projects, Xcode 27.2, is another value: it is in `project/ios/scripts/check.sh` and `project/ios/README.md.jinja`.
+
 ### Shipping a change
 
-This section is about the plugin and the files used from the clone. For the Android template and the shared workflow, see [Release](#release).
+This section is about the plugin and the files used from the clone. For the template and the shared workflows, see [Release](#release).
 
 Installed plugins are cached by version: a change to `plugins/harness-sdlc/` reaches the projects only when `version` changes.
 
@@ -494,12 +618,12 @@ From another project, give the full path of that directory.
 
 ### Release
 
-The Android template and the shared workflow are released separately, from a commit of `main` whose pull request passed the CI:
+The template and the shared workflows are released separately, each for the two platforms at once, from a commit of `main` whose pull request passed the CI:
 
 | What | Released by | Who gets it |
 |---|---|---|
-| Template (`copier.yml`, `project/android/`) | a new tag `vX.Y.Z` on `main` | new projects, and the others when they run `copier update` |
-| Shared workflow (`android-ci.yml`, `ci/`) | moving the branch `v1` to `main` | every project, at its next CI run |
+| Template (`copier.yml`, `project/android/`, `project/ios/`) | a new tag `vX.Y.Z` on `main` | new projects, and the others when they run `copier update` |
+| Shared workflows (`android-ci.yml`, `ios-quality.yml`, `ci/`) | moving the branch `v1` to `main` | every project, at its next CI run |
 
 Get the merged commit first:
 
@@ -514,7 +638,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-To release the workflow:
+To release the workflows:
 
 ```bash
 git push origin main:v1
@@ -522,7 +646,7 @@ git push origin main:v1
 
 - **Create no other tag in this repository**, for the plugin or for anything else. Copier reads the tags as versions of the template and takes the latest one.
 - Moving `v1` acts on all the projects at once. A change that existing projects could not follow goes to a new branch `v2` instead.
-- When a template version needs a change of the workflow, release the workflow first.
+- When a template version needs a change of a workflow, release the workflows first. This is the case of the first version that offers iOS: its projects call `ios-quality.yml`, which `v1` must hold.
 - `new-project.sh` and the CI of the projects need a first release: a tag `vX.Y.Z` and the branch `v1`.
 
 Every project runs the code of `v1`, so protect both branches in the settings of the repository on GitHub:

@@ -378,6 +378,7 @@ ci/install-security-tools.sh        exact versions and SHA-256 sums
 ci/semgrep-requirements.txt         Semgrep and its Python packages, with their sums
 ci/mobsfscan-requirements.txt       the same for mobsfscan
 ci/android-security.sh              runs the four tools, writes the summary
+ci/security-lib.sh                  what this script shares with the one of iOS projects
 ci/mobsfscan-accepted.txt           hardening rules accepted by default
 ci/release-lockfiles.init.gradle.kts  lists the release dependencies for OSV
 ci/robolectric-mirror.init.gradle.kts  takes Robolectric from Google's mirror
@@ -386,7 +387,10 @@ ci/robolectric-mirror.init.gradle.kts  takes Robolectric from Google's mirror
 templates/githooks/pre-push         gains the secret scan
 tests/                              gains the tests of all the above
 tests/android/                      the tests that build generated projects
+tests/changed.sh                    says which platforms a pull request changes
 ```
+
+The files of iOS are described in `docs/specs/ios-template/design.md`.
 
 `plugins/` and `dotfiles/` do not change.
 
@@ -394,7 +398,7 @@ tests/android/                      the tests that build generated projects
 
 | Question | Rule |
 |---|---|
-| `platform` | `android`, the only choice |
+| `platform` | `android` or `ios`, without a default. The other questions here are asked for `android` |
 | `project_name` | letters, digits, spaces, `-` and `_`; it becomes the label, and the root project name |
 | `application_id` | at least two segments of lowercase letters and digits, each starting with a letter, none a Java or Kotlin keyword; it is also the package name |
 | `min_sdk` | 24 to 37, default 24 |

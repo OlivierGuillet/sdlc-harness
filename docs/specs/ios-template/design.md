@@ -410,9 +410,12 @@ Written for bash 3.2, with the contract of the other platforms.
   creates it when it is missing, replaces it when a newer iOS version is installed, starts
   it if necessary and leaves it running. It touches no other device. When no iOS version is
   installed, the message gives `xcodebuild -downloadPlatform iOS`.
-- **One run at a time**: `lockf`, which macOS has, on one file per user in the temporary
-  directory, held during the build and the tests. A second run waits for the first one,
-  whatever the project, and says so.
+- **One run at a time**: `lockf`, which macOS has, on `harness-ios-check.lock` in the temporary
+  directory that macOS gives to each user (`getconf DARWIN_USER_TEMP_DIR`). `TMPDIR` can differ
+  between two sessions of the same user. The script holds the lock from the search of the
+  simulator to its end, release build included. A second run waits for the first one, whatever
+  the project, and says so. The file also tells that a run was killed during its tests: the next
+  one then starts the simulator again.
 - **Time limit**: only the tests have one, 300 seconds by default, because only they were
   seen to block. `CHECK_TEST_TIMEOUT` changes it for a project with long tests. When it is
   reached, the script stops the simulator, so that the next run starts from a clean one,
@@ -485,10 +488,11 @@ package, and criterion 6.1 is changed with the owner's agreement.
   meant for it.
 - That image holds Xcode 27.3 without iOS 27.3 for the simulator. In that state, earlier versions
   of Xcode refused to build for a device. `tests/ios/install-ios.sh` therefore downloads the iOS
-  version of the selected Xcode when it is missing.
+  version of the selected Xcode when it is missing, in two downloads at most.
 - The machine has three processors, which the first start of a simulator keeps busy for minutes:
-  both jobs set `CHECK_TEST_TIMEOUT` to 600 seconds. Their long steps have a limit below the one of
-  the job, and print every minute what is running, so that a slow run says where it was stopped.
+  both jobs set `CHECK_TEST_TIMEOUT` to 600 seconds. Each has 90 minutes, of which 35 at most for the
+  download and 45 for the checks: these limits end a step before the job reaches its own. The checks
+  print every minute what is running, so that a slow run says where it was stopped.
 - On Linux: the shared workflow on the project with both features. As for Android, it also runs
   on a push to `main` that changes the iOS files.
 - `Result` also needs these jobs.
@@ -543,7 +547,8 @@ downloaded by the check script into each checkout.
   18, not that they behave in the same way. An older simulator can be installed by hand
   when a project needs it.
 - **The macOS image of GitHub drops old Xcode versions.** Only the CI of this repository
-  depends on it. The version is written in one place.
+  depends on it. The version is set in one place, `DEVELOPER_DIR` in `ci.yml`; a test expects
+  the same value.
 
 ## Left to the builder
 
