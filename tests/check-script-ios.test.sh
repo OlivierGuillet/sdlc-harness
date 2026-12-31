@@ -8,6 +8,7 @@ LINT='lint|--strict|--quiet|--disable-sourcekit|--config|.swiftlint.yml'
 
 # new_ios_project: sets P, a git repository that holds the script, with a space and an accent in its path.
 # Every fake tool writes a line per call to CALLS, "tool|argument|argument|", and what it is given to type.
+# The calls that only ask something, such as "simctl list", are not written.
 # The cases change their answers with the variables exported here.
 new_ios_project() {
   isolate_git
@@ -15,10 +16,15 @@ new_ios_project() {
   git init -q -b main "$P"; mkdir "$P/scripts"
   cp -p "$SCRIPT" "$P/scripts/check.sh" || fail "no check script"
   cp "$REPO/project/ios/.gitignore" "$P/.gitignore"
+  mkdir "$P/Été 1.xcodeproj"; touch "$P/Été 1.xcodeproj/project.xcproj"
   export FAKES="$P/../fakes" CALLS="$P/../calls"
   export FAKE_SYSTEM=Darwin FAKE_MACHINE=arm64
   export SWIFT_FORMAT_EXIT=0 SWIFT_FORMAT_STDERR="" SWIFT_FORMAT_MISSING="" SWIFTLINT_EXIT=0 CURL_FAILURE="" ARCHIVE=""
-  mkdir "$FAKES"; : > "$CALLS"
+  export BAD_TOOL="" BAD_FILE="" XCODE_VERSION=$'Xcode 27.3\nBuild version 27C47' XCODE_EXIT=0
+  export BUILD_EXIT=0 BUILD_OUTPUT="" RELEASE_EXIT=0 TEST_EXIT=0 TEST_OUTPUT="" TEST_MODE=""
+  export TMPDIR="$P/../tmp" # it holds the lock
+  unset CHECK_TEST_TIMEOUT CHECK_PUSHED_COMMITS
+  mkdir -p "$FAKES" "$TMPDIR"; : > "$CALLS"
   export PATH="$FAKES:$PATH"
 
   cat > "$FAKES/log.inc" <<'FAKE'
@@ -35,10 +41,60 @@ FAKE
 if [ -n "$SWIFT_FORMAT_MISSING" ]; then echo "unable to find utility" >&2; exit 72; fi
 case "$*" in *--find* | *--version*) exit 0 ;; esac # a question, which reads no file
 log "$(basename "$0")" "$@"; refuse_input
+case "$BAD_TOOL|$*" in "swift-format|"*"$BAD_FILE"*) exit 1 ;; esac
 [ -z "$SWIFT_FORMAT_STDERR" ] || printf '%s\n' "$SWIFT_FORMAT_STDERR" >&2
 exit "$SWIFT_FORMAT_EXIT"
 FAKE
-  printf '#!/usr/bin/env bash\n. "$FAKES/swift-format.inc"\n' | tee "$FAKES/xcrun" > "$FAKES/swift"
+  printf '#!/usr/bin/env bash\n. "$FAKES/swift-format.inc"\n' > "$FAKES/swift"
+  cat > "$FAKES/xcrun" <<'FAKE'
+#!/usr/bin/env bash
+case "${1:-}" in simctl | xcresulttool) tool="$1"; shift; . "$FAKES/$tool.inc" ;; *) . "$FAKES/swift-format.inc" ;; esac
+FAKE
+  # The devices are in a file that the calls change, as the real ones do.
+  cat > "$FAKES/simctl.inc" <<'FAKE'
+. "$FAKES/log.inc"
+case "$*" in "list runtimes --json" | "list devices --json") cat "$FAKES/$2.json"; exit ;; esac
+log simctl "$@"; refuse_input
+change_devices() { jq "$@" "$FAKES/devices.json" > "$FAKES/devices.new" && mv "$FAKES/devices.new" "$FAKES/devices.json"; }
+case "$1" in
+  create) change_devices --arg name "$2" --arg runtime "$4" \
+    '.devices[$runtime] += [{name: $name, udid: "CREATED", isAvailable: true}]' && echo CREATED ;;
+  delete) change_devices --arg id "$2" '.devices[] |= map(select(.udid != $id))' ;;
+esac
+FAKE
+  cat > "$FAKES/xcresulttool.inc" <<'FAKE'
+[ "$*" = "get test-results summary --path .build/tests.xcresult" ] && [ -d .build/tests.xcresult ] &&
+  cat "$FAKES/summary.json"
+FAKE
+  set_runtimes "iOS 27.3"; set_devices "iOS 27.3|Harness tests|HARNESS"
+  # TEST_MODE: "blocks" never ends, "deaf" does not either and ignores SIGTERM, "waits" ends when the file
+  # released exists, "leaves" leaves a process behind. The first two write their processes to the file pids.
+  cat > "$FAKES/xcodebuild" <<'FAKE'
+#!/usr/bin/env bash
+. "$FAKES/log.inc"
+if [ "$*" = -version ]; then printf '%s\n' "$XCODE_VERSION"; exit "$XCODE_EXIT"; fi
+log xcodebuild "$@"; refuse_input
+case "$1" in
+  build-for-testing) printf '%s\n' "$BUILD_OUTPUT"; exit "$BUILD_EXIT" ;;
+  build) printf '%s\n' "$BUILD_OUTPUT"; exit "$RELEASE_EXIT" ;;
+esac
+if [ -e .build/tests.xcresult ]; then echo "Existing file at -resultBundlePath"; exit 64; fi
+mkdir .build/tests.xcresult
+printf '%s\n' "$TEST_OUTPUT"
+case "$TEST_MODE" in
+  blocks | deaf)
+    [ "$TEST_MODE" = blocks ] || trap '' TERM
+    sleep 60 & printf '%s\n' "$$" "$!" > "$FAKES/pids"; wait ;;
+  waits) : > "$FAKES/started"; until [ -e "$FAKES/released" ]; do sleep 0.1; done ;;
+  leaves) sleep 60 & echo "$!" > "$FAKES/pids" ;;
+esac
+exit "$TEST_EXIT"
+FAKE
+  # lockf is a tool of macOS. With a descriptor, flock of Linux locks in the same way.
+  command -v lockf > /dev/null || cat > "$FAKES/lockf" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in "-s -t 0 9") exec flock -n -E 75 9 ;; "-s 9") exec flock 9 ;; *) exit 64 ;; esac
+FAKE
   # The downloaded file holds its address, by which the next tools know it.
   cat > "$FAKES/curl" <<'FAKE'
 #!/usr/bin/env bash
@@ -93,9 +149,29 @@ FAKE
 #!/usr/bin/env bash
 . "$FAKES/log.inc"
 log swiftlint "$@"; refuse_input
+case "$BAD_TOOL|$*" in "swiftlint|"*"$BAD_FILE"*) exit 2 ;; esac
 exit "$SWIFTLINT_EXIT"
 FAKE
   chmod +x "$FAKES"/*
+}
+
+# set_runtimes "<platform> <version>[|<suffix of the identifier>|<unavailable>]" ...: the runtimes of the Mac,
+# each with an iPad, then two iPhones
+set_runtimes() {
+  local runtime
+  for runtime in "$@"; do printf '%s\n' "$runtime"; done | jq -R 'split("|") as $r | ($r[0] | split(" ")) as [$platform, $version] | {
+    name: $r[0], platform: $platform, version: $version, isAvailable: ($r[2] == null),
+    identifier: ("runtime." + ($r[0] | gsub("[ .]"; "-")) + ($r[1] // "")),
+    supportedDeviceTypes: (if $platform == "iOS" then ["iPad A", "iPhone B", "iPhone C"] else ["TV"] end | map({
+      name: ., identifier: ("type." + gsub(" "; "-")), productFamily: split(" ")[0]}))
+  }' | jq -s '{runtimes: .}' > "$FAKES/runtimes.json"
+}
+
+set_devices() { # set_devices "<runtime>|<name>|<identifier>" ...
+  local device
+  for device in "$@"; do printf '%s\n' "$device"; done | jq -R 'split("|")' | jq -s 'reduce .[] as [$runtime, $name, $id]
+    ({devices: {}}; .devices["runtime." + ($runtime | gsub("[ .]"; "-"))] += [{name: $name, udid: $id, isAvailable: true}])
+  ' > "$FAKES/devices.json"
 }
 
 check() { # check [argument ...]: runs the script from the project; sets OUT, ERR and STATUS
@@ -120,6 +196,37 @@ assert_calls() {
   [ "$#" = 0 ] || want="$(printf '%s|\n' "$@")"
   [ "$got" = "$want" ] || fail "calls: $got
 wanted: $want"
+}
+
+# assert_builds [call ...]: Xcode and the simulators received these calls, in this order
+assert_builds() {
+  local want="" got; got="$(grep -E '^(xcodebuild|simctl)\|' "$CALLS")"
+  [ "$#" = 0 ] || want="$(printf '%s|\n' "$@")"
+  [ "$got" = "$want" ] || fail "calls: $got
+wanted: $want"
+}
+use_calls() { # use_calls <identifier of the simulator> [project]: sets BUILD, BOOT, TEST and RELEASE_BUILD
+  local options="-project|${2:-Été 1}.xcodeproj|-scheme|${2:-Été 1}"
+  local simulator="$options|-destination|platform=iOS Simulator,id=$1|-derivedDataPath|.build/DerivedData"
+  BUILD="xcodebuild|build-for-testing|$simulator|-quiet"
+  BOOT="simctl|bootstatus|$1|-b"
+  TEST="xcodebuild|test-without-building|$simulator|-parallel-testing-enabled|NO|-resultBundlePath|.build/tests.xcresult|-quiet"
+  RELEASE_BUILD="xcodebuild|build|$options|-configuration|Release|-destination|generic/platform=iOS|-derivedDataPath|.build/DerivedData|CODE_SIGNING_ALLOWED=NO|-quiet"
+}
+
+start_check() { # start_check [argument ...]: runs the script in the background, in a process group; sets CHECK
+  set -m; (cd "$P" && exec ./scripts/check.sh "$@") < /dev/null > /dev/null 2> "$P/../stderr" & CHECK=$!; set +m
+}
+end_check() { # end_check: waits for the script of start_check; sets ERR and STATUS
+  STATUS=0; wait "$CHECK" 2> /dev/null || STATUS=$?; OUT=""; ERR="$(cat "$P/../stderr")"
+}
+wait_until() { # wait_until <command> ...: until the command succeeds, 20 seconds at most
+  local i=0
+  until "$@" 2> /dev/null; do [ "$i" -lt 200 ] || fail "waited too long for: $*"; sleep 0.1; i=$((i + 1)); done
+}
+assert_no_process() { # none of the processes written to the file pids is alive
+  local pid; [ -s "$FAKES/pids" ] || fail "the tests never started"
+  while read -r pid; do ! kill -0 "$pid" 2> /dev/null || fail "process $pid is still running"; done < "$FAKES/pids"
 }
 
 assert_success() { [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT $ERR"; }
@@ -184,6 +291,8 @@ REQ_ios_template_3_4_names_a_file_that_cannot_be_formatted() {
   check format "b é.swift"
   assert_failure; assert_error "expected value"; assert_error "b é.swift"
   ! printf '%s' "$ERR" | grep -qi xcode || fail "Xcode is not missing: $ERR"
+  check format a.swift "b é.swift"
+  assert_failure; assert_error "failed for at least one of these files: $P/a.swift $P/b é.swift"
   # swift-format returns 0 without a word for a file that does not exist.
   export SWIFT_FORMAT_EXIT=0 SWIFT_FORMAT_STDERR=""; : > "$CALLS"; mkdir "$P/directory.swift"
   check format a.swift "none é.swift" directory.swift
@@ -206,6 +315,18 @@ REQ_ios_template_3_5_runs_both_linters() {
     assert_failure; assert_calls "$swift_format|lint|--strict|$files" "swiftlint|$LINT|$files"
     export SWIFT_FORMAT_EXIT=0 SWIFTLINT_EXIT=2; : > "$CALLS"; check lint
     assert_failure; assert_calls "$swift_format|lint|--strict|$files" "swiftlint|$LINT|$files"
+  done
+}
+
+# With thousands of files, xargs starts a tool several times: the last status is not the only one that counts.
+REQ_ios_template_3_5_keeps_the_failure_of_the_first_files() {
+  new_ios_project; (cd "$P" && touch a-long-enough-name-to-fill-a-command-line-{10000..16000}.swift)
+  export BAD_FILE=line-10000.swift
+  for BAD_TOOL in swift-format swiftlint; do
+    export BAD_TOOL; : > "$CALLS"; check lint
+    assert_failure
+    [ "$(grep -cE "(^|\|)$BAD_TOOL\|lint\|" "$CALLS")" -gt 1 ] || fail "$BAD_TOOL was started only once"
+    ! grep -E "(^|\|)$BAD_TOOL\|lint\|" "$CALLS" | tail -n 1 | grep -qF "$BAD_FILE" || fail "the last call has the file"
   done
 }
 
@@ -240,6 +361,201 @@ REQ_ios_template_3_6_fast_and_full_run_the_lint() {
   [ "$(git -C "$P" status --porcelain)" = "$before" ] || fail "changed files: $(git -C "$P" status --porcelain)"
 }
 
+REQ_ios_template_3_6_builds_and_tests_on_the_simulator() {
+  new_ios_project; use_calls HARNESS
+  check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST"; [ -z "$OUT$ERR" ] || fail "output: $OUT $ERR"
+  # The bundle of the previous run is replaced.
+  : > "$CALLS"; export TEST_EXIT=65; check fast
+  assert_failure; assert_builds "$BUILD" "$BOOT" "$TEST"
+  : > "$CALLS"; export TEST_EXIT=0 BUILD_EXIT=65; check fast
+  assert_failure; assert_builds "$BUILD"
+}
+
+# The output is the one of Xcode 27.3 for an error, with the command shortened.
+REQ_ios_template_3_6_shows_the_errors_of_the_compiler() {
+  new_ios_project; export BUILD_EXIT=65
+  BUILD_OUTPUT="$P/App/a.swift:3:12: error: cannot find 'nothing' in scope
+3 |     nothing()
+Failed frontend command:
+/Applications/Xcode.app/swift-frontend -frontend $(printf 'x%.0s' {1..3000})
+ld: symbol(s) not found for architecture arm64"
+  check fast
+  assert_failure; assert_error "$P/App/a.swift:3:12: error: cannot find 'nothing' in scope"; assert_error "3 |     nothing()"
+  assert_error "symbol(s) not found"
+  case "$ERR" in *frontend*) fail "the command of the compiler is shown: $ERR" ;; esac
+}
+
+REQ_ios_template_3_6_shows_the_reason_of_a_failed_test() {
+  new_ios_project; export TEST_EXIT=65 TEST_OUTPUT="** TEST EXECUTE FAILED **"
+  cat > "$FAKES/summary.json" <<'JSON'
+{"result": "Failed", "testFailures": [
+  {"testName": "REQ-x-1.1 adds", "testIdentifierString": "SumTests/adds()", "failureText": "Expectation failed: 1 + 1 == 3\nthe sum is \\ wrong"},
+  {"testName": "two()", "testIdentifierString": "SumTests/two()", "failureText": "Caught error: é"}
+]}
+JSON
+  check fast
+  assert_failure
+  local text
+  for text in "REQ-x-1.1 adds" "SumTests/adds()" "Expectation failed: 1 + 1 == 3" 'the sum is \ wrong' "SumTests/two()" "Caught error: é"; do
+    assert_error "$text"
+  done
+  echo '{"testFailures": []}' > "$FAKES/summary.json"; check fast
+  assert_failure; assert_error "** TEST EXECUTE FAILED **"
+  rm "$FAKES/summary.json"; check fast
+  assert_failure; assert_error "** TEST EXECUTE FAILED **"
+}
+
+REQ_ios_template_3_6_needs_one_xcode_project() {
+  new_ios_project; mkdir "$P/Other.xcodeproj"; check fast
+  assert_failure; assert_error "Été 1.xcodeproj"; assert_error "Other.xcodeproj"; assert_builds
+  rm -r "$P/Other.xcodeproj" "$P/Été 1.xcodeproj"; check fast
+  assert_failure; assert_error "no .xcodeproj"; assert_error "$P"; assert_builds
+}
+
+REQ_ios_template_3_6_runs_one_check_at_a_time() {
+  new_ios_project; export TEST_MODE=waits
+  start_check fast; wait_until [ -e "$FAKES/started" ]
+  local first="$CHECK" first_error="$P/../stderr" first_calls
+  first_calls="$(cat "$CALLS")"
+  # Another project, which has the same temporary directory.
+  mkdir "$P/../../other"; cp -R "$P" "$P/../../other/Autre"
+  local P="$P/../../other/Autre"; mv "$P/Été 1.xcodeproj" "$P/Other.xcodeproj"
+  start_check fast; wait_until grep -qi wait "$P/../stderr"; sleep 0.5
+  [ "$(cat "$CALLS")" = "$first_calls" ] || fail "started before the end of the first one: $(cat "$CALLS")"
+  touch "$FAKES/released"; end_check; assert_success
+  STATUS=0; wait "$first" || STATUS=$?; ERR="$(cat "$first_error")"; assert_success; [ -z "$ERR" ] || fail "$ERR"
+  use_calls HARNESS; first_calls="$BUILD|
+$BOOT|
+$TEST"; use_calls HARNESS Other
+  assert_builds "$first_calls" "$BUILD" "$BOOT" "$TEST"
+}
+
+# Xcode starts services that stay. A script that is killed cannot stop its own processes either.
+REQ_ios_template_3_6_gives_the_lock_to_no_other_process() {
+  new_ios_project; export TEST_MODE=leaves; check fast
+  assert_success; local left; left="$(cat "$FAKES/pids")"; kill -0 "$left" || fail "no process was left"
+  export TEST_MODE=; check fast
+  kill "$left"; assert_success; [ -z "$ERR" ] || fail "waited for a process that was left: $ERR"
+  rm "$FAKES/pids"; export TEST_MODE=blocks CHECK_TEST_TIMEOUT=3
+  start_check fast; wait_until [ -s "$FAKES/pids" ]; kill -KILL "$CHECK"; end_check
+  export TEST_MODE=; check fast
+  assert_success; [ -z "$ERR" ] || fail "waited for a script that was killed: $ERR"
+  wait_until assert_no_process_quietly # the time limit also stops the tests of a script that was killed
+}
+assert_no_process_quietly() (assert_no_process)
+
+REQ_ios_template_3_6_stops_blocked_tests() {
+  new_ios_project; use_calls HARNESS; export CHECK_TEST_TIMEOUT=1
+  for TEST_MODE in blocks deaf; do
+    export TEST_MODE; : > "$CALLS"; SECONDS=0; check fast
+    [ "$SECONDS" -lt 30 ] || fail "$TEST_MODE: stopped after $SECONDS seconds"
+    assert_failure; assert_error "1 second"; assert_error CHECK_TEST_TIMEOUT
+    assert_builds "$BUILD" "$BOOT" "$TEST" "simctl|shutdown|HARNESS"; assert_no_process
+  done
+  export TEST_MODE=; : > "$CALLS"; check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST"
+  local value
+  for value in abc 0 -5 1.5 "1 2"; do
+    export CHECK_TEST_TIMEOUT="$value"; : > "$CALLS"; check fast
+    assert_failure; assert_error CHECK_TEST_TIMEOUT; assert_error "$value"; assert_calls
+  done
+}
+
+# The harness stops the whole process group of the script, and a person may stop only the script.
+REQ_ios_template_3_6_cleans_up_when_interrupted() {
+  new_ios_project; use_calls HARNESS; export TEST_MODE=blocks
+  local target
+  for target in script group; do
+    rm -f "$FAKES/pids"; : > "$CALLS"
+    start_check fast; wait_until [ -s "$FAKES/pids" ]
+    if [ "$target" = group ]; then kill -TERM -- "-$CHECK"; else kill -TERM "$CHECK"; fi
+    end_check
+    [ "$STATUS" = 143 ] && [ -z "$ERR" ] || fail "$target: status $STATUS: $ERR"
+    assert_no_process; assert_builds "$BUILD" "$BOOT" "$TEST" "simctl|shutdown|HARNESS"
+  done
+  # A terminal that closes sends a second signal, which ends the script at once: the shutdown has begun.
+  export TEST_MODE=deaf; rm -f "$FAKES/pids"; : > "$CALLS"
+  start_check fast; wait_until [ -s "$FAKES/pids" ]; kill -TERM "$CHECK"; sleep 0.5; kill -HUP "$CHECK"; end_check
+  xargs kill -KILL < "$FAKES/pids"; export TEST_MODE=blocks
+  assert_builds "$BUILD" "$BOOT" "$TEST" "simctl|shutdown|HARNESS"
+  # While it waits for the lock, the simulator is the one of the other run.
+  rm -f "$FAKES/pids"; : > "$CALLS"; start_check fast; wait_until [ -s "$FAKES/pids" ]
+  local first="$CHECK"
+  start_check fast; wait_until grep -qi wait "$P/../stderr"; kill -TERM "$CHECK"; end_check
+  [ "$STATUS" = 143 ] || fail "waiting: status $STATUS: $ERR"
+  assert_builds "$BUILD" "$BOOT" "$TEST"
+  while read -r target; do kill -0 "$target" || fail "the tests of the other run were stopped"; done < "$FAKES/pids"
+  CHECK="$first"; kill -TERM "$CHECK"; end_check
+  export TEST_MODE=; : > "$CALLS"; check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST"
+}
+
+REQ_ios_template_3_7_tests_even_when_the_lint_fails() {
+  new_ios_project; swift_files a.swift; use_calls HARNESS; export SWIFTLINT_EXIT=2
+  check fast
+  assert_failure; assert_builds "$BUILD" "$BOOT" "$TEST"
+}
+
+REQ_ios_template_3_10_builds_the_release() {
+  new_ios_project; swift_files a.swift; use_calls HARNESS
+  check full
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST" "$RELEASE_BUILD"
+  export RELEASE_EXIT=65 BUILD_OUTPUT="error: only in the release"; : > "$CALLS"; check full
+  assert_failure; assert_error "only in the release"
+  export RELEASE_EXIT=0 TEST_EXIT=65; : > "$CALLS"; check full
+  assert_failure; assert_builds "$BUILD" "$BOOT" "$TEST"
+  export TEST_EXIT=0 SWIFTLINT_EXIT=2; : > "$CALLS"; check full
+  assert_failure; assert_builds "$BUILD" "$BOOT" "$TEST"
+}
+
+REQ_ios_template_3_11_creates_its_simulator() {
+  new_ios_project
+  set_runtimes "iOS 27.9" "iOS 27.10|-iPhone19-4" "iOS 27.10" "iOS 28.0||unavailable" "tvOS 28.1" "iOS 27.2"
+  local mine="iOS 27.10|Mine|MINE" create="simctl|create|Harness tests|type.iPhone-B|runtime.iOS-27-10"
+  set_devices "$mine" "iOS 27.9|iPhone B|OTHER"
+  use_calls CREATED; check fast
+  assert_success; assert_builds "$create" "$BUILD" "$BOOT" "$TEST"
+  : > "$CALLS"; check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST"
+  # An older one, and one of an iOS version that is not installed any more, which has no runtime.
+  set_devices "$mine" "iOS 27.9|Harness tests|OLD" "iOS 18.0|Harness tests|OLDER"
+  : > "$CALLS"; check fast
+  assert_success; assert_builds "simctl|delete|OLD" "simctl|delete|OLDER" "$create" "$BUILD" "$BOOT" "$TEST"
+  jq -e '[.devices[][].udid] | sort == ["CREATED", "MINE"]' "$FAKES/devices.json" > /dev/null || fail "$(cat "$FAKES/devices.json")"
+}
+
+REQ_ios_template_3_11_says_which_xcode_is_missing() {
+  new_ios_project
+  local output version command
+  export XCODE_EXIT=1
+  for output in "xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)" \
+    "xcode-select: error: tool 'xcodebuild' requires Xcode, but active developer directory is a command line tools instance"; do
+    export XCODE_VERSION="$output"
+    for command in fast full env; do
+      check "$command"
+      assert_failure; assert_error "$output"; assert_error "Xcode 27.2 or later"; assert_error "xcode-select --switch"; assert_builds
+    done
+  done
+  export XCODE_EXIT=0
+  for version in 27.1 26.10 9.4.1; do
+    export XCODE_VERSION="Xcode $version"
+    for command in fast env; do
+      check "$command"
+      assert_failure; assert_error "Xcode $version is selected"; assert_error "Xcode 27.2 or later"; assert_error "xcode-select --switch"
+      assert_builds
+    done
+  done
+  for version in 27.2 27.10 28.0 100.1.2; do
+    export XCODE_VERSION="Xcode $version"; check fast; assert_success
+  done
+  : > "$CALLS"; set_runtimes "tvOS 27.3" "iOS 27.3||unavailable"
+  for command in fast env; do
+    check "$command"
+    assert_failure; assert_error "xcodebuild -downloadPlatform iOS"; assert_builds
+  done
+}
+
 REQ_ios_template_3_11_says_what_is_missing() {
   new_ios_project; swift_files a.swift
   local failure command
@@ -255,6 +571,20 @@ REQ_ios_template_3_11_says_what_is_missing() {
     export FAKE_SYSTEM=Linux FAKE_MACHINE=x86_64; check $command
     assert_failure; assert_error "Swift 6"; assert_error swift.org
     ! printf '%s' "$ERR" | grep -q Xcode || fail "Xcode on Linux: $ERR"
+  done
+}
+
+REQ_ios_template_3_11_says_which_tool_is_missing() {
+  new_ios_project; swift_files a.swift
+  local tool missing path; path="$PATH"; mkdir "$P/../bin"
+  for tool in bash env git xargs cat grep sed dirname basename mkdir mktemp rm cp chmod mv; do
+    ln -s "$(type -P "$tool")" "$P/../bin/$tool"
+  done
+  for missing in curl unzip shasum; do
+    mv "$FAKES/$missing" "$P/../kept"; : > "$CALLS"
+    PATH="$FAKES:$P/../bin"; check lint; PATH="$path"
+    mv "$P/../kept" "$FAKES/$missing"
+    assert_failure; assert_error "SwiftLint 0.65.1"; assert_error "$missing is missing"; [ -z "$(downloads)" ] || fail "$(downloads)"
   done
 }
 
@@ -339,10 +669,39 @@ REQ_ios_template_3_13_refuses_an_unknown_system() {
   assert_failure; assert_error "Linux aarch64"; assert_error SwiftLint; [ -z "$(downloads)" ] || fail "$(downloads)"
 }
 
-REQ_ios_template_3_13_env_prints_the_version_of_swiftlint() {
-  new_ios_project; check env
-  assert_success; printf '%s\n' "$OUT" | grep -qxF SWIFTLINT=0.65.1 || fail "output: $OUT"
-  [ -z "$(downloads)" ] && [ ! -e "$P/.build" ] || fail "env installs SwiftLint"
+REQ_ios_template_3_13_env_prints_what_the_other_commands_use() {
+  new_ios_project; set_runtimes "iOS 27.9" "iOS 27.10"; set_devices; check env
+  assert_success; [ "$OUT" = "XCODE=27.3
+SIMULATOR=27.10
+SWIFTLINT=0.65.1" ] || fail "output: $OUT"
+  assert_calls; [ ! -e "$P/.build" ] && [ -z "$(ls -A "$TMPDIR")" ] || fail "env creates something"
+}
+
+REQ_ios_template_7_2_refuses_what_is_not_pushed() {
+  new_ios_project; swift_files App/a.swift "App/é b.swift"; commit_all "$P" one
+  local old head; old="$(git -C "$P" rev-parse HEAD)"
+  git -C "$P" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two; head="$(git -C "$P" rev-parse HEAD)"
+  export CHECK_PUSHED_COMMITS
+  for CHECK_PUSHED_COMMITS in "$old" "$head $old" "$old $head"; do
+    check fast; assert_failure; assert_error "$old"; assert_calls; [ -z "$(downloads)" ] || fail "$(downloads)"
+  done
+  CHECK_PUSHED_COMMITS="$head"
+  # Whatever the settings of the user hide.
+  git -C "$P" config status.showUntrackedFiles no; git -C "$P" config core.quotePath true
+  echo "let value = 2" > "$P/App/é b.swift"; check fast
+  assert_failure; assert_error "App/é b.swift"; assert_calls
+  git -C "$P" add -A; check fast
+  assert_failure; assert_error "App/é b.swift"; assert_calls
+  git -C "$P" reset -q --hard; mkdir "$P/App/New"; echo x > "$P/App/New/c.swift"; check fast
+  assert_failure; assert_error "App/New/c.swift"; assert_calls
+  CHECK_PUSHED_COMMITS=""; check fast; assert_success # not a push
+  unset CHECK_PUSHED_COMMITS; check fast; assert_success
+  rm -r "$P/App/New"; swift_files .build/ignored.swift; use_calls HARNESS; : > "$CALLS"
+  export CHECK_PUSHED_COMMITS="$head"; check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST"
+  git -C "$P" checkout -q --detach; check full; assert_success
+  printf 'broken' > "$P/.git/index"; check fast
+  assert_failure # git cannot tell
 }
 
 REQ_ios_template_3_5_is_executable_in_a_generated_project() {
@@ -358,17 +717,32 @@ run_case REQ_ios_template_3_3_formats_every_file
 run_case REQ_ios_template_3_3_works_in_a_git_worktree
 run_case REQ_ios_template_3_4_names_a_file_that_cannot_be_formatted
 run_case REQ_ios_template_3_5_runs_both_linters
+run_case REQ_ios_template_3_5_keeps_the_failure_of_the_first_files
 run_case REQ_ios_template_3_5_lints_the_project_from_any_directory
 run_case REQ_ios_template_3_5_fails_outside_a_git_repository
 run_case REQ_ios_template_3_6_fast_and_full_run_the_lint
+run_case REQ_ios_template_3_6_builds_and_tests_on_the_simulator
+run_case REQ_ios_template_3_6_shows_the_errors_of_the_compiler
+run_case REQ_ios_template_3_6_shows_the_reason_of_a_failed_test
+run_case REQ_ios_template_3_6_needs_one_xcode_project
+run_case REQ_ios_template_3_6_runs_one_check_at_a_time
+run_case REQ_ios_template_3_6_gives_the_lock_to_no_other_process
+run_case REQ_ios_template_3_6_stops_blocked_tests
+run_case REQ_ios_template_3_6_cleans_up_when_interrupted
+run_case REQ_ios_template_3_7_tests_even_when_the_lint_fails
+run_case REQ_ios_template_3_10_builds_the_release
+run_case REQ_ios_template_3_11_creates_its_simulator
+run_case REQ_ios_template_3_11_says_which_xcode_is_missing
 run_case REQ_ios_template_3_11_says_what_is_missing
+run_case REQ_ios_template_3_11_says_which_tool_is_missing
 run_case REQ_ios_template_3_11_says_that_git_is_missing
 run_case REQ_ios_template_3_12_refuses_a_wrong_call
 run_case REQ_ios_template_3_13_pins_swiftlint
 run_case REQ_ios_template_3_13_refuses_a_wrong_checksum
 run_case REQ_ios_template_3_13_does_not_use_half_a_download
 run_case REQ_ios_template_3_13_refuses_an_unknown_system
-run_case REQ_ios_template_3_13_env_prints_the_version_of_swiftlint
+run_case REQ_ios_template_3_13_env_prints_what_the_other_commands_use
+run_case REQ_ios_template_7_2_refuses_what_is_not_pushed
 need_copier
 run_case REQ_ios_template_3_5_is_executable_in_a_generated_project
 finish

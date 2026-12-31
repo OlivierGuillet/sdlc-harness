@@ -1,4 +1,11 @@
 # The default rules of SwiftLint. scripts/check.sh sets its version.
+#
+# scripts/check.sh checks every Swift file that git does not ignore: "excluded" only serves SwiftLint when it is
+# run in another way. To exempt one file, write in its first lines
+#   // swift-format-ignore-file
+#   // swiftlint:disable all
+# and in its last line, without which SwiftLint refuses the second one:
+#   // swiftlint:enable all
 disabled_rules:
   - statement_position # needs SourceKit, which scripts/check.sh does not use
 excluded:

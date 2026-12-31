@@ -121,6 +121,34 @@ REQ_quality_hooks_4_1_refuses_before_running_the_check() {
   [ -z "$(remote_sha feat/x)" ] || fail "feat/x reached the remote"
 }
 
+# spy_tools: a fake gitleaks and a check script that write to CHECK_LOG when they run and the commits they receive
+spy_tools() {
+  new_log; new_pair; mkdir "$P/scripts" "$P/../bin"; export PATH="$P/../bin:$PATH" GITLEAKS_EXIT=0
+  printf '#!/usr/bin/env bash\necho "check ${CHECK_PUSHED_COMMITS-absent}" >> "$CHECK_LOG"\n' > "$P/scripts/check.sh"
+  printf '#!/usr/bin/env bash\necho "scan ${CHECK_PUSHED_COMMITS-absent}" >> "$CHECK_LOG"\nexit "$GITLEAKS_EXIT"\n' > "$P/../bin/gitleaks"
+  chmod +x "$P/scripts/check.sh" "$P/../bin/gitleaks"
+}
+
+REQ_ios_template_7_1_scans_then_checks() {
+  spy_tools; push origin main:feat/x
+  [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
+  [ "$(cut -d ' ' -f 1 "$CHECK_LOG" | tr '\n' ' ')" = "scan check " ] || fail "order: $(cat "$CHECK_LOG")"
+  : > "$CHECK_LOG"; second_commit; export GITLEAKS_EXIT=42; push origin main:feat/x
+  [ "$STATUS" != 0 ] || fail "the push was accepted"
+  [ "$(cat "$CHECK_LOG")" = "scan absent" ] || fail "calls after a finding: $(cat "$CHECK_LOG")"
+}
+
+REQ_ios_template_7_2_gives_the_pushed_commits() {
+  spy_tools; local one two; one="$(git -C "$P" rev-parse HEAD)"; second_commit; two="$(git -C "$P" rev-parse HEAD)"
+  push origin main:feat/x main:feat/y
+  [ "$STATUS" = 0 ] && [ "$(tail -n 1 "$CHECK_LOG")" = "check $two" ] || fail "status $STATUS, log: $(cat "$CHECK_LOG")"
+  git -C "$P" branch old "$one"; git -C "$P" tag v1 "$one"; push origin old:feat/z main:feat/t v1
+  [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
+  case "$(tail -n 1 "$CHECK_LOG")" in "check $one $two" | "check $two $one") ;; *) fail "log: $(cat "$CHECK_LOG")" ;; esac
+  ! grep '^scan ' "$CHECK_LOG" | grep -qvx 'scan absent' || fail "the scan receives the commits: $(cat "$CHECK_LOG")"
+  (cd "$P" && ./scripts/check.sh fast); [ "$(tail -n 1 "$CHECK_LOG")" = "check absent" ] || fail "log: $(cat "$CHECK_LOG")"
+}
+
 run_case REQ_quality_hooks_4_2_allows_the_push_that_creates_main
 run_case REQ_quality_hooks_4_1_refuses_an_update_of_main
 run_case REQ_quality_hooks_4_1_refuses_an_update_of_master
@@ -134,4 +162,6 @@ run_case REQ_quality_hooks_4_3_does_not_check_a_tag_only_push
 run_case REQ_quality_hooks_4_3_does_not_check_a_branch_deletion
 run_case REQ_quality_hooks_4_3_runs_the_check_without_the_git_variables
 run_case REQ_quality_hooks_4_1_refuses_before_running_the_check
+run_case REQ_ios_template_7_1_scans_then_checks
+run_case REQ_ios_template_7_2_gives_the_pushed_commits
 finish

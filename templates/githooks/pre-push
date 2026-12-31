@@ -5,7 +5,8 @@
 # - Before a push that sends a branch, scans the commits that the remote does not have with gitleaks,
 #   when it is installed, and refuses the push when it finds a secret or fails.
 # - Then runs `scripts/check.sh fast` when the project has that script as an executable file, and
-#   refuses the push when it fails.
+#   refuses the push when it fails. The script receives the pushed commits, separated by spaces, in
+#   CHECK_PUSHED_COMMITS: the one of iOS projects refuses a checkout that differs from them.
 # Bypass once with: git push --no-verify
 #
 # The harness setup scripts install this file as .githooks/pre-push and set core.hooksPath.
@@ -126,7 +127,7 @@ if [ -n "$commits" ]; then
   script="$top/scripts/check.sh"
   if [ -f "$script" ] && [ -x "$script" ]; then
     status=0
-    (cd "$top" && env ${unset_args[@]+"${unset_args[@]}"} "$script" fast < /dev/null) || status=$?
+    (cd "$top" && env ${unset_args[@]+"${unset_args[@]}"} CHECK_PUSHED_COMMITS="${commits# }" "$script" fast < /dev/null) || status=$?
     if [ "$status" != 0 ]; then
       echo "pre-push: scripts/check.sh fast failed (exit $status). Fix it, or bypass once with: git push --no-verify" >&2
       exit 1

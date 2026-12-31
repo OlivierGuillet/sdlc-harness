@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Formats and checks this project. The hooks of the harness and the CI only call this script.
 # It runs with bash 3.2, the version of macOS.
+#
+# CHECK_TEST_TIMEOUT is the time limit of the tests in seconds, 300 by default. CHECK_PUSHED_COMMITS holds the
+# commits that a push sends, separated by spaces: the pre-push hook gives them, and "fast" then refuses a
+# checkout that is not exactly these commits.
 set -uo pipefail
 unset CDPATH # it makes cd print the directory
 
@@ -10,9 +14,19 @@ SWIFTLINT_VERSION=0.65.1 # with the two checksums of install_swiftlint
 TOOLS="$ROOT/.build/tools"
 SWIFTLINT="$TOOLS/swiftlint-$SWIFTLINT_VERSION/swiftlint"
 
+SIMULATOR_NAME="Harness tests" # shared by all the projects; the script touches no other simulator
+LOCK="${TMPDIR:-/tmp}/harness-ios-check.lock"
+OUTPUT="$ROOT/.build/check-output.log" # what the last tool of Xcode printed
+
 INSTALL_XCODE='install Xcode 27.2 or later, then select it with "sudo xcode-select --switch /Applications/Xcode.app"'
 
 FILES=() # the Swift files that the tools receive
+
+XCODE=""     # version of the selected Xcode
+PROJECT=""   # the .xcodeproj, whose name is also the one of the scheme
+SIMULATOR="" # identifier of the simulator, known only while this script holds the lock
+CHILD=""     # process that the script waits for, set while it runs. It leads a process group with the same ID.
+TIMER=""     # the same for the time limit of the tests
 
 usage() {
   cat >&2 <<'USAGE'
@@ -20,9 +34,9 @@ Usage: scripts/check.sh <command>
 
   format [file ...]  formats the given Swift files, or all of them
   lint               checks the formatting, then runs SwiftLint
-  fast               runs the lint
-  full               runs the lint
-  env                prints the version of SwiftLint that the other commands use
+  fast               runs the lint, then builds the application and runs the unit tests on a simulator
+  full               the same, then the release build for a device, without signing it
+  env                prints the versions of Xcode, of the simulator and of SwiftLint that the other commands use
 USAGE
 }
 
@@ -89,6 +103,12 @@ install_swiftlint() (
       exit 1
       ;;
   esac
+  for tool in curl unzip shasum; do
+    if ! command -v "$tool" > /dev/null; then
+      error "$tool is missing. It is needed to install SwiftLint $SWIFTLINT_VERSION: install it, then run this command again."
+      exit 1
+    fi
+  done
   url="https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/$archive"
 
   mkdir -p "$TOOLS" && work="$(mktemp -d "$TOOLS/download.XXXXXX")" || exit 1
@@ -125,10 +145,13 @@ format_files() { # format_files <file> ...
   done
   [ -z "$missing" ] || return 1
   [ "${#FILES[@]}" -gt 0 ] || return 0
-  swift_format format --in-place || {
-    error "the formatting failed for: ${FILES[*]}"
-    return 1
-  }
+  swift_format format --in-place && return
+  if [ "${#FILES[@]}" -eq 1 ]; then
+    error "the formatting failed for: ${FILES[0]}"
+  else
+    error "the formatting failed for at least one of these files: ${FILES[*]}"
+  fi
+  return 1
 }
 
 format_all() {
@@ -146,9 +169,262 @@ lint() {
   return "$status"
 }
 
-fast() { lint; }
+# is_pushed_checkout: false when CHECK_PUSHED_COMMITS is set and the checkout is not exactly these commits.
+# Xcode compiles every file of a folder, so the check would pass with a file that the push does not send.
+is_pushed_checkout() {
+  local head changes commit
+  [ -n "${CHECK_PUSHED_COMMITS:-}" ] || return 0
+  head="$(git rev-parse --verify HEAD)" || return 1
+  for commit in $CHECK_PUSHED_COMMITS; do
+    [ "$commit" != "$head" ] || continue
+    error "the pushed commit $commit is not the one that is checked out, $head. The check would test other files than the pushed ones: check out this commit, then push it alone."
+    return 1
+  done
+  # The options replace the settings of the user, which can hide files.
+  changes="$(git --no-optional-locks -c core.quotePath=false status --porcelain --untracked-files=all \
+    --no-renames --ignore-submodules=none)" || return 1
+  [ -n "$changes" ] || return 0
+  error "the checkout holds files that differ from the pushed commit. Commit them or set them aside, then push again:
+$changes"
+  return 1
+}
 
-full() { fast; }
+has_valid_time_limit() {
+  case "${CHECK_TEST_TIMEOUT:-300}" in
+    0* | *[!0-9]*)
+      error "CHECK_TEST_TIMEOUT is \"$CHECK_TEST_TIMEOUT\": use a number of seconds, 1 or more."
+      return 1
+      ;;
+  esac
+}
+
+find_xcode() { # sets XCODE
+  local output pattern='Xcode ([0-9]+)[.]([0-9]+)[.0-9]*'
+  if ! output="$(xcodebuild -version 2>&1 < /dev/null)" || ! [[ "$output" =~ $pattern ]]; then
+    error "Xcode 27.2 or later is needed, but xcodebuild cannot be used: $output
+To solve it, $INSTALL_XCODE."
+    return 1
+  fi
+  if [ "${BASH_REMATCH[1]}" -lt 27 ] || { [ "${BASH_REMATCH[1]}" -eq 27 ] && [ "${BASH_REMATCH[2]}" -lt 2 ]; }; then
+    error "${BASH_REMATCH[0]} is selected, but Xcode 27.2 or later is needed: $INSTALL_XCODE."
+    return 1
+  fi
+  XCODE="${BASH_REMATCH[0]#Xcode }"
+}
+
+find_project() { # sets PROJECT
+  local projects=() directory
+  for directory in *.xcodeproj; do [ ! -d "$directory" ] || projects+=("$directory"); done
+  case "${#projects[@]}" in
+    1) PROJECT="${projects[0]}" ;;
+    0) error "there is no .xcodeproj in $ROOT."; return 1 ;;
+    *) error "there are several .xcodeproj in $ROOT, and the one to check is not known: ${projects[*]}"; return 1 ;;
+  esac
+}
+
+# newest_runtime: prints the version of the newest iOS that is installed for the simulators, its identifier
+# and the one of its first type of iPhone, separated by spaces. jq is a part of macOS.
+# A version can have a second runtime, for one type of iPhone only: the general one has the shortest identifier.
+newest_runtime() {
+  local runtimes runtime
+  runtimes="$(xcrun simctl list runtimes --json < /dev/null)" || return
+  runtime="$(printf '%s\n' "$runtimes" | jq -r '
+    [.runtimes[] | select(.platform == "iOS" and .isAvailable)
+      | . + {iphone: ([.supportedDeviceTypes[] | select(.productFamily == "iPhone")][0].identifier)}
+      | select(.iphone)]
+    | sort_by((.version | split(".") | map(tonumber)), -(.identifier | length))
+    | last // empty | "\(.version) \(.identifier) \(.iphone)"')" || return
+  if [ -z "$runtime" ]; then
+    error 'no iOS version is installed for the simulator. Install one with "xcodebuild -downloadPlatform iOS".'
+    return 1
+  fi
+  printf '%s\n' "$runtime"
+}
+
+# own_devices <identifier of a runtime>: prints "keep <identifier>" for each simulator of this script that has
+# this runtime, and "delete <identifier>" for each other one.
+own_devices() {
+  local devices
+  devices="$(xcrun simctl list devices --json < /dev/null)" || return
+  printf '%s\n' "$devices" | jq -r --arg name "$SIMULATOR_NAME" --arg runtime "$1" '
+    .devices | to_entries[] | .key as $key | .value[] | select(.name == $name)
+    | (if $key == $runtime and .isAvailable then "keep" else "delete" end) + " " + .udid'
+}
+
+# start <command> ...: starts the command in the background, as CHILD. A signal to this script interrupts
+# "wait", not a command in the foreground. The command does not inherit the lock: what it leaves behind, such
+# as the services of Xcode, would keep it.
+start() {
+  set -m # a process group of its own
+  "$@" < /dev/null 9>&- &
+  CHILD=$!
+  set +m
+}
+
+finish() { # waits for CHILD and returns its status
+  local status=0
+  wait "$CHILD" 2> /dev/null || status=$? # bash reports there a process that was killed
+  CHILD=""
+  return "$status"
+}
+
+run() { start "$@"; finish; }
+
+stop_group() { # stop_group <process group>: SIGTERM, then SIGKILL after 2 seconds
+  local i=0
+  kill -TERM -- "-$1" 2> /dev/null || return 0
+  while [ "$i" -lt 20 ] && kill -0 -- "-$1" 2> /dev/null; do
+    sleep 0.1 9>&-
+    i=$((i + 1))
+  done
+  kill -KILL -- "-$1" 2> /dev/null || true
+}
+
+# The shutdown takes 3 seconds. In its own process group, it goes on when the harness, which waits for 5 seconds
+# after SIGTERM, kills this script.
+start_shutdown() { start xcrun simctl shutdown "$SIMULATOR" > /dev/null 2>&1; }
+
+interrupted() { # interrupted <exit status>
+  local child="$CHILD"
+  trap - HUP INT TERM # a second signal ends the script at once, so the shutdown begins before any wait
+  exec 2> /dev/null   # bash reports there the processes that are stopped
+  [ -z "$TIMER" ] || kill -TERM -- "-$TIMER"
+  [ -z "$child" ] || kill -TERM -- "-$child"
+  [ -z "$SIMULATOR" ] || start_shutdown
+  [ -z "$child" ] || stop_group "$child"
+  [ -z "$SIMULATOR" ] || finish
+  exit "$1"
+}
+
+# take_lock: waits until no other project of this user uses the simulator: two tests at the same time on one
+# simulator block each other. The lock goes with this script, or when it is killed.
+take_lock() {
+  local status=0
+  trap 'interrupted 129' HUP
+  trap 'interrupted 130' INT
+  trap 'interrupted 143' TERM
+  exec 9>> "$LOCK" || return 1
+  lockf -s -t 0 9 < /dev/null || status=$?
+  if [ "$status" -eq 75 ]; then
+    error "another check uses the simulator. This one waits until it ends."
+    status=0
+    set -m
+    lockf -s 9 < /dev/null & # like start, but with the lock
+    CHILD=$!
+    set +m
+    finish || status=$?
+  fi
+  [ "$status" -eq 0 ] || error "cannot lock $LOCK (lockf exit $status)."
+  return "$status"
+}
+
+find_simulator() { # sets SIMULATOR; creates the simulator, or replaces the one of an older iOS version
+  local runtime version identifier type devices fate device
+  runtime="$(exec 9>&-; newest_runtime)" || return
+  read -r version identifier type <<< "$runtime"
+  devices="$(exec 9>&-; own_devices "$identifier")" || return
+  while read -r fate device; do
+    case "$fate" in
+      keep) SIMULATOR="$device" ;;
+      delete) run xcrun simctl delete "$device" || return ;;
+    esac
+  done <<< "$devices"
+  [ -z "$SIMULATOR" ] || return 0
+  error "creating the simulator \"$SIMULATOR_NAME\" with iOS $version. Its first start takes longer."
+  run xcrun simctl create "$SIMULATOR_NAME" "$type" "$identifier" > "$OUTPUT" || return
+  SIMULATOR="$(tail -n 1 "$OUTPUT")"
+}
+
+# show_output: prints the end of OUTPUT without the commands of the compiler, which have thousands of characters
+show_output() {
+  LC_ALL=C awk '/^Failed frontend command:$/ { getline; next } { print substr($0, 1, 1000) }' "$OUTPUT" |
+    tail -n 200 >&2
+}
+
+# xcode <action> <option> ...: runs xcodebuild on the project; its output goes to OUTPUT
+xcode() {
+  local action="$1"; shift
+  start xcodebuild "$action" -project "$PROJECT" -scheme "${PROJECT%.xcodeproj}" "$@" -quiet > "$OUTPUT" 2>&1
+}
+
+build() { # build <description> <action> <option> ...
+  local description="$1"; shift
+  xcode "$@"
+  finish && return
+  error "$description failed:"
+  show_output
+  return 1
+}
+
+show_failed_tests() { # prints the name and the reason of each failed test, or else the output of xcodebuild
+  local failures
+  failures="$(
+    exec 9>&-
+    xcrun xcresulttool get test-results summary --path .build/tests.xcresult < /dev/null 2> /dev/null |
+      jq -r '.testFailures[] | "\(.testName) [\(.testIdentifierString)]", (.failureText | gsub("(?m)^"; "    "))' 2> /dev/null
+  )" || failures=""
+  if [ -n "$failures" ]; then printf '%s\n' "$failures" >&2; else show_output; fi
+}
+
+run_tests() { # run_tests <option> ...: only the tests have a time limit, because only they were seen to block
+  local status=0 limit="${CHECK_TEST_TIMEOUT:-300}" timed_out="$ROOT/.build/tests-timed-out"
+  rm -rf .build/tests.xcresult "$timed_out" || return
+  xcode test-without-building "$@" -parallel-testing-enabled NO -resultBundlePath .build/tests.xcresult
+  set -m
+  # The timer stops the tests by itself, so the limit holds even when this script was killed.
+  (sleep "$limit" && : > "$timed_out" && stop_group "$CHILD") < /dev/null > /dev/null 2>&1 9>&- &
+  TIMER=$!
+  set +m
+  finish || status=$?
+  # After the limit, the timer may still be stopping processes of the tests.
+  [ -e "$timed_out" ] || kill -TERM -- "-$TIMER" 2> /dev/null
+  wait "$TIMER" 2> /dev/null
+  TIMER=""
+  if [ -e "$timed_out" ]; then
+    error "the tests were stopped because they did not end within $limit seconds. CHECK_TEST_TIMEOUT changes this limit. The simulator is shut down, and the next check starts it again."
+    start_shutdown
+    finish
+    return 1
+  fi
+  [ "$status" -ne 0 ] || return 0
+  error "the tests failed:"
+  show_failed_tests
+  return 1
+}
+
+build_and_test() {
+  local options
+  find_xcode && find_project && take_lock && mkdir -p "$ROOT/.build" && find_simulator || return 1
+  options=(-destination "platform=iOS Simulator,id=$SIMULATOR" -derivedDataPath .build/DerivedData)
+  build "the build" build-for-testing "${options[@]}" || return
+  if ! run xcrun simctl bootstatus "$SIMULATOR" -b > "$OUTPUT" 2>&1; then
+    error "the simulator \"$SIMULATOR_NAME\" cannot be started:"
+    show_output
+    return 1
+  fi
+  run_tests "${options[@]}"
+}
+
+fast() {
+  local status=0
+  cd "$ROOT" && is_pushed_checkout && has_valid_time_limit || return 1
+  lint || status=1
+  build_and_test || status=1
+  return "$status"
+}
+
+full() { # after fast, this script still holds the lock: two builds at the same time in .build/DerivedData fail
+  fast && build "the release build" build -configuration Release -destination generic/platform=iOS \
+    -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO
+}
+
+print_environment() {
+  local status=0 runtime
+  if find_xcode; then printf 'XCODE=%s\n' "$XCODE"; else status=1; fi
+  if [ "$status" -eq 0 ] && runtime="$(newest_runtime)"; then printf 'SIMULATOR=%s\n' "${runtime%% *}"; else status=1; fi
+  printf 'SWIFTLINT=%s\n' "$SWIFTLINT_VERSION"
+  return "$status"
+}
 
 command="${1:-}"
 [ "$#" -eq 0 ] || shift
@@ -168,7 +444,7 @@ case "$command" in
   lint) lint ;;
   fast) fast ;;
   full) full ;;
-  env) printf 'SWIFTLINT=%s\n' "$SWIFTLINT_VERSION" ;;
+  env) print_environment ;;
   *)
     [ -z "$command" ] || error "unknown command: $command"
     usage
