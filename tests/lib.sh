@@ -154,7 +154,95 @@ render_ios() {
   render "$directory" platform=ios "$@"
 }
 
-# For the scripts of tests/android, which build a generated project.
+# For the scripts of tests/android and tests/ios, which build a generated project.
+
+# feature_answers <combination> <feature> ...: prints the answer to the question of each feature. A
+# combination is "base", without any feature, or features joined by "-".
+feature_answers() {
+  local combination="$1" feature; shift
+  for feature in "$@"; do
+    case "-$combination-" in *"-$feature-"*) echo "$feature=true" ;; *) echo "$feature=false" ;; esac
+  done
+}
+
+included() { # included <feature>: is it in $COMBINATION?
+  case "-$COMBINATION-" in *"-$1-"*) return 0 ;; *) return 1 ;; esac
+}
+
+# generate_committed <platform> <directory> [question=value ...]: generates a project from the template of the
+# working tree, adds the harness to it as new-project.sh does, and commits it. Nothing is built.
+generate_committed() {
+  local platform="$1" directory="$2"; shift 2
+  if [ -n "$(ls -A "$directory" 2>/dev/null)" ]; then echo "$(basename "$0"): $directory is not empty" >&2; return 1; fi
+  command -v copier >/dev/null 2>&1 || { echo "$(basename "$0"): copier is not installed" >&2; return 1; }
+  isolate_git
+  render "$directory" "platform=$platform" "$@" && git_repo "$directory" &&
+    "$REPO/templates/$platform-setup.sh" "$directory" > /dev/null &&
+    commit_all "$directory" "Generate the project"
+}
+
+fail_with_log() { # fail_with_log <message> <file>: aborts the current case and shows the end of the output
+  fail "$1. The end of the output:
+$(tail -n 60 "$2")"
+}
+
+# For their defects.sh. They set PROJECT, the current directory; FRESH, its commit without a defect; and LOG,
+# which gets what the current command wrote.
+
+restore() { git -C "$PROJECT" reset -q --hard "$FRESH" && git -C "$PROJECT" clean -fdq; } # removes the defect
+
+try() { # try <function>: runs the case, then restores the project
+  run_case "$1"
+  restore && return
+  echo "FAIL $(basename "$0"): the project could not be restored after $1"
+  exit 1
+}
+
+edit() { # edit <file> <sed expression>: fails when it changes nothing
+  sed "$2" "$1" > "$TMP_ROOT/edited" || fail "cannot edit $1"
+  ! cmp -s "$1" "$TMP_ROOT/edited" || fail "the defect was not planted in $1"
+  cat "$TMP_ROOT/edited" > "$1"
+}
+
+changed_files() { git status --porcelain | sed 's/^...//'; }
+
+run_check() { # run_check <argument>...: runs the check script, with its status in STATUS and its output in LOG
+  STATUS=0
+  scripts/check.sh "$@" > "$LOG" 2>&1 || STATUS=$?
+}
+
+# run_security <platform>: runs the security script on the last commit, with its status in STATUS and what it
+# wrote in LOG
+run_security() {
+  STATUS=0
+  mkdir -p "$TMP_ROOT/home" # Semgrep writes in the home directory.
+  HOME="$TMP_ROOT/home" GITHUB_STEP_SUMMARY="$TMP_ROOT/summary.md" \
+    "$REPO/ci/$1-security.sh" . > "$LOG" 2>&1 || STATUS=$?
+  cat "$TMP_ROOT/summary.md" >> "$LOG" # the same lines, plus what only the summary would hold
+  : > "$TMP_ROOT/summary.md"
+}
+
+expect_accepted() { [ "$STATUS" = 0 ] || fail_with_log "refused, with status $STATUS" "$LOG"; }
+
+expect_refused() { [ "$STATUS" != 0 ] || fail_with_log "accepted" "$LOG"; }
+
+expect_named() { # expect_named <text>...: one line of the output holds all of them
+  local text lines; lines="$(cat "$LOG")"
+  for text in "$@"; do
+    lines="$(printf '%s\n' "$lines" | grep -F -e "$text")" || fail_with_log "no line with: $*" "$LOG"
+  done
+}
+
+expect_reported() { # expect_reported <tool> <text>...: the tool refused the project, in a line with all the texts
+  local tool="$1"; shift
+  [ "$STATUS" = 1 ] || fail_with_log "status $STATUS instead of 1" "$LOG"
+  ! grep -q 'could not run' "$LOG" || fail_with_log "a tool could not run" "$LOG"
+  awk -v title="### $tool" '/^##/ { inside = ($0 == title) } inside' "$LOG" > "$TMP_ROOT/section"
+  mv "$TMP_ROOT/section" "$LOG"
+  expect_named "$@"
+}
+
+# For the scripts of tests/android.
 
 # use_build_tools <project>: exports the JDK and the Android SDK that its check script finds, for the
 # commands that call Gradle themselves
@@ -173,9 +261,13 @@ stop_gradle_at_exit() {
   trap '(use_build_tools "$BUILT_PROJECT" && cd "$BUILT_PROJECT" && ./gradlew --stop) </dev/null >/dev/null 2>&1; rm -rf "$TMP_ROOT"' EXIT
 }
 
-fail_with_log() { # fail_with_log <message> <file>: aborts the current case and shows the end of the output
-  fail "$1. The end of the output:
-$(tail -n 60 "$2")"
+# For tests/ios.
+
+# ios_test_results <project>: prints the result and the name of each test that the last check of the project
+# ran, for example "Passed REQ-ios-template-2.1 shows a light or dark screen", in the order of the names
+ios_test_results() {
+  xcrun xcresulttool get test-results tests --path "$1/.build/tests.xcresult" < /dev/null |
+    jq -r '[.. | objects | select(.nodeType? == "Test Case")] | sort_by(.name)[] | "\(.result) \(.name)"'
 }
 
 # For the tests of the security scripts of ci/, with fake tools: a fake writes the report, the errors and
