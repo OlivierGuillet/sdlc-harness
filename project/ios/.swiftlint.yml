@@ -8,7 +8,9 @@
 #   // swiftlint:enable all
 disabled_rules:
   - statement_position # needs SourceKit, which scripts/check.sh does not use
-  # swift-format puts the commas and the braces itself, and these rules want another place.
+  # These rules refuse the layout that swift-format gives to long lines and to the commas of a literal.
+  - closure_parameter_position
+  - function_name_whitespace
   - opening_brace
   - trailing_comma
 excluded:

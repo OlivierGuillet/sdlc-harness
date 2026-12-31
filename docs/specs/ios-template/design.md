@@ -403,8 +403,8 @@ Written for bash 3.2, with the contract of the other platforms.
 - "All Swift files" is what `git ls-files` lists, tracked or not, without the ignored ones.
 - `format` checks that each file exists, since swift-format does not.
 - SwiftLint runs without SourceKit, with `statement_position` disabled, so that the rules
-  are the same on both systems. `opening_brace` and `trailing_comma` are disabled too: they
-  refuse what swift-format writes.
+  are the same on both systems. `closure_parameter_position`, `function_name_whitespace`,
+  `opening_brace` and `trailing_comma` are disabled too: they refuse what swift-format writes.
 - `lint` starts neither Xcode's build system nor a simulator.
 - **Simulator**: one device named `Harness tests`, shared by all the projects, on the newest
   iOS version installed, and of the first type of iPhone of that version. The script

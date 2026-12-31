@@ -68,10 +68,14 @@ REQ_ios_template_3_1_formats_only_the_given_file() {
   [ "$(changed_files)" = App/MainApp.swift ] || fail "different from the last commit: $(changed_files)"
 }
 
-# The two tools must agree on the layout: swift-format puts a comma after the last element of a literal on several
-# lines, and the brace below a condition or a list of protocols on several lines.
+# The two tools must agree on the layout. swift-format puts a comma after the last element of a literal on several
+# lines, the brace below a condition or a list of protocols on several lines, the parameters of a closure below the
+# brace of a long call, and a long name of a function below "func". This name has 108 characters: a shorter one stays
+# beside "func", and a longer one passes the limit of 120 characters for a line.
 REQ_ios_template_3_5_accepts_what_format_writes() {
   cat > App/Formatted.swift <<'SWIFT'
+import UIKit
+
 protocol FirstProtocolWithALongName {}
 protocol SecondProtocolWithALongName {}
 struct Formatted: FirstProtocolWithALongName, SecondProtocolWithALongName, CustomStringConvertible, Equatable, Hashable {
@@ -85,10 +89,21 @@ struct Formatted: FirstProtocolWithALongName, SecondProtocolWithALongName, Custo
         return false
     }
 }
+final class FormattedList {
+    var title = ""
+    func register() {
+        let registration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, indexPath, item in
+            self?.title = "\(cell) \(indexPath) \(item)"
+        }
+        title = "\(registration)"
+    }
+    func `a name in backticks that says so much about what the function does that it takes a whole line of a long file`() {}
+}
 SWIFT
   run_check format App/Formatted.swift
   expect_accepted
-  grep -q '"two",$' App/Formatted.swift && grep -q '^{$' App/Formatted.swift ||
+  grep -q '"two",$' App/Formatted.swift && grep -q '^{$' App/Formatted.swift &&
+    grep -q '^ *\[weak self\]' App/Formatted.swift && grep -q '^ *func$' App/Formatted.swift ||
     fail "swift-format has another layout now: $(cat App/Formatted.swift)"
   run_check lint
   expect_accepted
