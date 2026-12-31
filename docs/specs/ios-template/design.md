@@ -169,7 +169,9 @@ and before each push, and GitHub checks on Linux what needs no Xcode.
 - This repository is public, where the standard runners of GitHub are free, macOS
   included. Criterion 9.1 therefore uses no minute of the 2,000.
 - A push with `--no-verify` skips the build and the tests, and nothing on GitHub
-  sees it. The owner accepted this as the only way past them; the delivery script will run them again.
+  sees it. The same goes for a change made on GitHub and for a pull request of Dependabot:
+  its branch has to be checked out and tested on the Mac before the merge. The summary of
+  each run says so. The delivery script will build and test again.
 - `scripts/check.sh fast` is stopped by the harness after 540 seconds.
 - This repository is public: no token, private address or personal detail in it.
 
