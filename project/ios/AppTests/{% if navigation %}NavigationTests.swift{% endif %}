@@ -56,13 +56,17 @@ struct NavigationTests {
 
     @Test("REQ-ios-template-2.5 a destination of another version is left out")
     func ignoresAnUnknownDestination() {
-        let data = Data(#"{"selected":"search","paths":{"search":["a"],"home":["sample"]},"added":true}"#.utf8)
-        let state = NavigationState(restoring: data)
+        let saved =
+            #"{"selected":"removedDestination","paths":{"removedDestination":["a"],"home":["sample"]},"added":true}"#
+        let state = NavigationState(restoring: Data(saved.utf8))
         #expect(state.selected == .home)
         #expect(state.paths == [.home: ["sample"]])
     }
 
     /// A scene only stores the state of the window that the application opened itself.
+    ///
+    /// It reads the value where SwiftUI puts what `@SceneStorage` keeps, which Apple does not document. Delete this
+    /// test if a newer iOS breaks it while the application still restores its destination.
     @Test("REQ-ios-template-2.5 the scene stores the destination")
     func storesTheDestinationWithTheScene() async throws {
         let scene = try applicationScene()
