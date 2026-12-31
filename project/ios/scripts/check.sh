@@ -15,7 +15,6 @@ TOOLS="$ROOT/.build/tools"
 SWIFTLINT="$TOOLS/swiftlint-$SWIFTLINT_VERSION/swiftlint"
 
 SIMULATOR_NAME="Harness tests" # shared by all the projects; the script touches no other simulator
-LOCK="${TMPDIR:-/tmp}/harness-ios-check.lock"
 OUTPUT="$ROOT/.build/check-output.log" # what the last tool of Xcode printed
 
 INSTALL_XCODE='install Xcode 27.2 or later, then select it with "sudo xcode-select --switch /Applications/Xcode.app"'
@@ -24,6 +23,8 @@ FILES=() # the Swift files that the tools receive
 
 XCODE=""     # version of the selected Xcode
 PROJECT=""   # the .xcodeproj, whose name is also the one of the scheme
+IOS=""       # version of the newest iOS that is installed for the simulators
+LOCK=""      # the lock file. It holds a word while tests run, so a word that is still there tells that they were cut short.
 SIMULATOR="" # identifier of the simulator, known only while this script holds the lock
 CHILD=""     # process that the script waits for, set while it runs. It leads a process group with the same ID.
 TIMER=""     # the same for the time limit of the tests
@@ -180,8 +181,15 @@ is_pushed_checkout() {
     error "the pushed commit $commit is not the one that is checked out, $head. The check would test other files than the pushed ones: check out this commit, then push it alone."
     return 1
   done
+  # git status says nothing of these files, whatever happens to them: a small letter or "S" marks them.
+  changes="$(git -c core.quotePath=false ls-files -v)" || return 1
+  if changes="$(printf '%s\n' "$changes" | LC_ALL=C grep '^[a-zS] ')"; then
+    error "git was told not to look at the changes of these files, so they may differ from the pushed commit. Run \"git update-index --no-assume-unchanged <file>\" and \"git update-index --no-skip-worktree <file>\" for each of them, then push again:
+$changes"
+    return 1
+  fi
   # The options replace the settings of the user, which can hide files.
-  changes="$(git --no-optional-locks -c core.quotePath=false status --porcelain --untracked-files=all \
+  changes="$(git --no-optional-locks -c core.quotePath=false -c core.fileMode=true status --porcelain --untracked-files=all \
     --no-renames --ignore-submodules=none)" || return 1
   [ -n "$changes" ] || return 0
   error "the checkout holds files that differ from the pushed commit. Commit them or set them aside, then push again:
@@ -283,6 +291,7 @@ stop_group() { # stop_group <process group>: SIGTERM, then SIGKILL after 2 secon
 # The shutdown takes 3 seconds. In its own process group, it goes on when the harness, which waits for 5 seconds
 # after SIGTERM, kills this script.
 start_shutdown() { start xcrun simctl shutdown "$SIMULATOR" > /dev/null 2>&1; }
+finish_shutdown() { finish && : > "$LOCK"; }
 
 interrupted() { # interrupted <exit status>
   local child="$CHILD"
@@ -292,18 +301,28 @@ interrupted() { # interrupted <exit status>
   [ -z "$child" ] || kill -TERM -- "-$child"
   [ -z "$SIMULATOR" ] || start_shutdown
   [ -z "$child" ] || stop_group "$child"
-  [ -z "$SIMULATOR" ] || finish
+  [ -z "$SIMULATOR" ] || finish_shutdown
   exit "$1"
 }
 
 # take_lock: waits until no other project of this user uses the simulator: two tests at the same time on one
-# simulator block each other. The lock goes with this script, or when it is killed.
+# simulator block each other. The lock goes with this script, or when it is killed. It is not in TMPDIR, which can
+# differ between two sessions of the same user.
 take_lock() {
-  local status=0
+  local status=0 directory
+  directory="$(getconf DARWIN_USER_TEMP_DIR 2> /dev/null)" || directory=""
+  if [ -z "$directory" ]; then
+    error 'cannot find the directory of the lock that keeps two checks from using the simulator at the same time: "getconf DARWIN_USER_TEMP_DIR" gives nothing.'
+    return 1
+  fi
+  LOCK="${directory%/}/harness-ios-check.lock"
   trap 'interrupted 129' HUP
   trap 'interrupted 130' INT
   trap 'interrupted 143' TERM
-  exec 9>> "$LOCK" || return 1
+  if ! exec 9>> "$LOCK"; then
+    error "cannot open $LOCK, the lock that keeps two checks from using the simulator at the same time."
+    return 1
+  fi
   lockf -s -t 0 9 < /dev/null || status=$?
   if [ "$status" -eq 75 ]; then
     error "another check uses the simulator. This one waits until it ends."
@@ -319,9 +338,9 @@ take_lock() {
 }
 
 find_simulator() { # sets SIMULATOR; creates the simulator, or replaces the one of an older iOS version
-  local runtime version identifier type devices fate device
+  local runtime identifier type devices fate device
   runtime="$(exec 9>&-; newest_runtime)" || return
-  read -r version identifier type <<< "$runtime"
+  read -r IOS identifier type <<< "$runtime"
   devices="$(exec 9>&-; own_devices "$identifier")" || return
   while read -r fate device; do
     case "$fate" in
@@ -330,7 +349,7 @@ find_simulator() { # sets SIMULATOR; creates the simulator, or replaces the one 
     esac
   done <<< "$devices"
   [ -z "$SIMULATOR" ] || return 0
-  error "creating the simulator \"$SIMULATOR_NAME\" with iOS $version. Its first start takes longer."
+  error "creating the simulator \"$SIMULATOR_NAME\" with iOS $IOS. Its first start takes longer."
   run xcrun simctl create "$SIMULATOR_NAME" "$type" "$identifier" > "$OUTPUT" || return
   SIMULATOR="$(tail -n 1 "$OUTPUT")"
 }
@@ -352,8 +371,25 @@ build() { # build <description> <action> <option> ...
   xcode "$@"
   finish && return
   error "$description failed:"
-  show_output
+  is_ios_too_old || show_output
   return 1
+}
+
+# is_ios_too_old: explains the failure when the application or its tests need a newer iOS than the installed one.
+# Only xcodebuild knows the value for each target and configuration. It takes a second, so a run that passes does
+# not ask. False when the value cannot be read.
+is_ios_too_old() {
+  local needed
+  needed="$(
+    exec 9>&-
+    xcodebuild -showBuildSettings build-for-testing -project "$PROJECT" -scheme "${PROJECT%.xcodeproj}" -json \
+      < /dev/null 2> /dev/null |
+      jq -r --arg installed "$IOS" 'def numbers: split(".") | map(tonumber);
+        [.[].buildSettings.IPHONEOS_DEPLOYMENT_TARGET | strings] | max_by(numbers)
+        | select(numbers > ($installed | numbers))' 2> /dev/null
+  )" || return
+  [ -n "$needed" ] || return 1
+  error "the project needs iOS $needed, but $IOS is the newest one that is installed for the simulator. Install a newer one with \"xcodebuild -downloadPlatform iOS\", or lower the minimum version in Xcode."
 }
 
 show_failed_tests() { # prints the name and the reason of each failed test, or else the output of xcodebuild
@@ -363,29 +399,37 @@ show_failed_tests() { # prints the name and the reason of each failed test, or e
     xcrun xcresulttool get test-results summary --path .build/tests.xcresult < /dev/null 2> /dev/null |
       jq -r '.testFailures[] | "\(.testName) [\(.testIdentifierString)]", (.failureText | gsub("(?m)^"; "    "))' 2> /dev/null
   )" || failures=""
-  if [ -n "$failures" ]; then printf '%s\n' "$failures" >&2; else show_output; fi
+  if [ -n "$failures" ]; then printf '%s\n' "$failures" >&2; else is_ios_too_old || show_output; fi
 }
 
 run_tests() { # run_tests <option> ...: only the tests have a time limit, because only they were seen to block
-  local status=0 limit="${CHECK_TEST_TIMEOUT:-300}" timed_out="$ROOT/.build/tests-timed-out"
-  rm -rf .build/tests.xcresult "$timed_out" || return
+  local status=0 limit="${CHECK_TEST_TIMEOUT:-300}"
+  rm -rf .build/tests.xcresult || return
+  echo testing >&9
   xcode test-without-building "$@" -parallel-testing-enabled NO -resultBundlePath .build/tests.xcresult
   set -m
-  # The timer stops the tests by itself, so the limit holds even when this script was killed.
-  (sleep "$limit" && : > "$timed_out" && stop_group "$CHILD") < /dev/null > /dev/null 2>&1 9>&- &
+  # The timer stops the tests by itself, at the limit or as soon as this script was killed: its tests would disturb
+  # the next check. It then ends with status 0, and ignores the signal below, because it may still be stopping them.
+  (
+    SECONDS=0
+    while [ "$SECONDS" -le "$limit" ] && kill -0 "$$"; do sleep 1; done
+    trap '' TERM
+    stop_group "$CHILD"
+    exit 0
+  ) < /dev/null > /dev/null 2>&1 9>&- &
   TIMER=$!
   set +m
   finish || status=$?
-  # After the limit, the timer may still be stopping processes of the tests.
-  [ -e "$timed_out" ] || kill -TERM -- "-$TIMER" 2> /dev/null
-  wait "$TIMER" 2> /dev/null
-  TIMER=""
-  if [ -e "$timed_out" ]; then
+  kill -TERM -- "-$TIMER" 2> /dev/null
+  if wait "$TIMER" 2> /dev/null; then
+    TIMER=""
     error "the tests were stopped because they did not end within $limit seconds. CHECK_TEST_TIMEOUT changes this limit. The simulator is shut down, and the next check starts it again."
     start_shutdown
-    finish
+    finish_shutdown
     return 1
   fi
+  TIMER=""
+  : > "$LOCK"
   [ "$status" -ne 0 ] || return 0
   error "the tests failed:"
   show_failed_tests
@@ -395,10 +439,15 @@ run_tests() { # run_tests <option> ...: only the tests have a time limit, becaus
 build_and_test() {
   local options
   find_xcode && find_project && take_lock && mkdir -p "$ROOT/.build" && find_simulator || return 1
+  if [ -s "$LOCK" ]; then
+    error "the previous check was killed during its tests, which can block the next ones. The simulator is started again."
+    start_shutdown
+    finish_shutdown
+  fi
   options=(-destination "platform=iOS Simulator,id=$SIMULATOR" -derivedDataPath .build/DerivedData)
   build "the build" build-for-testing "${options[@]}" || return
   if ! run xcrun simctl bootstatus "$SIMULATOR" -b > "$OUTPUT" 2>&1; then
-    error "the simulator \"$SIMULATOR_NAME\" cannot be started:"
+    error "the simulator \"$SIMULATOR_NAME\" cannot be started. If this happens again, delete it with 'xcrun simctl delete \"$SIMULATOR_NAME\"': the next check creates a new one."
     show_output
     return 1
   fi
