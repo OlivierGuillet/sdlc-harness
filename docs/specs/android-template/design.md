@@ -47,7 +47,7 @@ pilot project. The old generator can then be retired.
 #### Acceptance Criteria
 
 1. When the template is copied, the template shall ask for the platform, the project name, the application ID, the minimum SDK and whether to include each of the three features.
-2. The template shall offer `android` as the only platform.
+2. ~~The template shall offer `android` as the only platform.~~ (removed 2026-12-31: replaced by REQ-ios-template-1.1)
 3. If the application ID is not a valid Android application ID, or the minimum SDK is lower than 24, then the template shall refuse the answer and generate no file.
 4. When the template is copied, the generated project shall use the application ID as its namespace, its `applicationId` and the package of its sources, and the project name as its application label.
 5. The generated project shall contain the dependencies, Gradle plugins and source files of the chosen features and none of those of the other features.

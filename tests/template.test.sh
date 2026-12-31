@@ -5,9 +5,9 @@ need_copier
 
 SOURCES=app/src/main/kotlin
 
-expect_refused() { # expect_refused <question=value>: Copier fails and writes nothing
+expect_refused() { # expect_refused <question=value> [question=value ...]: Copier refuses the first one and writes nothing
   local p out; p="$(new_project)"
-  if out="$(render "$p" "$1" 2>&1)"; then fail "$1 was accepted"; fi
+  if out="$(render "$p" "$@" 2>&1)"; then fail "$1 was accepted"; fi
   # A refusal by the question, not another failure of Copier.
   printf '%s' "$out" | grep -qF "${1%%=*}" || fail "$1: the error does not name the question: $out"
   [ -z "$(ls -A "$p")" ] || fail "$1: files were generated: $(ls -A "$p")"
@@ -60,23 +60,19 @@ catalog_versions() { # catalog_versions <catalog>
   awk '/^\[/ { versions = ($0 == "[versions]"); next } versions && / = / { print $1 }' "$1" | LC_ALL=C sort
 }
 
-questions() { # top-level keys of copier.yml that are neither settings nor computed values
-  awk '
+questions() { # questions <platform>: top-level keys of copier.yml that it is asked, without settings and computed values
+  awk -v platform="$1" '
     function flush() { if (key != "" && !computed) print key }
     /^[A-Za-z_]/ { flush(); key = $0; sub(/:.*/, "", key); computed = (key ~ /^_/) }
     /^  when: *false *$/ { computed = 1 }
+    /^  when: .*platform ==/ && index($0, "\047" platform "\047") == 0 { computed = 1 }
     END { flush() }
   ' "$REPO/copier.yml"
 }
 
 REQ_android_template_1_1_asks_for_the_seven_questions() {
-  [ "$(questions | tr '\n' ' ')" = "platform project_name application_id min_sdk navigation hilt room " ] \
-    || fail "questions: $(questions)"
-}
-
-REQ_android_template_1_2_offers_android_only() {
-  expect_refused platform=ios
-  expect_accepted platform=android
+  [ "$(questions android | tr '\n' ' ')" = "platform project_name application_id min_sdk navigation hilt room " ] \
+    || fail "questions: $(questions android)"
 }
 
 REQ_android_template_1_3_refuses_an_invalid_application_id() {
@@ -263,9 +259,8 @@ REQ_android_template_1_6_fits_the_minimum_sdk() {
   done
 }
 
-REQ_android_template_1_7_holds_no_path_of_the_machine() {
-  local p text found; p="$(new_project)"
-  render "$p" || fail "copier exited $?"
+expect_no_machine() { # expect_no_machine <project>: nothing in it refers to this machine
+  local p="$1" text found
   [ -f "$p/.copier-answers.yml" ] || fail "no answers file"
   # Copier records where the template comes from: here a temporary directory, for a real project the public address.
   # The value can go on on the next lines, which then start with a space.
@@ -276,6 +271,12 @@ REQ_android_template_1_7_holds_no_path_of_the_machine() {
     found="$(grep -rlF -e "$text" "$p")"
     [ -z "$found" ] || fail "$text is in: $found"
   done
+}
+
+REQ_android_template_1_7_holds_no_path_of_the_machine() {
+  local p; p="$(new_project)"
+  render "$p" || fail "copier exited $?"
+  expect_no_machine "$p"
 }
 
 REQ_android_template_1_7_renders_without_the_git_configuration_of_the_user() {
@@ -428,8 +429,139 @@ REQ_android_template_5_8_has_one_exception_file_per_security_tool() {
   grep -qxF 'useDefault = true' "$p/.gitleaks.toml" || fail "gitleaks would run without its default rules"
 }
 
+xcode_project() { # xcode_project <project> <jq arguments>: queries its only project.xcproj, whose lists end with a comma
+  local p="$1"; shift
+  tr '\n' ' ' < "$(echo "$p"/*.xcodeproj/project.xcproj)" | sed 's/,\([[:space:]]*[]}]\)/\1/g' | jq -c "$@"
+}
+
+expect_xcode() { # expect_xcode <project> <jq filter> <expected compact JSON>
+  local value; value="$(xcode_project "$1" "$2")" || fail "cannot read the Xcode project"
+  [ "$value" = "$3" ] || fail "$2 is $value"
+}
+
+answered() { # answered <project>: the questions of its answers file, in alphabetical order
+  yaml "$1/.copier-answers.yml" -r '[keys[] | select(startswith("_") | not)] | join(" ")'
+}
+
+REQ_ios_template_1_1_asks_the_questions_of_the_platform() {
+  local p out template; p="$(new_project)"
+  expect_yaml "$REPO/copier.yml" '.platform | [.choices, has("default")]' '[["android","ios"],false]'
+  expect_refused platform=windows
+  template="$(template_repository)" || fail "no template"
+  if out="$(isolated_copier copy --defaults --quiet --vcs-ref HEAD --data project_name="My App" \
+    --data application_id=com.example.myapp --data bundle_id=com.example.myapp "$template" "$p" 2>&1)"; then
+    fail "Copier chose a platform"
+  fi
+  printf '%s' "$out" | grep -qF '"platform" is required' || fail "another error: $out"
+  [ -z "$(ls -A "$p")" ] || fail "files were generated: $(ls -A "$p")"
+
+  [ "$(questions ios | tr '\n' ' ')" = "platform project_name bundle_id min_ios navigation swiftdata " ] \
+    || fail "questions: $(questions ios)"
+  render "$p" || fail "copier exited $?"
+  [ "$(answered "$p")" = "application_id hilt min_sdk navigation platform project_name room" ] \
+    || fail "answers for Android: $(answered "$p")"
+  p="$(new_project)"; render_ios "$p" || fail "copier exited $?"
+  [ "$(answered "$p")" = "bundle_id min_ios navigation platform project_name swiftdata" ] \
+    || fail "answers for iOS: $(answered "$p")"
+}
+
+REQ_ios_template_1_3_refuses_an_invalid_bundle_identifier() {
+  local id p
+  for id in myapp com..x com.example. com.1app com.my_app com.app- 'com.ex ample'; do
+    expect_refused "bundle_id=$id" platform=ios
+  done
+  for id in com.example.my-app com.Example.App; do
+    p="$(new_project)"; render_ios "$p" "bundle_id=$id" || fail "$id was refused"
+    expect_xcode "$p" '.targets[0]["build-settings"].PRODUCT_BUNDLE_IDENTIFIER' "\"$id\""
+  done
+}
+
+REQ_ios_template_1_3_refuses_a_minimum_version_out_of_range() {
+  local version p target='.["build-settings"].IPHONEOS_DEPLOYMENT_TARGET'
+  for version in 17.0 19.0 25.4 28.0 18 latest; do expect_refused "min_ios=$version" platform=ios; done
+  for version in 18.0 18.6 26.0 27.2; do
+    p="$(new_project)"; render_ios "$p" "min_ios=$version" || fail "$version was refused"
+    expect_xcode "$p" "$target" "\"$version\""
+  done
+  p="$(new_project)"; render_ios "$p" || fail "copier exited $?"
+  expect_xcode "$p" "$target" '"18.0"'
+}
+
+REQ_ios_template_1_4_uses_the_name_and_the_identifier() {
+  local p scheme name="Été 2-b"; p="$(new_project)"
+  render_ios "$p" "project_name=$name" bundle_id=com.example.other min_ios=26.1 || fail "copier exited $?"
+  [ -f "$p/$name.xcodeproj/project.xcproj" ] || fail "no project named $name: $(ls "$p")"
+  expect_xcode "$p" '[.targets[] | [.name, .product, .dependencies]]' \
+    "[[\"$name\",\"Products/$name.app\",null],[\"${name}Tests\",\"Products/${name}Tests.xctest\",[\"$name\"]]]"
+  expect_xcode "$p" '[.targets[]["build-settings"] | [.INFOPLIST_KEY_CFBundleDisplayName, .PRODUCT_BUNDLE_IDENTIFIER]]' \
+    "[[\"$name\",\"com.example.other\"],[null,\"com.example.other.tests\"]]"
+  expect_xcode "$p" '.targets[1]["build-settings"].TEST_HOST' "\"\$(BUILT_PRODUCTS_DIR)/$name.app/$name\""
+  expect_xcode "$p" '[.. | objects | .IPHONEOS_DEPLOYMENT_TARGET // empty]' '["26.1"]'
+  scheme="$p/$name.xcodeproj/xcshareddata/xcschemes/$name.xcscheme"
+  [ -f "$scheme" ] || fail "no scheme named $name"
+  # The scheme finds a target by its identifier.
+  [ "$(grep -o 'BlueprintIdentifier = "[^"]*"' "$scheme" | sort -u | grep -o '[0-9A-F]\{24\}')" = \
+    "$(xcode_project "$p" -r '.targets[].id')" ] || fail "the scheme and the project have other targets"
+  [ "$(grep -o 'BuildableName = "[^"]*"' "$scheme" | sort -u)" = "BuildableName = \"$name.app\"
+BuildableName = \"${name}Tests.xctest\"" ] || fail "the scheme builds: $(grep BuildableName "$scheme")"
+  [ "$(grep -o 'ReferencedContainer = "[^"]*"' "$scheme" | sort -u)" = \
+    "ReferencedContainer = \"container:$name.xcodeproj\"" ] || fail "the scheme names another project"
+}
+
+REQ_ios_template_1_7_holds_no_path_nor_team() {
+  local p; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  expect_no_machine "$p"
+  ! grep -rqF DEVELOPMENT_TEAM "$p" || fail "a file names a development team"
+}
+
+# The files of such a folder join its target without being listed.
+REQ_ios_template_1_9_uses_synchronized_folders() {
+  local p; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  expect_xcode "$p" '[.files[] | select(.path) | [.kind, .path, .["target-membership"]]]' \
+    '[["folder","App",["My App"]],["folder","AppTests",["My AppTests"]]]'
+  ls "$p"/App/*.swift "$p"/AppTests/*.swift > /dev/null || fail "a folder has no Swift file"
+  ! grep -qF .swift "$p/My App.xcodeproj/project.xcproj" || fail "the project lists a Swift file"
+}
+
+REQ_ios_template_1_10_leaves_android_projects_alone() {
+  local p found; p="$(new_project)"
+  render "$p" navigation=true hilt=true room=true || fail "copier exited $?"
+  [ -f "$p/settings.gradle.kts" ] || fail "no project was generated"
+  found="$(find "$p" -name '*.swift' -o -name '*.xcodeproj' -o -name .swiftlint.yml -o -name .swift-format)"
+  [ -z "$found" ] || fail "iOS files: $found"
+}
+
+REQ_ios_template_2_7_uses_swift_6_and_no_package() {
+  local p; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  # At the level of the project, for both targets.
+  expect_xcode "$p" '[.. | objects | .SWIFT_VERSION // empty]' '["6.0"]'
+  expect_xcode "$p" '[.. | objects | .SWIFT_TREAT_WARNINGS_AS_ERRORS // empty]' '["YES"]'
+  expect_xcode "$p" '.["build-settings"] | [.SWIFT_VERSION, .SWIFT_TREAT_WARNINGS_AS_ERRORS]' '["6.0","YES"]'
+  ! grep -qi package "$p/My App.xcodeproj/project.xcproj" || fail "the project names a package"
+  [ -z "$(find "$p" -name 'Package.*')" ] || fail "there is a package file"
+}
+
+REQ_ios_template_2_8_supports_iphone_and_ipad() {
+  local p; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  expect_xcode "$p" '[.. | objects | .TARGETED_DEVICE_FAMILY // empty]' '["1,2"]'
+}
+
+REQ_ios_template_5_9_has_one_exception_file_per_security_tool() {
+  local p file; p="$(new_project)"
+  render_ios "$p" || fail "copier exited $?"
+  for file in .gitleaks.toml .mobsf .semgrep-exceptions osv-scanner.toml; do
+    [ -f "$p/$file" ] || fail "no $file"
+    grep -qF "\`$file\`" "$p/README.md" || fail "the README does not name $file"
+  done
+  # Without this line, a configuration file replaces the rules of gitleaks and nothing is found.
+  grep -qxF 'useDefault = true' "$p/.gitleaks.toml" || fail "gitleaks would run without its default rules"
+}
+
 run_case REQ_android_template_1_1_asks_for_the_seven_questions
-run_case REQ_android_template_1_2_offers_android_only
 run_case REQ_android_template_1_3_refuses_an_invalid_application_id
 run_case REQ_android_template_1_3_refuses_a_minimum_sdk_out_of_range
 run_case REQ_android_template_1_3_refuses_a_project_name_with_other_characters
@@ -451,4 +583,14 @@ run_case REQ_android_template_5_11_cancels_the_previous_run_of_a_pull_request
 run_case REQ_android_template_6_1_updates_gradle_and_actions_weekly
 run_case REQ_android_template_6_1_ignores_what_the_template_updates
 run_case REQ_android_template_6_2_groups_kotlin_ksp_and_compose
+run_case REQ_ios_template_1_1_asks_the_questions_of_the_platform
+run_case REQ_ios_template_1_3_refuses_an_invalid_bundle_identifier
+run_case REQ_ios_template_1_3_refuses_a_minimum_version_out_of_range
+run_case REQ_ios_template_1_4_uses_the_name_and_the_identifier
+run_case REQ_ios_template_1_7_holds_no_path_nor_team
+run_case REQ_ios_template_1_9_uses_synchronized_folders
+run_case REQ_ios_template_1_10_leaves_android_projects_alone
+run_case REQ_ios_template_2_7_uses_swift_6_and_no_package
+run_case REQ_ios_template_2_8_supports_iphone_and_ipad
+run_case REQ_ios_template_5_9_has_one_exception_file_per_security_tool
 finish

@@ -21,7 +21,7 @@ if [ -n "$(ls -A "$directory" 2>/dev/null)" ]; then echo "generate.sh: $director
 command -v copier >/dev/null 2>&1 || { echo "generate.sh: copier is not installed" >&2; exit 1; }
 
 isolate_git
-answers=()
+answers=(platform=android)
 for feature in navigation hilt room; do
   case "-$combination-" in
     *"-$feature-"*) answers+=("$feature=true") ;;

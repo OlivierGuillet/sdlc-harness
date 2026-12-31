@@ -1,0 +1,5 @@
+# The default rules of SwiftLint. scripts/check.sh sets its version.
+disabled_rules:
+  - statement_position # needs SourceKit, which scripts/check.sh does not use
+excluded:
+  - .build

@@ -1,0 +1,14 @@
+# Exceptions of mobsfscan, which looks for insecure code and settings. Give the reason of each rule.
+# mobsfscan reads the first item of this list only: keep every key in it. Example:
+#
+# ---
+# - ignore-rules:
+#   # MD5 only names a file in the cache.
+#   - ios_weak_hash
+#
+# The shared CI accepts by default the rules that only report a missing hardening measure, such as
+# certificate pinning. To have one of them reported, name it with a severity. Example:
+#
+# ---
+# - severity-overrides:
+#     ios_cert_pinning: WARNING

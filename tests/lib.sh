@@ -126,10 +126,16 @@ isolated_copier() (
 )
 
 # generate <template> <directory> [question=value ...]: generates a project from the last commit
-# of a template and returns Copier's status. The name and the application ID have a default value.
+# of a template and returns Copier's status. The platform is Android unless it is given. The name and
+# the identifier have a default value.
 generate() (
   template="$1"; directory="$2"; shift 2
-  data=(--data project_name="My App" --data application_id=com.example.myapp)
+  platform=android
+  for answer in "$@"; do
+    case "$answer" in platform=*) platform="${answer#*=}" ;; esac
+  done
+  case "$platform" in ios) id=bundle_id ;; *) id=application_id ;; esac
+  data=(--data project_name="My App" --data "$id=com.example.myapp" --data "platform=$platform")
   for answer in "$@"; do data+=(--data "$answer"); done
   isolated_copier copy --defaults --quiet --vcs-ref HEAD "${data[@]}" "$template" "$directory"
 )
@@ -138,6 +144,12 @@ generate() (
 render() {
   local template; template="$(template_repository)" || return 1
   generate "$template" "$@"
+}
+
+# render_ios <directory> [question=value ...]: same, for an iOS project
+render_ios() {
+  local directory="$1"; shift
+  render "$directory" platform=ios "$@"
 }
 
 # For the scripts of tests/android, which build a generated project.

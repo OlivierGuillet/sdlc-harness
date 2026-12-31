@@ -1,0 +1,82 @@
+# {{ project_name }}
+
+iOS application for iPhone and iPad, written in Swift with SwiftUI.
+
+## Requirements
+
+- Xcode 27.2 or later, selected with `xcode-select`
+- An iOS version for the simulator: `xcodebuild -downloadPlatform iOS`
+
+Open `{{ project_name }}.xcodeproj`: there is nothing else to install. A file added to `App/` or `AppTests/`
+is compiled without a change of the project.
+
+## Checks
+
+| Command | What it does |
+|---|---|
+| `scripts/check.sh format [file ...]` | formats the given Swift files, or all of them |
+| `scripts/check.sh lint` | checks the formatting, then runs SwiftLint |
+| `scripts/check.sh fast` | the same, then builds the application and runs the unit tests on a simulator |
+| `scripts/check.sh full` | the same, then the release build for a device, without signing it |
+| `scripts/check.sh env` | prints the versions of Xcode, of the simulator and of SwiftLint that it uses |
+
+The first run downloads SwiftLint into `.build/`. A warning of the compiler is an error. The tests are stopped
+after 300 seconds; `CHECK_TEST_TIMEOUT` changes this limit.
+
+The tests run on a simulator named `Harness tests`, which the script creates, shares between projects and leaves
+running, because starting it takes longer than the tests. To remove it:
+
+```
+xcrun simctl shutdown "Harness tests"
+xcrun simctl delete "Harness tests"
+```
+
+## What GitHub does not check
+
+GitHub runs the lint and the security tools on Linux. It neither builds the application nor runs its tests: the
+pre-push hook does, on the Mac, with `scripts/check.sh fast`. It refuses a push when the checkout is not exactly
+the pushed commit, so commit or set aside unfinished work first. Nothing catches what `git push --no-verify`
+lets through.
+
+## Running on a device
+
+Xcode signs the application for a device. At the first run, choose your team in "Signing & Capabilities" of the
+target `{{ project_name }}`: Xcode writes it in the project. The simulator needs no signing.
+
+## Security exceptions
+
+The CI runs four security tools. When one of them reports something that does not apply to this project, add an
+exception, with its reason, to the file of the tool:
+
+| Tool | Looks for | Exceptions |
+|---|---|---|
+| gitleaks | secrets in the history | `.gitleaks.toml` |
+| mobsfscan | insecure iOS code and settings | `.mobsf` |
+| Semgrep | insecure code | `.semgrep-exceptions` |
+| OSV-Scanner | known vulnerabilities in the Swift packages | `osv-scanner.toml` |
+
+## Swift packages
+
+The project has none. When you add one in Xcode, commit the `Package.resolved` that Xcode writes: the CI looks for
+vulnerabilities in it and fails without it. Choose a version rule such as "Up to Next Major Version": Dependabot
+updates `Package.resolved`, but not an exact version written in the project.
+
+## Template updates
+
+This project was generated with [Copier](https://copier.readthedocs.io). To get the latest version of
+its check script, CI and tool configuration, commit your work, then run:
+
+```
+copier update --defaults
+```
+
+`--defaults` keeps the answers given when the project was created. The application code, the Xcode project
+and this file are not changed. Review the result, solve the conflicts if there are any, and commit.
+
+## After a clone
+
+Git does not enable the hooks of a repository by itself. Run this once in each new clone:
+
+```
+git config core.hooksPath .githooks
+```

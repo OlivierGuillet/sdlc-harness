@@ -1,0 +1,7 @@
+# Exceptions of OSV-Scanner, which looks for known vulnerabilities in the dependencies of the
+# release application. Give the reason, and a date after which the exception ends. Example:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2027-06-30
+# reason = "The application does not call the vulnerable function."
