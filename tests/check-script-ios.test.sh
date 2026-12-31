@@ -505,9 +505,8 @@ REQ_ios_template_3_6_cleans_up_when_interrupted() {
   # it does not wait for the end of the tests.
   export TEST_MODE=deaf; rm -f "$FAKES/pids" "$FAKES/shutdown-first"; : > "$CALLS"
   start_check fast; wait_until [ -s "$FAKES/pids" ]; kill -TERM "$CHECK"
-  wait_until grep -qF "simctl|shutdown|" "$CALLS"; kill -HUP "$CHECK" 2> /dev/null; end_check
+  wait_until [ -e "$FAKES/shutdown-first" ]; kill -HUP "$CHECK" 2> /dev/null; end_check
   xargs kill -KILL < "$FAKES/pids" 2> /dev/null
-  [ -e "$FAKES/shutdown-first" ] || fail "the shutdown waited for the end of the tests"
   assert_builds "$BUILD" "$BOOT" "$TEST" "simctl|shutdown|HARNESS"
   export TEST_MODE=; check fast; assert_success # it may start the simulator again, as after a killed run
   export TEST_MODE=blocks
