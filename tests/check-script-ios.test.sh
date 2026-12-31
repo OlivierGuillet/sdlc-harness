@@ -22,7 +22,8 @@ new_ios_project() {
   export SWIFT_FORMAT_EXIT=0 SWIFT_FORMAT_STDERR="" SWIFT_FORMAT_MISSING="" SWIFTLINT_EXIT=0 CURL_FAILURE="" ARCHIVE=""
   export BAD_TOOL="" BAD_FILE="" XCODE_VERSION=$'Xcode 27.3\nBuild version 27C47' XCODE_EXIT=0
   export BUILD_EXIT=0 BUILD_OUTPUT="" RELEASE_EXIT=0 TEST_EXIT=0 TEST_OUTPUT="" TEST_MODE=""
-  export BOOT_EXIT=0 DEPLOYMENT_TARGETS="18.0 18.0"
+  export BOOT_EXIT=0 DEPLOYMENT_TARGETS="18.0 18.0" UNINSTALL_EXIT=0 UNINSTALL_MODE=""
+  export APPLICATIONS="" # what a build for the tests makes, "<name>|<bundle identifier>" on each line
   export USER_TEMP="$P/../user temp/" # it holds the lock, never the one of the real checks
   unset CHECK_TEST_TIMEOUT CHECK_PUSHED_COMMITS
   mkdir -p "$FAKES" "$USER_TEMP"; : > "$CALLS"
@@ -31,6 +32,7 @@ new_ios_project() {
   cat > "$FAKES/log.inc" <<'FAKE'
 log() { { printf '%s|' "$@"; echo; } >> "$CALLS"; }
 refuse_input() { local input; input="$(cat)"; [ -z "$input" ] || log input "$input"; }
+refuse_lock() { ! { : >&9; } 2> /dev/null || log "the lock is given to" "$@"; }
 FAKE
   cat > "$FAKES/uname" <<'FAKE'
 #!/usr/bin/env bash
@@ -56,6 +58,13 @@ FAKE
 #!/usr/bin/env bash
 case "${1:-}" in simctl | xcresulttool) tool="$1"; shift; . "$FAKES/$tool.inc" ;; *) . "$FAKES/swift-format.inc" ;; esac
 FAKE
+  # plutil is a tool of macOS. The Info.plist of a fake application holds only its identifier.
+  cat > "$FAKES/plutil" <<'FAKE'
+#!/usr/bin/env bash
+. "$FAKES/log.inc"
+refuse_input; refuse_lock plutil
+[ "$#" = 6 ] && [ "$1 $2 $3 $4 $5" = "-extract CFBundleIdentifier raw -o -" ] && cat "$6"
+FAKE
   # The devices are in a file that the calls change, as the real ones do.
   cat > "$FAKES/simctl.inc" <<'FAKE'
 . "$FAKES/log.inc"
@@ -68,6 +77,10 @@ case "$1" in
   bootstatus) exit "$BOOT_EXIT" ;;
   shutdown) # the file tells that the tests were still running
     if [ -s "$FAKES/pids" ] && kill -0 "$(head -n 1 "$FAKES/pids")" 2> /dev/null; then touch "$FAKES/shutdown-first"; fi ;;
+  uninstall) refuse_lock simctl uninstall
+    if [ "$UNINSTALL_MODE" = blocks ]; then sleep 60 & printf '%s\n' "$$" "$!" > "$FAKES/pids"; wait; fi
+    [ "$UNINSTALL_EXIT" = 0 ] || echo "the simulator refuses" >&2
+    exit "$UNINSTALL_EXIT" ;;
   delete) change_devices --arg id "$2" '.devices[] |= map(select(.udid != $id))' ;;
 esac
 FAKE
@@ -89,7 +102,13 @@ case "$*" in "-showBuildSettings build-for-testing -project "*" -scheme "*" -jso
 esac
 log xcodebuild "$@"; refuse_input
 case "$1" in
-  build-for-testing) printf '%s\n' "$BUILD_OUTPUT"; exit "$BUILD_EXIT" ;;
+  build-for-testing)
+    while IFS='|' read -r name identifier; do
+      [ -n "$name" ] || continue
+      mkdir -p ".build/DerivedData/Build/Products/Debug-iphonesimulator/$name.app"
+      echo "$identifier" > ".build/DerivedData/Build/Products/Debug-iphonesimulator/$name.app/Info.plist"
+    done <<< "$APPLICATIONS"
+    printf '%s\n' "$BUILD_OUTPUT"; exit "$BUILD_EXIT" ;;
   build) printf '%s\n' "$BUILD_OUTPUT"; exit "$RELEASE_EXIT" ;;
 esac
 if [ -e .build/tests.xcresult ]; then echo "Existing file at -resultBundlePath"; exit 64; fi
@@ -447,6 +466,33 @@ $TEST"; use_calls HARNESS Other
   assert_builds "$first_calls" "$BUILD" "$BOOT" "$TEST"
 }
 
+# The tests run inside the application. The one of another run, branch or project left its data on the simulator, and
+# the application that cannot read them stops before the tests begin.
+REQ_ios_template_3_6_tests_without_the_data_of_a_previous_run() {
+  new_ios_project; use_calls HARNESS; export APPLICATIONS="Été 1|com.example.été
+-1 app|com.example.other"
+  mkdir -p "$P/.build/DerivedData/Build/Products/Release-iphoneos/Été 1.app"
+  local clean="simctl|uninstall|HARNESS|com.example.other|
+simctl|uninstall|HARNESS|com.example.été"
+  check fast
+  assert_success; assert_calls "$BUILD" "$BOOT" "$clean" "$TEST"; [ -z "$OUT$ERR" ] || fail "output: $OUT $ERR"
+}
+
+REQ_ios_template_3_6_keeps_the_result_when_the_data_stay() {
+  new_ios_project; use_calls HARNESS; export APPLICATIONS="Été 1|com.example.app"
+  local clean="simctl|uninstall|HARNESS|com.example.app"
+  echo '{"testFailures": [{"testName": "adds", "testIdentifierString": "adds()", "failureText": "wrong"}]}' > "$FAKES/summary.json"
+  export UNINSTALL_EXIT=1; check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$clean" "$TEST"
+  assert_error "the simulator refuses"; assert_error "Été 1.app"
+  export TEST_EXIT=65; check fast
+  assert_failure; assert_error "Été 1.app"; assert_error "adds [adds()]"
+  # An application whose Info.plist cannot be read.
+  export UNINSTALL_EXIT=0 TEST_EXIT=0; rm "$FAKES/plutil"; printf '#!/bin/sh\nexit 1\n' > "$FAKES/plutil"; chmod +x "$FAKES/plutil"
+  : > "$CALLS"; check fast
+  assert_success; assert_builds "$BUILD" "$BOOT" "$TEST"; assert_error "Été 1.app"
+}
+
 # Xcode starts services that stay. A script that is killed cannot stop its own processes either.
 REQ_ios_template_3_6_gives_the_lock_to_no_other_process() {
   new_ios_project; export TEST_MODE=leaves; check fast
@@ -509,6 +555,12 @@ REQ_ios_template_3_6_cleans_up_when_interrupted() {
   xargs kill -KILL < "$FAKES/pids" 2> /dev/null
   assert_builds "$BUILD" "$BOOT" "$TEST" "simctl|shutdown|HARNESS"
   export TEST_MODE=; check fast; assert_success # it may start the simulator again, as after a killed run
+  # Before the tests, while the application is uninstalled.
+  export UNINSTALL_MODE=blocks APPLICATIONS="Été 1|com.example.app"; rm -f "$FAKES/pids"; : > "$CALLS"
+  start_check fast; wait_until [ -s "$FAKES/pids" ]; kill -TERM "$CHECK"; end_check
+  [ "$STATUS" = 143 ] && [ -z "$ERR" ] || fail "uninstall: status $STATUS: $ERR"
+  assert_no_process; assert_builds "$BUILD" "$BOOT" "simctl|uninstall|HARNESS|com.example.app" "simctl|shutdown|HARNESS"
+  rm -r "$P/.build/DerivedData"; export UNINSTALL_MODE="" APPLICATIONS=""
   export TEST_MODE=blocks
   # While it waits for the lock, the simulator is the one of the other run.
   rm -f "$FAKES/pids"; : > "$CALLS"; start_check fast; wait_until [ -s "$FAKES/pids" ]
@@ -803,6 +855,8 @@ run_case REQ_ios_template_3_6_shows_the_errors_of_the_compiler
 run_case REQ_ios_template_3_6_shows_the_reason_of_a_failed_test
 run_case REQ_ios_template_3_6_needs_one_xcode_project
 run_case REQ_ios_template_3_6_runs_one_check_at_a_time
+run_case REQ_ios_template_3_6_tests_without_the_data_of_a_previous_run
+run_case REQ_ios_template_3_6_keeps_the_result_when_the_data_stay
 run_case REQ_ios_template_3_6_gives_the_lock_to_no_other_process
 run_case REQ_ios_template_3_6_is_not_disturbed_by_a_killed_run
 run_case REQ_ios_template_3_6_stops_blocked_tests

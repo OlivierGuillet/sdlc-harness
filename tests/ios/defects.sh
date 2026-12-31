@@ -120,6 +120,18 @@ REQ_ios_template_9_3_refuses_a_failing_test() {
   expect_accepted_without_the_defect run_check fast
 }
 
+# The tests run inside the application, which opens its store at its start. It cannot read the one of the previous
+# run, whose property has another type.
+REQ_ios_template_3_6_tests_after_a_change_of_the_model() {
+  edit App/Storage/Item.swift 's/^    var title: String$/&\
+    var rank = 0/'
+  run_check fast
+  expect_accepted
+  edit App/Storage/Item.swift 's/var rank = 0/var rank = "first"/'
+  run_check fast
+  expect_accepted
+}
+
 REQ_ios_template_1_9_compiles_a_new_file() {
   add_a_view
   run_check fast
@@ -217,6 +229,7 @@ try_and_name REQ_ios_template_9_3_refuses_a_formatting_defect
 try_and_name REQ_ios_template_9_3_refuses_a_lint_defect
 try_and_name REQ_ios_template_3_8_refuses_a_compiler_warning
 try_and_name REQ_ios_template_9_3_refuses_a_failing_test
+try_and_name REQ_ios_template_3_6_tests_after_a_change_of_the_model
 try_and_name REQ_ios_template_1_9_compiles_a_new_file
 try_and_name REQ_ios_template_7_2_refuses_an_uncommitted_file
 try_and_name REQ_ios_template_9_3_refuses_a_vulnerable_package

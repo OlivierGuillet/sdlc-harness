@@ -402,6 +402,19 @@ show_failed_tests() { # prints the name and the reason of each failed test, or e
   if [ -n "$failures" ]; then printf '%s\n' "$failures" >&2; else is_ios_too_old || show_output; fi
 }
 
+# uninstall_applications: the tests run inside the application, which opens its store on a simulator that all the
+# projects share. Data of another run, branch or project can stop it before the tests begin. simctl accepts an
+# application that is not installed. A failure here does not decide the result: the tests do.
+uninstall_applications() {
+  local application identifier
+  for application in .build/DerivedData/Build/Products/*-iphonesimulator/*.app; do
+    [ -d "$application" ] || continue
+    identifier="$(exec 9>&-; plutil -extract CFBundleIdentifier raw -o - "$application/Info.plist" < /dev/null)" &&
+      run xcrun simctl uninstall "$SIMULATOR" "$identifier" && continue
+    error "cannot uninstall ${application##*/} from the simulator. Its tests start with the data of a previous run, which can stop them."
+  done
+}
+
 run_tests() { # run_tests <option> ...: only the tests have a time limit, because only they were seen to block
   local status=0 limit="${CHECK_TEST_TIMEOUT:-300}"
   rm -rf .build/tests.xcresult || return
@@ -451,6 +464,7 @@ build_and_test() {
     show_output
     return 1
   fi
+  uninstall_applications
   run_tests "${options[@]}"
 }
 

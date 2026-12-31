@@ -416,6 +416,10 @@ Written for bash 3.2, with the contract of the other platforms.
   simulator to its end, release build included. A second run waits for the first one, whatever
   the project, and says so. The file also tells that a run was killed during its tests: the next
   one then starts the simulator again.
+- **Clean application**: the script uninstalls the application before the tests. They run inside
+  it, and its real store stays on the shared simulator: after a change of the SwiftData model,
+  in another branch or in another project with the same identifier, it could not open the store
+  and stopped before the tests.
 - **Time limit**: only the tests have one, 300 seconds by default, because only they were
   seen to block. `CHECK_TEST_TIMEOUT` changes it for a project with long tests. When it is
   reached, the script stops the simulator, so that the next run starts from a clean one,
