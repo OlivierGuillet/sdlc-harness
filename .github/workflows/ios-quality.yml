@@ -1,8 +1,8 @@
 # The CI of every project generated from project/ios. Their ci.yml calls it at "@v1": a change here reaches
 # all of them. It checks out the project in "project" and this repository in "harness".
 #
-# It checks on Linux what needs no Xcode: the CI minutes of private repositories leave no room for macOS. The
-# Mac of the developer builds and tests, before each push.
+# It checks on Linux what needs no Xcode: the CI minutes of private repositories leave no room for macOS.
+# Nothing on GitHub builds or tests the application: the pre-push hook does, on the Mac of the developer.
 #
 # The caller decides when it runs and which run it cancels. A concurrency group here, with the name the
 # caller uses, would cancel the run itself.
@@ -83,6 +83,9 @@ jobs:
           cat >> "$GITHUB_STEP_SUMMARY" <<'SUMMARY'
           ## Build and tests
 
-          This run has neither built nor tested the application. `scripts/check.sh fast` does it on a Mac. The
-          pre-push hook runs it before each push, unless the push was made with `--no-verify`.
+          This run has neither built nor tested the application, and nothing else on GitHub does. The pre-push
+          hook does it with `scripts/check.sh fast`, on a Mac where it is enabled.
+
+          The hook has not seen a pull request of Dependabot, a change made on GitHub or a push with
+          `--no-verify`: check out the branch on a Mac and run `scripts/check.sh fast` before you merge.
           SUMMARY

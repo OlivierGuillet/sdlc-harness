@@ -574,6 +574,7 @@ REQ_ios_template_1_10_leaves_android_projects_alone() {
   [ -f "$p/settings.gradle.kts" ] || fail "no project was generated"
   found="$(find "$p" -name '*.swift' -o -name '*.xcodeproj' -o -name .swiftlint.yml -o -name .swift-format)"
   [ -z "$found" ] || fail "iOS files: $found"
+  expect_yaml "$p/.copier-answers.yml" '[keys[] | select(. == "bundle_id" or . == "min_ios" or . == "swiftdata")]' '[]'
 }
 
 REQ_ios_template_2_7_uses_swift_6_and_no_package() {

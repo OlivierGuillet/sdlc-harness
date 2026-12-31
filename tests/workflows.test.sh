@@ -353,7 +353,9 @@ REQ_ios_template_5_14_says_what_was_not_checked() {
   export GITHUB_STEP_SUMMARY="$workspace/the summary"
   echo before > "$GITHUB_STEP_SUMMARY"
   run_steps "$step" "$workspace" || fail "the step failed"
-  for text in before 'neither built nor tested' '`scripts/check.sh fast`'; do
+  # The pre-push hook sees neither the commits of Dependabot nor those made on GitHub.
+  for text in before 'neither built nor tested' '`scripts/check.sh fast`' Dependabot 'made on GitHub' '`--no-verify`' \
+    'before you merge'; do
     grep -qF -e "$text" "$GITHUB_STEP_SUMMARY" || fail "no '$text' in the summary: $(cat "$GITHUB_STEP_SUMMARY")"
   done
 }

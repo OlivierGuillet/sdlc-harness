@@ -280,9 +280,9 @@ REQ_android_template_4_4_records_the_tag() {
 }
 
 # Every Android project made before iOS gets this update.
-REQ_ios_template_1_10_updates_an_android_project_without_a_change() {
+REQ_ios_template_1_10_updates_an_android_project_without_ios() {
   git -C "$REPO" cat-file -e "$BEFORE_IOS^{commit}" 2>/dev/null || fail "this clone does not hold the commit $BEFORE_IOS"
-  local template latest project features changed
+  local template latest project features fresh file
   latest="$(template_repository)" || fail "no template"
   template="$(new_project)"; git_repo "$template"
   git -C "$REPO" archive "$BEFORE_IOS" copier.yml project | tar -xf - -C "$template" || fail "no template of $BEFORE_IOS"
@@ -298,10 +298,20 @@ REQ_ios_template_1_10_updates_an_android_project_without_a_change() {
   release "$template" v1.1.0
   while IFS= read -r project; do
     update "$project"
-    changed="$(git -C "$project" status --porcelain --untracked-files=all --ignored)"
-    [ "$changed" = " M $ANSWERS" ] || fail "changed by the update: $changed"
-    changed="$(git -C "$project" diff -U0 | grep '^[-+][^-+]' | cut -d' ' -f1 | tr '\n' ' ')"
-    [ "$changed" = "-_commit: +_commit: " ] || fail "changed in the answers: $(git -C "$project" diff)"
+    git -C "$project" -c core.quotePath=false status --porcelain --untracked-files=all --ignored > "$TMP_ROOT/changes"
+    [ -s "$TMP_ROOT/changes" ] || fail "the update did nothing"
+    while IFS= read -r file; do
+      is_tooling "${file:3}" || fail "changed by the update, but not an Android tooling file: $file"
+    done < "$TMP_ROOT/changes"
+
+    # The tooling is the one of a new project with the same answers.
+    features="$(yaml "$project/$ANSWERS" .navigation)"
+    fresh="$(generated_project "$template" navigation="$features" hilt="$features" room="$features")" || fail "no new project"
+    for file in $TOOLING_FILES; do
+      [ ! -e "$project/$file" ] && [ ! -e "$fresh/$file" ] || cmp "$project/$file" "$fresh/$file" ||
+        fail "not the same as in a new project: $file"
+    done
+    expect_yaml "$project/$ANSWERS" '[keys[] | select(. == "bundle_id" or . == "min_ios" or . == "swiftdata")]' '[]'
   done < "$TMP_ROOT/projects"
 }
 
@@ -317,8 +327,8 @@ run_case REQ_ios_template_4_2_does_not_bring_back_a_deleted_file
 run_case REQ_ios_template_4_2_every_template_file_is_classified
 # A clone may lack the old commit. The CI must have it: there, the case fails.
 if [ -n "${CI:-}" ] || git -C "$REPO" cat-file -e "$BEFORE_IOS^{commit}" 2>/dev/null; then
-  run_case REQ_ios_template_1_10_updates_an_android_project_without_a_change
+  run_case REQ_ios_template_1_10_updates_an_android_project_without_ios
 else
-  echo "skip REQ_ios_template_1_10_updates_an_android_project_without_a_change: this clone does not hold $BEFORE_IOS"
+  echo "skip REQ_ios_template_1_10_updates_an_android_project_without_ios: this clone does not hold $BEFORE_IOS"
 fi
 finish

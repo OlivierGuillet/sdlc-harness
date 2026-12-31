@@ -33,10 +33,13 @@ xcrun simctl delete "Harness tests"
 
 ## What GitHub does not check
 
-GitHub runs the lint and the security tools on Linux. It neither builds the application nor runs its tests: the
-pre-push hook does, on the Mac, with `scripts/check.sh fast`. It refuses a push when the checkout is not exactly
-the pushed commit, so commit or set aside unfinished work first. Nothing catches what `git push --no-verify`
-lets through.
+GitHub runs the lint and the security tools on Linux. Nothing there builds the application or runs its tests: the
+pre-push hook does, with `scripts/check.sh fast`, on a Mac where it is [enabled](#after-a-clone). It refuses a push
+when the checkout is not exactly the pushed commit, so commit or set aside unfinished work first.
+
+The hook does not see a pull request of Dependabot, a change made on GitHub or a push with `--no-verify`. A green
+run on GitHub does not say that they build: check out the branch on a Mac and run `scripts/check.sh fast` before you
+merge.
 
 ## Running on a device
 
@@ -59,7 +62,8 @@ exception, with its reason, to the file of the tool:
 
 The project has none. When you add one in Xcode, commit the `Package.resolved` that Xcode writes: the CI looks for
 vulnerabilities in it. Choose a version rule such as "Up to Next Major Version": Dependabot updates
-`Package.resolved`, but not an exact version written in the project.
+`Package.resolved`, but not an exact version written in the project. GitHub neither builds nor tests its pull
+requests: check out the branch and run `scripts/check.sh fast` before you merge one.
 
 The CI fails when a remote package that the project names, in Xcode or in a `Package.swift`, is in no committed
 `Package.resolved`:

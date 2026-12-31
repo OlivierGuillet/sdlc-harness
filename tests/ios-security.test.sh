@@ -24,7 +24,7 @@ REMOTE='"packages": [
 
 MISSING="no Package.resolved of the commit holds these packages of the project"
 LOG="See the log of this step."
-UNREADABLE="these files name a package without a literal address"
+UNREADABLE="these files name a package without a literal address. Write"
 
 # setup: sets P, a committed project with one remote package, and what fake_security_tools sets
 setup() {

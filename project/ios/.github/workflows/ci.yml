@@ -1,5 +1,5 @@
 # Runs "scripts/check.sh lint" and the security tools, as described in the shared workflow. It neither builds
-# nor tests the application: "scripts/check.sh fast" does, on the Mac, before each push.
+# nor tests the application: "scripts/check.sh fast" does, on a Mac. README.md says when to run it by hand.
 # "copier update" keeps this file up to date: put the workflows of the project in other files.
 name: CI
 

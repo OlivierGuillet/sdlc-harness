@@ -121,7 +121,7 @@ run_osv_scanner() {
 
   without_address="$(files_without_address)" || without_address="unknown"
   if [ -n "$without_address" ]; then
-    could_not_run "$tool" "these files name a package without a literal address, write one or, if the package \
+    could_not_run "$tool" "these files name a package without a literal address. Write one or, if the package \
 is commented out, remove it: $without_address"
   fi
   found="$(missing_packages)" || found="unknown"
