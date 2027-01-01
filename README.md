@@ -279,7 +279,7 @@ Whatever the recipe, commit `.harness`, `CLAUDE.md`, `.gitignore`, `docs/`, and 
 You need the harness, [installed](#install-on-a-fresh-machine) from a clone of this repository, and:
 
 - `git`, with your name and email address set, and `jq`;
-- [Copier](https://copier.readthedocs.io), version 9.10 or later;
+- [Copier](https://copier.readthedocs.io), version 9.12 or later;
 - `gh`, signed in with `gh auth login`;
 - a JDK 21 or later;
 - the Android SDK, installed with Android Studio, with its licenses accepted;

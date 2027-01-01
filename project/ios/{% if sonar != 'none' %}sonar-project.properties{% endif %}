@@ -1,0 +1,17 @@
+# Settings of Sonar for this project. They are yours: "copier update" never changes this file.
+#
+# What belongs here: the directories of the code and those of the tests, separated by commas (add those of
+# a local package), and what Sonar should leave out, for example:
+#
+#   sonar.exclusions=App/Legacy/**
+#   sonar.coverage.exclusions=App/**/*View.swift
+#
+# The CI sets the key of the project and the paths of the reports, and also leaves out of the coverage the
+# files that no Mac has measured.
+# It ignores what names a server, an organization or a token, and sonar.qualitygate.wait.
+#
+# This file turns Sonar on. To turn it off, do not delete it: run "copier update --defaults --data sonar=none".
+
+sonar.sources=App
+sonar.tests=AppTests
+sonar.sourceEncoding=UTF-8

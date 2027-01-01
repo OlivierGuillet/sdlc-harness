@@ -98,6 +98,16 @@ expect_no_text_of_the_caller() {
   expect_steps 'steps | map(.run // "" | select(contains("${{")))' '[]'
 }
 
+# generated_workflows: lists the workflows of a project of each platform, without Sonar then with it. Needs Copier.
+generated_workflows() {
+  local answers project
+  for answers in "android none" "android server" "ios none" "ios cloud"; do
+    project="$TMP_ROOT/workflows of ${answers% *} with ${answers#* }"
+    [ -d "$project" ] || render "$project" "platform=${answers% *}" "sonar=${answers#* }" || return 1
+    find "$project/.github/workflows" -type f
+  done
+}
+
 expect_no_concurrency() {
   # The group of the caller, used again here, would cancel the run itself.
   expect_yaml "$WORKFLOW" '[., .jobs[] | select(has("concurrency"))]' '[]'
@@ -263,11 +273,12 @@ REQ_android_template_5_11_leaves_the_concurrency_to_the_caller() {
   expect_no_concurrency
 }
 
-REQ_android_template_5_12_uses_linux_runners_only() {
+REQ_android_template_5_12_uses_linux_runners_only() { # needs Copier
   # Not the CI of this repository: iOS projects are built on macOS there, where these runners are free.
   local files=() file
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
   while IFS= read -r file; do files+=("$file"); done < <(
-    find "$REPO/.github/workflows" "$REPO/project/android/.github/workflows" -type f ! -path "$OWN")
+    find "$REPO/.github/workflows" -type f ! -path "$OWN"; cat "$TMP_ROOT/generated")
   expect_linux_runners "${files[@]}"
 }
 
@@ -339,11 +350,12 @@ REQ_ios_template_5_12_leaves_the_concurrency_to_the_caller() {
   local WORKFLOW="$IOS"; expect_no_concurrency
 }
 
-REQ_ios_template_5_13_uses_linux_runners_only() {
+REQ_ios_template_5_13_uses_linux_runners_only() { # needs Copier
   local files=("$IOS") file
   expect_linux_runners "$IOS" # the other files may only call it
-  while IFS= read -r file; do files+=("$file"); done < <(find "$REPO"/project/*/.github/workflows -type f)
-  [ "${#files[@]}" -ge 3 ] || fail "not a workflow per platform: ${files[*]}"
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
+  while IFS= read -r file; do files+=("$file"); done < "$TMP_ROOT/generated"
+  [ "${#files[@]}" -ge 5 ] || fail "not a workflow per platform and choice of Sonar: ${files[*]}"
   expect_linux_runners "${files[@]}"
 }
 
@@ -443,14 +455,17 @@ REQ_android_template_9_1_gives_nothing_to_a_pull_request() {
   expect_steps 'steps | map(.run // "" | select(contains("${{")))' '[]'
 }
 
-REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request() {
-  local template="$REPO/project/android/.github/workflows/ci.yml"
+REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request() { # needs Copier
+  local file
   expect_yaml "$OWN" '.concurrency["cancel-in-progress"]' true
   # Each commit on main has its own group.
   expect_yaml "$OWN" .concurrency.group '"sdlc-harness-${{ github.event.pull_request.number || github.sha }}"'
   expect_yaml "$OWN" '[.jobs[] | select(has("concurrency"))]' '[]'
   # The workflow of a generated project, which also calls the shared workflow, has another group.
-  expect_yaml "$template" '.concurrency.group | startswith("sdlc-harness-")' false
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
+  while IFS= read -r file; do
+    expect_yaml "$file" '.concurrency.group | startswith("sdlc-harness-")' false
+  done < "$TMP_ROOT/generated"
 }
 
 REQ_android_template_9_2_builds_the_eight_combinations() {
@@ -1021,7 +1036,6 @@ run_case REQ_android_template_5_9_pins_every_action
 run_case REQ_android_template_5_10_needs_no_secret_and_reads_only
 run_case REQ_android_template_5_10_runs_no_text_of_the_caller
 run_case REQ_android_template_5_11_leaves_the_concurrency_to_the_caller
-run_case REQ_android_template_5_12_uses_linux_runners_only
 run_case REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle
 run_case REQ_android_template_5_13_asks_the_mirror_for_robolectric_only
 run_case REQ_ios_template_5_2_runs_the_lint_on_linux
@@ -1035,14 +1049,12 @@ run_case REQ_ios_template_5_10_pins_the_actions_of_the_android_workflow
 run_case REQ_ios_template_5_11_needs_no_secret_and_reads_only
 run_case REQ_ios_template_5_11_runs_no_text_of_the_caller
 run_case REQ_ios_template_5_12_leaves_the_concurrency_to_the_caller
-run_case REQ_ios_template_5_13_uses_linux_runners_only
 run_case REQ_ios_template_5_14_says_what_was_not_checked
 run_case REQ_ios_template_1_10_gives_the_history_to_the_tests
 run_case REQ_android_template_9_1_runs_the_tests_on_pull_requests
 run_case REQ_android_template_9_1_installs_the_tools_of_the_tests
 run_case REQ_android_template_9_1_a_missing_tool_fails_the_tests_in_ci
 run_case REQ_android_template_9_1_gives_nothing_to_a_pull_request
-run_case REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request
 run_case REQ_android_template_9_2_builds_the_eight_combinations
 run_case REQ_android_template_9_2_prepares_the_tools_of_the_builds
 run_case REQ_android_template_9_2_downloads_the_dependencies_once
@@ -1070,6 +1082,9 @@ run_case REQ_ios_template_9_4_builds_only_the_platform_that_changes
 run_case REQ_ios_template_9_4_builds_when_the_changes_are_unknown
 run_case REQ_ios_template_9_4_gives_a_single_result_for_both_platforms
 need_copier
+run_case REQ_android_template_5_12_uses_linux_runners_only
+run_case REQ_ios_template_5_13_uses_linux_runners_only
+run_case REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request
 run_case REQ_android_template_9_3_archives_a_project_with_the_three_features
 run_case REQ_ios_template_9_2_archives_a_project_with_the_two_features
 finish

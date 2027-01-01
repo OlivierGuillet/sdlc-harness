@@ -70,8 +70,8 @@ questions() { # questions <platform>: top-level keys of copier.yml that it is as
   ' "$REPO/copier.yml"
 }
 
-REQ_android_template_1_1_asks_for_the_seven_questions() {
-  [ "$(questions android | tr '\n' ' ')" = "platform project_name application_id min_sdk navigation hilt room " ] \
+REQ_android_template_1_1_asks_for_the_eight_questions() {
+  [ "$(questions android | tr '\n' ' ')" = "platform project_name application_id min_sdk navigation hilt room sonar " ] \
     || fail "questions: $(questions android)"
 }
 
@@ -455,13 +455,13 @@ REQ_ios_template_1_1_asks_the_questions_of_the_platform() {
   printf '%s' "$out" | grep -qF '"platform" is required' || fail "another error: $out"
   [ -z "$(ls -A "$p")" ] || fail "files were generated: $(ls -A "$p")"
 
-  [ "$(questions ios | tr '\n' ' ')" = "platform project_name bundle_id min_ios navigation swiftdata " ] \
+  [ "$(questions ios | tr '\n' ' ')" = "platform project_name bundle_id min_ios navigation swiftdata sonar " ] \
     || fail "questions: $(questions ios)"
   render "$p" || fail "copier exited $?"
-  [ "$(answered "$p")" = "application_id hilt min_sdk navigation platform project_name room" ] \
+  [ "$(answered "$p")" = "application_id hilt min_sdk navigation platform project_name room sonar" ] \
     || fail "answers for Android: $(answered "$p")"
   p="$(new_project)"; render_ios "$p" || fail "copier exited $?"
-  [ "$(answered "$p")" = "bundle_id min_ios navigation platform project_name swiftdata" ] \
+  [ "$(answered "$p")" = "bundle_id min_ios navigation platform project_name sonar swiftdata" ] \
     || fail "answers for iOS: $(answered "$p")"
 }
 
@@ -629,13 +629,13 @@ REQ_ios_template_5_11_requests_read_access_only() {
 }
 
 REQ_ios_template_5_12_cancels_the_previous_run_of_a_pull_request() {
-  local p; p="$(new_project)"
+  local p android; p="$(new_project)"
   render_ios "$p" || fail "copier exited $?"
   # The same group as an Android project: on main, each commit has its own, and no run is cancelled.
   expect_yaml "$p/.github/workflows/ci.yml" .concurrency \
     '{"group":"ci-${{ github.event.pull_request.number || github.sha }}","cancel-in-progress":true}'
-  expect_yaml "$REPO/project/android/.github/workflows/ci.yml" .concurrency \
-    "$(yaml "$p/.github/workflows/ci.yml" .concurrency)"
+  android="$(new_project)"; render "$android" || fail "copier exited $?"
+  expect_yaml "$android/.github/workflows/ci.yml" .concurrency "$(yaml "$p/.github/workflows/ci.yml" .concurrency)"
 }
 
 # While a project has no package, the run of Dependabot for Swift fails, so its entry waits as comments.
@@ -685,7 +685,103 @@ REQ_ios_template_5_9_has_one_exception_file_per_security_tool() {
   grep -qxF 'useDefault = true' "$p/.gitleaks.toml" || fail "gitleaks would run without its default rules"
 }
 
-run_case REQ_android_template_1_1_asks_for_the_seven_questions
+render_with_sonar() { # render_with_sonar <platform>: prints a project of this platform that sends its analysis
+  local p choice=server; p="$(new_project)"
+  [ "$1" = android ] || choice=cloud
+  render "$p" "platform=$1" "sonar=$choice" && [ -f "$p/sonar-project.properties" ] && printf '%s' "$p"
+}
+
+REQ_sonar_1_1_offers_the_destination_of_the_platform() {
+  local answer p
+  for answer in "android server" "android none" "ios cloud" "ios none"; do
+    p="$(new_project)"
+    render "$p" "platform=${answer% *}" "sonar=${answer#* }" || fail "$answer was refused"
+    expect_yaml "$p/.copier-answers.yml" .sonar "\"${answer#* }\""
+  done
+  expect_refused sonar=cloud platform=android
+  expect_refused sonar=server platform=ios
+}
+
+REQ_sonar_1_2_keeps_sonar_off_by_default() {
+  local platform p
+  for platform in android ios; do
+    p="$(new_project)"; render "$p" "platform=$platform" || fail "copier exited $?"
+    expect_yaml "$p/.copier-answers.yml" .sonar '"none"'
+    [ ! -e "$p/sonar-project.properties" ] || fail "$platform: unexpected settings of Sonar"
+    ! grep -rqi sonar "$p/.github" || fail "$platform: the CI names Sonar"
+  done
+}
+
+REQ_sonar_1_4_names_no_server_and_no_organization() {
+  local platform p found
+  for platform in android ios; do
+    p="$(render_with_sonar "$platform")" || fail "$platform: no project with Sonar"
+    # In the comments too: the values of an example would be taken for real ones.
+    found="$(grep -rnE 'sonar\.(host\.url|organization|token|projectKey)[[:space:]]*[=:]' "$p")"
+    [ -z "$found" ] || fail "$platform: $found"
+  done
+}
+
+REQ_sonar_1_5_documents_the_settings() {
+  local platform p comment text
+  for platform in android ios; do
+    p="$(render_with_sonar "$platform")" || fail "$platform: no project with Sonar"
+    (expect_clean_text "$p") || fail "$platform"
+    comment="$(grep '^#' "$p/sonar-project.properties")"
+    for text in 'copier update' sonar.exclusions sonar.coverage.exclusions '--data sonar=none'; do
+      printf '%s' "$comment" | grep -qF -e "$text" || fail "$platform: the comment does not name: $text"
+    done
+    grep -qxF 'sonar.sourceEncoding=UTF-8' "$p/sonar-project.properties" || fail "$platform: no encoding"
+  done
+}
+
+# The token only goes to the shared workflow. The values are the settings of the repository in GitHub.
+REQ_sonar_2_1_hands_the_connection_to_the_shared_workflow() {
+  local platform p without job
+  for platform in android ios; do
+    p="$(render_with_sonar "$platform")" || fail "$platform: no project with Sonar"
+    if [ "$platform" = android ]; then
+      job='{"uses":"OlivierGuillet/sdlc-harness/.github/workflows/android-ci.yml@v1",'\
+'"with":{"sonar-project-key":"${{ vars.SONAR_PROJECT_KEY }}"},'\
+'"secrets":{"SONAR_TOKEN":"${{ secrets.SONAR_TOKEN }}","SONAR_HOST_URL":"${{ secrets.SONAR_HOST_URL }}"}}'
+    else
+      job='{"uses":"OlivierGuillet/sdlc-harness/.github/workflows/ios-quality.yml@v1",'\
+'"with":{"sonar-project-key":"${{ vars.SONAR_PROJECT_KEY }}","sonar-organization":"${{ vars.SONAR_ORGANIZATION }}"},'\
+'"secrets":{"SONAR_TOKEN":"${{ secrets.SONAR_TOKEN }}"}}'
+    fi
+    expect_yaml "$p/.github/workflows/ci.yml" '[.jobs[]]' "[$job]"
+    # Nothing else differs, such as the permissions and the events.
+    without="$(new_project)"; render "$without" "platform=$platform" || fail "copier exited $?"
+    expect_yaml "$p/.github/workflows/ci.yml" 'del(.jobs)' "$(yaml "$without/.github/workflows/ci.yml" 'del(.jobs)')"
+  done
+}
+
+REQ_sonar_4_6_separates_tests_from_sources() {
+  local platform p sources tests file generated
+  for platform in android ios; do
+    p="$(render_with_sonar "$platform")" || fail "$platform: no project with Sonar"
+    sources="$(sed -n 's/^sonar\.sources=//p' "$p/sonar-project.properties")"
+    tests="$(sed -n 's/^sonar\.tests=//p' "$p/sonar-project.properties")"
+    [ -n "$sources" ] && [ -d "$p/$sources" ] || fail "$platform: no directory of sources: $sources"
+    [ -n "$tests" ] && [ -d "$p/$tests" ] || fail "$platform: no directory of tests: $tests"
+    # Each file of code is in one of them, and in one only.
+    (cd "$p" && find . \( -name '*.kt' -o -name '*.swift' \)) | sed 's|^\./||' > "$TMP_ROOT/code"
+    [ -s "$TMP_ROOT/code" ] || fail "$platform: no code"
+    while IFS= read -r file; do
+      case "$file" in
+        *Test.kt | *Tests.swift) is_only_in "$file" "$tests" "$sources" ;;
+        *) is_only_in "$file" "$sources" "$tests" ;;
+      esac || fail "$platform: $file is not in the right directory"
+    done < "$TMP_ROOT/code"
+    for generated in .gradle build app/build .build DerivedData; do
+      ! is_in "$generated" "$sources" && ! is_in "$generated" "$tests" || fail "$platform: $generated would be analysed"
+    done
+  done
+}
+is_in() { [ "$2" = . ] || case "$1/" in "$2"/*) ;; *) return 1 ;; esac; } # is_in <path> <directory>
+is_only_in() { is_in "$1" "$2" && ! is_in "$1" "$3"; }
+
+run_case REQ_android_template_1_1_asks_for_the_eight_questions
 run_case REQ_android_template_1_3_refuses_an_invalid_application_id
 run_case REQ_android_template_1_3_refuses_a_minimum_sdk_out_of_range
 run_case REQ_android_template_1_3_refuses_a_project_name_with_other_characters
@@ -725,4 +821,10 @@ run_case REQ_ios_template_5_11_requests_read_access_only
 run_case REQ_ios_template_5_12_cancels_the_previous_run_of_a_pull_request
 run_case REQ_ios_template_6_1_updates_the_actions_weekly_and_packages_when_enabled
 run_case REQ_ios_template_5_9_has_one_exception_file_per_security_tool
+run_case REQ_sonar_1_1_offers_the_destination_of_the_platform
+run_case REQ_sonar_1_2_keeps_sonar_off_by_default
+run_case REQ_sonar_1_4_names_no_server_and_no_organization
+run_case REQ_sonar_1_5_documents_the_settings
+run_case REQ_sonar_2_1_hands_the_connection_to_the_shared_workflow
+run_case REQ_sonar_4_6_separates_tests_from_sources
 finish
