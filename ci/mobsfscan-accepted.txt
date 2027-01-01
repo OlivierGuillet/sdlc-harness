@@ -1,9 +1,14 @@
-# Rules of mobsfscan that ci/android-security.sh accepts in every project, one per line. They only
-# report that an optional hardening measure is missing, and name no file. A project that wants one of
-# them reported names it under severity-overrides in its .mobsf.
+# Rules of mobsfscan that ci/android-security.sh and ci/ios-security.sh accept in every project, one per
+# line. They only report that an optional hardening measure is missing, and name no file. A project that
+# wants one of them reported names it under severity-overrides in its .mobsf.
 android_certificate_transparency
 android_prevent_screenshot
 android_root_detection
 android_safetynet
 android_ssl_pinning
 android_tapjacking
+ios_cert_pinning
+ios_custom_keyboard_disabled
+ios_detect_reversing
+ios_jailbreak_detect
+ios_keyboard_cache

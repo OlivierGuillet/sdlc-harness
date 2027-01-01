@@ -5,8 +5,6 @@
 . "$(dirname "$0")/lib.sh"
 
 SOURCE="$REPO/templates/githooks/pre-push"
-# Assembled here, so that this file holds no string that looks like a secret. It never was one.
-SECRET="$(printf '%s%s%s' gh p_q8Zr3LmX7cVb2NtY5w Kd9PsF4hJa6GeU1oTi)"
 
 new_pair() { # sets P (work repository with the hook and a check script), R (bare remote named origin) and the log
   isolate_git

@@ -1,0 +1,22 @@
+# Runs "scripts/check.sh lint" and the security tools, as described in the shared workflow. It neither builds
+# nor tests the application: "scripts/check.sh fast" does, on a Mac. README.md says when to run it by hand.
+# "copier update" keeps this file up to date: put the workflows of the project in other files.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new commit cancels the previous run of its pull request. Each commit on main has its own group.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    uses: OlivierGuillet/sdlc-harness/.github/workflows/ios-quality.yml@v1

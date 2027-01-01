@@ -102,9 +102,55 @@ installs_ios_permissions_and_xcode_skills() {
   grep -qF "agent skills export --output-dir $(cd "$p" && pwd -P)/.claude/skills" "$stub/xcrun-args" || fail "Xcode skills were not exported"
 }
 
+# A stub xcrun whose "agent skills export" fails, and records its arguments.
+stub_failing_export() {
+  local stub="$1"
+  mkdir -p "$stub"
+  cat > "$stub/xcrun" <<STUB
+#!/bin/sh
+[ "\$1" = "--find" ] && exit 0
+echo "\$@" >> "$stub/export-args"
+exit 1
+STUB
+  chmod +x "$stub/xcrun"
+}
+
+warns_and_goes_on_when_the_skills_export_fails() {
+  local p stub out err status=0 cmd resolved
+  p="$(new_project)"; stub="$TMP_ROOT/stub-bin-down"
+  stub_failing_export "$stub"
+  out="$(PATH="$stub:$PATH" "$SETUP" "$p" </dev/null 2>"$TMP_ROOT/down.err")" || status=$?
+  err="$(cat "$TMP_ROOT/down.err")"
+  [ "$status" = "0" ] || fail "setup exited $status"
+  [ "$(wc -l < "$stub/export-args" | tr -d ' ')" = "1" ] || fail "expected exactly one try"
+  printf '%s' "$err" | grep -qi "warning:.*not exported" || fail "no warning: $err"
+  ! printf '%s' "$out" | grep -qF "exported Xcode skills" || fail "success message printed: $out"
+  [ -f "$p/CLAUDE.md" ] || fail "CLAUDE.md was not created"
+  # The command of the warning can be pasted: it runs the setup on the project, whose path has a space.
+  cmd="${err#*Then run: }"
+  ! printf '%s' "$cmd" | grep -qF -- "--replace-skills" || fail "the command of the warning has --replace-skills: $cmd"
+  resolved="$(cd "$p" && pwd -P)"
+  rm -f "$stub/export-args"
+  (cd / && PATH="$stub:$PATH" eval "$cmd") </dev/null >/dev/null 2>&1 || fail "the command of the warning failed: $cmd"
+  [ "$(wc -l < "$stub/export-args" | tr -d ' ')" = "1" ] || fail "the command of the warning did not run the setup on $resolved: $cmd"
+  grep -qF -- "--output-dir $resolved/.claude/skills" "$stub/export-args" || fail "wrong project in: $cmd"
+}
+
+replace_skills_passes_replace_existing() {
+  local p stub
+  p="$(new_project)"; stub="$TMP_ROOT/stub-bin-replace"
+  stub_failing_export "$stub"
+  PATH="$stub:$PATH" "$SETUP" "$p" --replace-skills </dev/null >/dev/null 2>"$TMP_ROOT/replace.err" || fail "setup exited $?"
+  grep -qF -- "--replace-existing" "$stub/export-args" || fail "--replace-existing was not given"
+  # The command of the warning must refresh the skills too, or the stale ones stay.
+  grep -q "Then run: .* --replace-skills$" "$TMP_ROOT/replace.err" || fail "the command of the warning lacks --replace-skills: $(cat "$TMP_ROOT/replace.err")"
+}
+
 run_case installs_harness_claude_md
 run_case installs_ios_permissions_and_xcode_skills
 run_case keeps_every_settings_backup
+run_case warns_and_goes_on_when_the_skills_export_fails
+run_case replace_skills_passes_replace_existing
 run_case never_runs_npx
 run_case rejects_an_unknown_option
 run_case help_prints_the_header_only

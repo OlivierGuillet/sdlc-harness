@@ -8,6 +8,9 @@ _subdirectory: "project/{{ platform }}"
 # tooling: the update merges their changes. A new template file goes here, or in the list of tooling
 # files of tests/template-update.test.sh.
 _exclude:
+  - "{% if _copier_operation == 'update' %}/App/{% endif %}"
+  - "{% if _copier_operation == 'update' %}/AppTests/{% endif %}"
+  - "{% if _copier_operation == 'update' %}/*.xcodeproj/{% endif %}"
   - "{% if _copier_operation == 'update' %}/app/{% endif %}"
   - "{% if _copier_operation == 'update' %}/build.gradle.kts{% endif %}"
   - "{% if _copier_operation == 'update' %}/settings.gradle.kts{% endif %}"
@@ -28,7 +31,7 @@ platform:
   help: Platform of the application
   choices:
     - android
-  default: android
+    - ios
 
 project_name:
   type: str
@@ -42,6 +45,7 @@ project_name:
 application_id:
   type: str
   help: Application ID, also the package of the code
+  when: "{{ platform == 'android' }}"
   placeholder: com.example.myapp
   validator: >-
     {% set reserved = [
@@ -58,32 +62,63 @@ application_id:
     application_id: "{{ application_id.split('.') | select('in', reserved) | first }}" is a reserved word of Java or Kotlin
     {% endif %}
 
+bundle_id:
+  type: str
+  help: Bundle identifier
+  when: "{{ platform == 'ios' }}"
+  placeholder: com.example.myapp
+  validator: >-
+    {% if not (bundle_id | regex_search('^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)+\\Z')) %}
+    bundle_id: use at least two parts separated by dots, each made of letters, digits and "-", starting with a letter and not ending with "-"
+    {% endif %}
+
 min_sdk:
   type: int
   help: Minimum SDK, from 24 (Android 7.0) to 37
+  when: "{{ platform == 'android' }}"
   default: 24
   validator: >-
     {% if min_sdk < 24 or min_sdk > 37 %}
     min_sdk: use a number from 24 to 37
     {% endif %}
 
+# No iOS version exists between 18 and 26.
+min_ios:
+  type: str
+  help: Minimum iOS version, 18.x, 26.x or 27.x
+  when: "{{ platform == 'ios' }}"
+  default: "18.0"
+  validator: >-
+    {% if not (min_ios | regex_search('^(18|26|27)\\.(0|[1-9][0-9]*)\\Z')) %}
+    min_ios: use a version such as 18.0, 26.1 or 27.2
+    {% endif %}
+
 navigation:
   type: bool
-  help: Include Navigation 3, with three destinations?
+  help: >-
+    {% if platform == 'ios' %}Include navigation, with three tabs?{% else %}Include Navigation 3, with three destinations?{% endif %}
   default: false
 
 hilt:
   type: bool
   help: Include Hilt?
+  when: "{{ platform == 'android' }}"
   default: false
 
 room:
   type: bool
   help: Include Room, with a sample database?
+  when: "{{ platform == 'android' }}"
   default: false
 
-# Computed, never asked.
+swiftdata:
+  type: bool
+  help: Include SwiftData, with a sample store?
+  when: "{{ platform == 'ios' }}"
+  default: false
+
+# Computed, never asked. Empty for iOS.
 package_path:
   type: str
-  default: "{{ application_id | replace('.', '/') }}"
+  default: "{{ application_id | default('') | replace('.', '/') }}"
   when: false

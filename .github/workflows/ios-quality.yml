@@ -1,0 +1,91 @@
+# The CI of every project generated from project/ios. Their ci.yml calls it at "@v1": a change here reaches
+# all of them. It checks out the project in "project" and this repository in "harness".
+#
+# It checks on Linux what needs no Xcode: the CI minutes of private repositories leave no room for macOS.
+# Nothing on GitHub builds or tests the application: the pre-push hook does, on the Mac of the developer.
+#
+# The caller decides when it runs and which run it cancels. A concurrency group here, with the name the
+# caller uses, would cancel the run itself.
+name: iOS quality
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: >-
+          For the CI of this repository: the name of an artifact of the same run, to check instead of the
+          calling repository. It holds project.tar, made at the root of a project, with its .git directory.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The security checks read the full history.
+      - name: Check out the project
+        if: ${{ !inputs.artifact }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the project
+        if: ${{ inputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/artifact
+
+      # git refuses a repository that belongs to someone else.
+      - name: Unpack the project
+        if: ${{ inputs.artifact }}
+        run: |
+          mkdir project
+          tar -xf "$RUNNER_TEMP/artifact/project.tar" --no-same-owner -C project
+
+      # The repository and the commit of this file, not those of the caller. Only "ci" is needed.
+      - name: Check out the harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          sparse-checkout: ci
+          persist-credentials: false
+
+      # With the swift-format of the runner's image. The script downloads SwiftLint.
+      - name: Check the lint
+        working-directory: project
+        run: scripts/check.sh lint
+
+      # First the path: the tools that could be installed run even when another one could not.
+      - name: Install the security tools
+        if: ${{ !cancelled() }}
+        run: |
+          echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
+          harness/ci/install-security-tools.sh "$RUNNER_TEMP/security-tools"
+
+      - name: Check the security
+        if: ${{ !cancelled() }}
+        run: harness/ci/ios-security.sh project
+
+      # A green run must not be taken for an application that builds.
+      - name: Say what was not checked
+        if: ${{ always() }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'SUMMARY'
+          ## Build and tests
+
+          This run has neither built nor tested the application, and nothing else on GitHub does. The pre-push
+          hook does it with `scripts/check.sh fast`, on a Mac where it is enabled.
+
+          The hook has not seen a pull request of Dependabot, a change made on GitHub or a push with
+          `--no-verify`: check out the branch on a Mac and run `scripts/check.sh fast` before you merge.
+          SUMMARY

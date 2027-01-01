@@ -17,19 +17,7 @@ if [ -z "$directory" ]; then
   echo "Usage: tests/android/generate.sh <base, or features in the order navigation-hilt-room> <directory> [min_sdk]" >&2
   exit 2
 fi
-if [ -n "$(ls -A "$directory" 2>/dev/null)" ]; then echo "generate.sh: $directory is not empty" >&2; exit 1; fi
-command -v copier >/dev/null 2>&1 || { echo "generate.sh: copier is not installed" >&2; exit 1; }
 
-isolate_git
-answers=()
-for feature in navigation hilt room; do
-  case "-$combination-" in
-    *"-$feature-"*) answers+=("$feature=true") ;;
-    *) answers+=("$feature=false") ;;
-  esac
-done
+answers=($(feature_answers "$combination" navigation hilt room))
 [ -z "$min_sdk" ] || answers+=("min_sdk=$min_sdk")
-
-render "$directory" "${answers[@]}" && git_repo "$directory" &&
-  "$REPO/templates/android-setup.sh" "$directory" > /dev/null &&
-  commit_all "$directory" "Generate the project"
+generate_committed android "$directory" "${answers[@]}"

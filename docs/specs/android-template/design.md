@@ -1,7 +1,7 @@
 # Android project template and shared CI
 
-Status: requirements and design approved on 2026-12-29. Implemented on
-2026-12-29, not released yet: the merge, the first release and the pilot remain
+Status: requirements and design approved on 2026-12-29. Released as `v1.0.0` on
+2026-12-30 and validated by a pilot project the same day, together with `v1.0.1`
 (see "Release and pilot").
 
 This is step 2 of four. Step 1 (`docs/specs/quality-hooks/`) made the harness
@@ -47,7 +47,7 @@ pilot project. The old generator can then be retired.
 #### Acceptance Criteria
 
 1. When the template is copied, the template shall ask for the platform, the project name, the application ID, the minimum SDK and whether to include each of the three features.
-2. The template shall offer `android` as the only platform.
+2. ~~The template shall offer `android` as the only platform.~~ (removed 2026-12-31: replaced by REQ-ios-template-1.1)
 3. If the application ID is not a valid Android application ID, or the minimum SDK is lower than 24, then the template shall refuse the answer and generate no file.
 4. When the template is copied, the generated project shall use the application ID as its namespace, its `applicationId` and the package of its sources, and the project name as its application label.
 5. The generated project shall contain the dependencies, Gradle plugins and source files of the chosen features and none of those of the other features.
@@ -132,7 +132,7 @@ pilot project. The old generator can then be retired.
 
 #### Acceptance Criteria
 
-1. When `new-project.sh` is run with a name, an application ID, a list of features and a target directory, the script shall generate the project from the latest template version, set the harness up with `templates/android-setup.sh`, and create a git repository whose first commit on `main` holds the result.
+1. When `new-project.sh` is run with the platform `android`, a name, an application ID, a list of features and a target directory, the script shall generate the project from the latest template version, set the harness up with `templates/android-setup.sh`, and create a git repository whose first commit on `main` holds the result.
 2. When the project is ready locally, `new-project.sh` shall create a private GitHub repository and push `main` to it.
 3. Where the option to stay local is given, `new-project.sh` shall create no GitHub repository and shall not need `gh`.
 4. If a required tool is missing, or `gh` is needed and not signed in, then `new-project.sh` shall exit with a non-zero status before it creates anything, and print what to install or run.
@@ -378,6 +378,7 @@ ci/install-security-tools.sh        exact versions and SHA-256 sums
 ci/semgrep-requirements.txt         Semgrep and its Python packages, with their sums
 ci/mobsfscan-requirements.txt       the same for mobsfscan
 ci/android-security.sh              runs the four tools, writes the summary
+ci/security-lib.sh                  what this script shares with the one of iOS projects
 ci/mobsfscan-accepted.txt           hardening rules accepted by default
 ci/release-lockfiles.init.gradle.kts  lists the release dependencies for OSV
 ci/robolectric-mirror.init.gradle.kts  takes Robolectric from Google's mirror
@@ -386,7 +387,10 @@ ci/robolectric-mirror.init.gradle.kts  takes Robolectric from Google's mirror
 templates/githooks/pre-push         gains the secret scan
 tests/                              gains the tests of all the above
 tests/android/                      the tests that build generated projects
+tests/changed.sh                    says which platforms a pull request changes
 ```
+
+The files of iOS are described in `docs/specs/ios-template/design.md`.
 
 `plugins/` and `dotfiles/` do not change.
 
@@ -394,7 +398,7 @@ tests/android/                      the tests that build generated projects
 
 | Question | Rule |
 |---|---|
-| `platform` | `android`, the only choice |
+| `platform` | `android` or `ios`, without a default. The other questions here are asked for `android` |
 | `project_name` | letters, digits, spaces, `-` and `_`; it becomes the label, and the root project name |
 | `application_id` | at least two segments of lowercase letters and digits, each starting with a letter, none a Java or Kotlin keyword; it is also the package name |
 | `min_sdk` | 24 to 37, default 24 |
@@ -582,7 +586,7 @@ message says that a secret already pushed elsewhere must be revoked, and names
 ### Project creation script
 
 ```
-./new-project.sh --name "My App" --id com.example.myapp \
+./new-project.sh --platform android --name "My App" --id com.example.myapp \
     [--with navigation,hilt,room] [--min-sdk 24] [--repo my-app] [--local] <directory>
 ```
 
@@ -608,9 +612,10 @@ On each pull request to `main`:
 
 - `tests`: every `tests/*.test.sh`, on Linux. They are run on macOS before a merge,
   because the hooks must also work with its bash 3.2 and BSD tools.
-- `changes`: whether the pull request touches `copier.yml`, `project/`, `ci/`,
-  `.github/workflows/`, `tests/android/`, or `templates/` and `tests/lib.sh`, which
-  the build tests use. The jobs that build depend on it.
+- `changes`: runs `tests/changed.sh`, which says for each platform whether the pull request
+  touches its files: its directory of `project/`, its shared workflow, its scripts of `ci/`
+  and `templates/`, its directory of `tests/`, and what both platforms use, such as
+  `copier.yml` or this workflow. The jobs that build depend on it.
 - `dependencies`: keeps in a cache the files that a build downloads: libraries, Gradle and
   the Android image of Robolectric, never what a build makes. When there is no cache for
   the versions of the template, it builds the project with the three features and saves
@@ -624,15 +629,17 @@ On each pull request to `main`:
   goes through `android-ci.yml` of the pull request as an archive.
 - `defects`: the same project receives one defect at a time, and the script checks
   that the right tool refuses it.
-- `result`: always runs, and passes only when `tests` and `changes` succeeded and the
-  jobs that build all succeeded, or were all skipped because there is nothing to
-  build. Its check, `Result`, is the only one to require on `main`. GitHub accepts a
+- `result`: always runs, and passes only when `tests` and `changes` succeeded and, for each
+  platform, the jobs that build all succeeded, or were all skipped because there is nothing
+  to build. Its check, `Result`, is the only one to require on `main`. GitHub accepts a
   skipped check as passed, and a skipped matrix job or call of a shared workflow does
   not have the name it has when it runs, so the others cannot be required.
 
+The jobs of iOS are described in `docs/specs/ios-template/design.md`.
+
 Every job that runs Gradle uses the init script of the shared workflow for Robolectric.
 
-On each push to `main` that changes the same files, only `changes`, `dependencies`,
+On each push to `main` that changes the files of Android, only `changes`, `dependencies`,
 `archive` and `shared-workflow` run. GitHub shares between pull requests only the caches of
 the default branch, and the cache of `android-ci.yml` is saved only there. A pull request
 that changes a version of the template finds none of them: `dependencies` then downloads
@@ -693,6 +700,10 @@ tool meant for it. GitHub rounds each job up to a full minute:
 The 2,000 minutes a month therefore pay for about 500 ordinary runs, or for at least 220 runs without
 a cache. Dependabot opened its first pull request, a run without a cache, as soon as the
 project was pushed.
+
+`copier update` then moved the pilot from `v1.0.0` to `v1.0.1`. It changed `scripts/check.sh`
+and `.copier-answers.yml` only, without a conflict, and the pull request that holds this
+update was green in 139 s.
 
 Afterwards, a change to the workflow is released by moving `v1` forward, and a change
 to the template by a new tag. The README describes both. A change to the workflow that

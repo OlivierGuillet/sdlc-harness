@@ -6,25 +6,18 @@
 SCRIPT="$REPO/ci/android-security.sh"
 INSTALLER="$REPO/ci/install-security-tools.sh"
 INIT_SCRIPT="$REPO/ci/release-lockfiles.init.gradle.kts"
-TOOLS="gitleaks mobsfscan semgrep osv-scanner"
 HARDENING="android_certificate_transparency android_prevent_screenshot android_root_detection
   android_safetynet android_ssl_pinning android_tapjacking"
-# Assembled here, so that this file holds no string that looks like a secret. It never was one.
-SECRET="$(printf '%s%s%s' gh p_q8Zr3LmX7cVb2NtY5w Kd9PsF4hJa6GeU1oTi)"
+# What finding reports.
+FOUND_FILE=app/src/Main.kt FOUND_BY_MOBSFSCAN=android_logging FOUND_BY_SEMGREP=kotlin.use-of-md5
+FOUND_PACKAGE=org.yaml:snakeyaml FOUND_VERSION=1.26
 
-display_name() {
-  case "$1" in semgrep) echo Semgrep ;; osv-scanner) echo OSV-Scanner ;; *) echo "$1" ;; esac
-}
-
-# setup: sets P (a committed project with two modules), FAKE (what the fake tools do and what they
-# were called with) and SUMMARY, and puts the fake tools first on the PATH.
+# setup: sets P, a committed project with two modules, and what fake_security_tools sets
 setup() {
   isolate_git
-  local bin tool module
-  FAKE="$(mktemp -d "$TMP_ROOT/fake.XXXXXX")"; export FAKE
-  SUMMARY="$FAKE/summary.md"; export GITHUB_STEP_SUMMARY="$SUMMARY"
-  export TMPDIR="$FAKE/tmp dir"; mkdir "$TMPDIR"
-  unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
+  local module
+  fake_security_tools
+  unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
 
   P="$(new_project)"; git_repo "$P"
   mkdir -p "$P/scripts" "$P/app/src"
@@ -50,75 +43,6 @@ done
 GRADLE
   chmod +x "$P/scripts/check.sh" "$P/gradlew"
   commit_all "$P" project
-
-  bin="$FAKE/bin"; mkdir "$bin"
-  cat > "$bin/fake" <<'TOOL'
-#!/usr/bin/env bash
-tool="$(basename "$0")"; report=/dev/stdout; previous=""
-{ printf '%s' "$tool"; printf '|%s' "$@"; printf '|\n'; } >> "$FAKE/log"
-find . -type f > "$FAKE/$tool.files"
-if [ "$tool" = gitleaks ]; then
-  echo "${GITLEAKS_CONFIG-${GITLEAKS_CONFIG_TOML-unset}}" > "$FAKE/gitleaks.config"
-  git log -p HEAD > "$FAKE/gitleaks.gitlog"
-fi
-for argument in "$@"; do
-  case "$argument" in */gradle.lockfile) cat "$argument" >> "$FAKE/lockfiles" ;; esac
-  [ "$previous" != --report-path ] || report="$argument"
-  previous="$argument"
-done
-[ ! -f "$FAKE/$tool.err" ] || cat "$FAKE/$tool.err" >&2
-# The fakes do not know where the script put the export: @ROOT@ in a report is the current directory.
-[ ! -f "$FAKE/$tool.json" ] || sed "s|@ROOT@|$PWD|g" "$FAKE/$tool.json" > "$report"
-[ ! -f "$FAKE/$tool.status" ] || exit "$(cat "$FAKE/$tool.status")"
-TOOL
-  chmod +x "$bin/fake"
-  for tool in $TOOLS; do ln -s fake "$bin/$tool"; clean "$tool"; done
-  PATH="$bin:$PATH"
-}
-
-tool_reports() { # tool_reports <tool> <status> <report>
-  printf '%s' "$2" > "$FAKE/$1.status"; printf '%s' "$3" > "$FAKE/$1.json"
-}
-clean() { # clean <tool>: the tool finds nothing
-  case "$1" in
-    gitleaks) tool_reports gitleaks 0 '[]' ;;
-    mobsfscan) tool_reports mobsfscan 0 '{"errors": [], "results": {}}' ;;
-    semgrep) tool_reports semgrep 0 '{"errors": [], "results": []}' ;;
-    osv-scanner) tool_reports osv-scanner 0 '{"results": []}' ;;
-  esac
-}
-finding() { # finding <tool>: the tool finds one thing. Every field that can quote the code holds the secret.
-  case "$1" in
-    gitleaks) tool_reports gitleaks 42 '[{"RuleID": "github-pat", "Description": "'"$SECRET"'", "StartLine": 7,
-      "Match": "'"$SECRET"'", "Secret": "'"$SECRET"'", "File": "app/src/Main.kt", "Commit": "0123abcd", "Message": "'"$SECRET"'"}]' ;;
-    mobsfscan) tool_reports mobsfscan 0 '{"errors": [], "results": {"android_logging": {"metadata": {"severity": "INFO",
-      "description": "'"$SECRET"'"}, "files": [{"file_path": "@ROOT@/app/src/Main.kt", "match_lines": [8, 9], "match_string": "'"$SECRET"'"}]}}}' ;;
-    semgrep) tool_reports semgrep 0 '{"errors": [], "results": [{"check_id": "kotlin.use-of-md5", "path": "@ROOT@/app/src/Main.kt",
-      "start": {"line": 9}, "extra": {"severity": "INFO", "lines": "'"$SECRET"'", "message": "'"$SECRET"'"}}]}' ;;
-    osv-scanner) tool_reports osv-scanner 1 '{"results": [{"source": {"path": "/x/gradle.lockfile"}, "packages": [{"package": {"name":
-      "org.yaml:snakeyaml", "version": "1.26"}, "vulnerabilities": [{"id": "GHSA-0000", "aliases": ["CVE-1111"], "details": "'"$SECRET"'"}]}]}]}' ;;
-  esac
-}
-hardening_report() { # the report of mobsfscan with the six hardening rules, which have no file
-  local rule results=""
-  for rule in $HARDENING; do results="$results${results:+, }\"$rule\": {\"metadata\": {\"severity\": \"INFO\"}}"; done
-  tool_reports mobsfscan 0 "{\"errors\": [], \"results\": {$results}}"
-}
-
-check() { STATUS=0; : > "$SUMMARY"; : > "$FAKE/log"; OUT="$("$SCRIPT" "$P" 2>&1)" || STATUS=$?; }
-calls_of() { grep -c "^$1|" "$FAKE/log" || true; }
-call_of() { grep "^$1|" "$FAKE/log"; }
-assert_status() { [ "$STATUS" = "$1" ] || fail "${2:-}: status $STATUS instead of $1: $OUT"; }
-assert_shows() { # in the output and in the summary
-  printf '%s' "$OUT" | grep -qF -e "$1" || fail "no '$1' in the output: $OUT"
-  grep -qF -e "$1" "$SUMMARY" || fail "no '$1' in the summary: $(cat "$SUMMARY")"
-}
-assert_call() { # assert_call <tool> <text>: the call of the tool holds the text
-  case "$(call_of "$1")" in *"$2"*) ;; *) fail "no '$2' in the call: $(cat "$FAKE/log")" ;; esac
-}
-assert_could_not_run() { # assert_could_not_run <tool> <what the case did>
-  assert_status 1 "$1, $2"
-  assert_shows "$(display_name "$1") could not run"
 }
 
 REQ_android_template_5_3_runs_the_four_tools() {

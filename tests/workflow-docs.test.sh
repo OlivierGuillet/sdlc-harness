@@ -160,6 +160,37 @@ docs_describe_the_android_template() {
   done
 }
 
+# The iOS template. The options and the scripts are read from the code, so that a new one must be documented.
+section_says() { # section_says <title> <text> ...: the section holds each text
+  local title="$1" text; shift
+  [ -n "$(readme_section "$title")" ] || fail "README has no section: $title"
+  for text in "$@"; do
+    readme_section "$title" | grep -qF -e "$text" || fail "README, $title: does not say: $text"
+  done
+}
+docs_describe_the_ios_template() {
+  local option options file script
+  options="$("$REPO/new-project.sh" --help | sed -n 's/^  \(--[a-z-]*\).*/\1/p')"
+  printf '%s\n' "$options" | grep -qxF -e '--min-ios' || fail "cannot read the options of new-project.sh: $options"
+  for option in $options; do
+    case "$option" in --min-sdk | --template | --template-ref | --help) continue ;; esac # not of iOS, or for tests
+    section_says 'Create an iOS project' "\`$option"
+  done
+  section_says 'Create an iOS project' '--platform ios' '`navigation`' '`swiftdata`' 'xcodebuild -downloadPlatform iOS' 'after `v1.0.1`'
+  section_says 'What runs where' '`Harness tests`' 'CHECK_TEST_TIMEOUT' 'GitHub does not build' 'Dependabot' \
+    '--no-verify' 'scripts/check.sh fast' 'not exactly the pushed commit' 'git config core.hooksPath .githooks'
+  section_says 'Update an iOS project' 'copier update' 'templates/ios-setup.sh' 'pre-push hook'
+  for file in scripts/check.sh .swift-format .swiftlint.yml .github/workflows/ci.yml .github/dependabot.yml .copier-answers.yml; do
+    section_says 'Update an iOS project' "\`$file\`"
+  done
+  section_says 'The shared iOS workflow' 'ios-quality.yml' '@v1' 'scripts/check.sh lint'
+  section_says 'The pre-push hook' 'CHECK_PUSHED_COMMITS'
+  for script in "$REPO"/tests/ios/*.sh; do section_says 'Tests' "tests/ios/${script##*/}"; done
+  section_says 'Raise the version of SwiftLint' 'SWIFTLINT_VERSION' 'project/ios/scripts/check.sh' 'tests/ios/combination.sh'
+  section_says 'Raise the version of Xcode in the CI' 'DEVELOPER_DIR' '.github/workflows/ci.yml'
+  section_says 'Release' 'project/ios/' 'ios-quality.yml'
+}
+
 run_case project_template_forbids_superpowers_dir
 run_case readme_forbids_superpowers_dir
 run_case global_rules_forbid_superpowers_dir
@@ -194,4 +225,5 @@ run_case readme_documents_the_check_script
 run_case global_rules_name_the_check_script_and_the_push_rule
 run_case project_template_names_the_check_script_and_the_push_rule
 run_case docs_describe_the_android_template
+run_case docs_describe_the_ios_template
 finish

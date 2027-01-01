@@ -42,9 +42,17 @@ install_pre_push "$PROJECT"
 # 3. Xcode agent skills
 if xcrun --find agent >/dev/null 2>&1 || xcrun agent --help >/dev/null 2>&1; then
   mkdir -p "$PROJECT/.claude/skills"
+  # The command starts Xcode when it is closed, and fails when Xcode does not
+  # answer, for instance on GitHub's macOS image. The skills are not worth
+  # stopping the setup halfway: warn, and go on.
   # shellcheck disable=SC2086
-  xcrun agent skills export --output-dir "$PROJECT/.claude/skills" $REPLACE
-  echo "exported Xcode skills into .claude/skills"
+  if xcrun agent skills export --output-dir "$PROJECT/.claude/skills" $REPLACE; then
+    echo "exported Xcode skills into .claude/skills"
+  else
+    command_line="$(LC_ALL=C; printf '%q' "$HERE/ios-setup.sh") $(LC_ALL=C; printf '%q' "$PROJECT")"
+    [ -n "$REPLACE" ] && command_line="$command_line --replace-skills"
+    echo "warning: the skills of Xcode were not exported; the error is above. If Xcode did not answer, open it and answer what it asks. Then run: $command_line" >&2
+  fi
 else
   echo "warning: 'xcrun agent' not available (requires Xcode 27); skipped skills export" >&2
 fi

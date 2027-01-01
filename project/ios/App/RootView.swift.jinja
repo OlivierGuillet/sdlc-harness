@@ -1,0 +1,15 @@
+import SwiftUI
+
+struct RootView: View {
+    var body: some View {
+{%- if navigation %}
+        MainTabView()
+{%- else %}
+        Text(.homeGreeting)
+{%- endif %}
+    }
+}
+
+#Preview {
+    RootView()
+}

@@ -1,0 +1,15 @@
+.build/
+DerivedData/
+*.xcresult
+
+# Xcode
+xcuserdata/
+
+# Keys, certificates and archives of the application, never to be committed
+*.p8
+*.p12
+*.mobileprovision
+*.ipa
+*.xcarchive
+
+.DS_Store

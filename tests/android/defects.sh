@@ -22,59 +22,14 @@ CATALOG=gradle/libs.versions.toml
 SECRET_START="$(printf '%s%s' gh p_)"
 SECRET_END="$(printf '%s%s' q8Zr3LmX7cVb2NtY5w Kd9PsF4hJa6GeU1oTi)"
 
-try() { # try <function>: runs the case, then restores the project
-  run_case "$1"
-  git -C "$PROJECT" reset -q --hard "$FRESH" && git -C "$PROJECT" clean -fdq && return
-  echo "FAIL $(basename "$0"): the project could not be restored after $1"
-  exit 1
-}
-
-edit() { # edit <file> <sed expression>: fails when it changes nothing
-  sed "$2" "$1" > "$TMP_ROOT/edited" || fail "cannot edit $1"
-  ! cmp -s "$1" "$TMP_ROOT/edited" || fail "the defect was not planted in $1"
-  cat "$TMP_ROOT/edited" > "$1"
-}
-
-changed_files() { git status --porcelain | sed 's/^...//'; }
-
-check() { # check <argument>...: runs the check script, with its status in STATUS and its output in LOG
-  STATUS=0
-  scripts/check.sh "$@" > "$LOG" 2>&1 || STATUS=$?
-}
-
-expect_accepted() { [ "$STATUS" = 0 ] || fail_with_log "refused, with status $STATUS" "$LOG"; }
-
-expect_refused() { [ "$STATUS" != 0 ] || fail_with_log "accepted" "$LOG"; }
-
-expect_named() { # expect_named <text>...: one line of the output holds all of them
-  local text lines; lines="$(cat "$LOG")"
-  for text in "$@"; do
-    lines="$(printf '%s\n' "$lines" | grep -F -e "$text")" || fail_with_log "no line with: $*" "$LOG"
-  done
-}
-
 check_security() { # check_security: runs the security tools on the last commit
-  STATUS=0
-  # Semgrep writes in the home directory.
-  HOME="$TMP_ROOT/home" PATH="$TMP_ROOT/security tools/bin:$PATH" GITHUB_STEP_SUMMARY="$TMP_ROOT/summary.md" \
-    "$REPO/ci/android-security.sh" . > "$LOG" 2>&1 || STATUS=$?
-  cat "$TMP_ROOT/summary.md" >> "$LOG" # the same lines, plus what only the summary would hold
-  : > "$TMP_ROOT/summary.md"
-}
-
-expect_reported() { # expect_reported <tool> <text>...: the tool refused the project, in a line with all the texts
-  local tool="$1"; shift
-  [ "$STATUS" = 1 ] || fail_with_log "status $STATUS instead of 1" "$LOG"
-  ! grep -q 'could not run' "$LOG" || fail_with_log "a tool could not run" "$LOG"
-  awk -v title="### $tool" '/^##/ { inside = ($0 == title) } inside' "$LOG" > "$TMP_ROOT/section"
-  mv "$TMP_ROOT/section" "$LOG"
-  expect_named "$@"
+  PATH="$TMP_ROOT/security tools/bin:$PATH" run_security android
 }
 
 REQ_android_template_3_1_formats_only_the_given_file() {
   edit "$SOURCES/MainActivity.kt" 's/^    /  /'
   edit app/build.gradle.kts 's/ = /=/'
-  check format "$SOURCES/MainActivity.kt"
+  run_check format "$SOURCES/MainActivity.kt"
   expect_accepted
   [ "$(changed_files)" = app/build.gradle.kts ] || fail "different from the last commit: $(changed_files)"
 }
@@ -82,14 +37,14 @@ REQ_android_template_3_1_formats_only_the_given_file() {
 REQ_android_template_3_3_formats_every_file() {
   edit "$SOURCES/MainActivity.kt" 's/^    /  /'
   edit app/build.gradle.kts 's/ = /=/'
-  check format
+  run_check format
   expect_accepted
   [ -z "$(changed_files)" ] || fail "different from the last commit: $(changed_files)"
 }
 
 REQ_android_template_3_4_names_a_file_that_does_not_parse() {
   printf 'package com.example.myapp\n\nfun broken( {\n' > "$SOURCES/Broken.kt"
-  check format "$SOURCES/Broken.kt"
+  run_check format "$SOURCES/Broken.kt"
   expect_refused
   expect_named "the formatting failed for:" "$SOURCES/Broken.kt"
   expect_named "3:12 Expecting ')'" # the reason, given by ktlint
@@ -97,7 +52,7 @@ REQ_android_template_3_4_names_a_file_that_does_not_parse() {
 
 REQ_android_template_3_5_fast_refuses_a_badly_formatted_file() {
   edit "$SOURCES/MainActivity.kt" 's/^    /  /'
-  check fast
+  run_check fast
   expect_refused
   expect_named "format violations"
   expect_named "$SOURCES/MainActivity.kt"
@@ -115,7 +70,7 @@ class DefectTest {
     fun `one is two`() = assertEquals(2, 1)
 }
 KOTLIN
-  check fast
+  run_check fast
   expect_refused
   expect_named "DefectTest" "one is two" "FAILED"
 }
@@ -135,14 +90,14 @@ REQ_android_template_3_5_lint_waits_for_the_generated_test_code() {
 REQ_android_template_3_6_fast_refuses_a_lint_warning() {
   edit app/src/main/res/values/strings.xml 's|^</resources>|    <string name="defect">Unused</string>\
 &|'
-  check fast
+  run_check fast
   expect_refused
   expect_named "R.string.defect" "UnusedResources"
 }
 
 REQ_android_template_3_6_fast_accepts_an_older_library() {
   edit "$CATALOG" 's/^coreKtx = .*/coreKtx = "1.17.0"/'
-  check fast
+  run_check fast
   expect_accepted
 }
 
@@ -152,7 +107,7 @@ package com.example.myapp
 
 fun lengthOf(text: String?): Int = text!!.length
 KOTLIN
-  check full
+  run_check full
   expect_accepted
   expect_named "Defect.kt" "UnsafeCallOnNullableType"
   expect_named "warning:" "detekt reported problems"
@@ -348,7 +303,6 @@ REQ_android_template_5_7_refuses_a_vulnerable_transitive_dependency() {
 
 "$REPO/tests/android/generate.sh" navigation-hilt-room "$PROJECT" || exit 1
 "$REPO/ci/install-security-tools.sh" "$TMP_ROOT/security tools" || exit 1
-mkdir "$TMP_ROOT/home"
 FRESH="$(git -C "$PROJECT" rev-parse HEAD)" && cd "$PROJECT" && use_build_tools "$PROJECT" || exit 1
 stop_gradle_at_exit "$PROJECT"
 

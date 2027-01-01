@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates an Android project from the template, adds the harness to it, commits it, then creates its
+# Creates an Android or iOS project from the template, adds the harness to it, commits it, then creates its
 # private GitHub repository and pushes it. "--help" lists the options. It runs with bash 3.2.
 #
 # It checks everything before it creates anything, and asks nothing: what would ask a question fails.
@@ -9,17 +9,21 @@ unset CDPATH # it makes cd print the directory
 exec </dev/null # for every command below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-SETUP="$HERE/templates/android-setup.sh"
-FEATURES="navigation hilt room"
+ANDROID_FEATURES="navigation,hilt,room"
+IOS_FEATURES="navigation,swiftdata"
 
 usage() {
   cat <<'USAGE'
-Usage: ./new-project.sh --name <name> --id <application id> [option ...] <directory>
+Usage: ./new-project.sh --platform <android|ios> --name <name> --id <identifier> [option ...] <directory>
 
+  --platform <platform>   platform of the application: android or ios
   --name <name>           name of the application, for example "My App"
-  --id <application id>   application ID, for example com.example.myapp
-  --with <features>       features to include, separated by commas: navigation, hilt, room
-  --min-sdk <number>      minimum SDK, instead of the default one of the template
+  --id <identifier>       application ID for Android, bundle identifier for iOS, for example
+                          com.example.myapp
+  --with <features>       features to include, separated by commas: navigation, hilt, room for Android,
+                          navigation, swiftdata for iOS
+  --min-sdk <number>      for Android: minimum SDK, instead of the default one of the template
+  --min-ios <version>     for iOS: minimum iOS version, instead of the default one of the template
   --repo <name>           name of the GitHub repository, "name" or "owner/name". By default, the name
                           of the directory
   --local                 creates no GitHub repository
@@ -36,14 +40,15 @@ USAGE
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 wrong_usage() { printf 'error: %s. "%s --help" lists the options.\n' "$*" "$0" >&2; exit 2; }
 
-add_features() { # add_features <list separated by commas>: adds them to $features
+check_features() { # check_features <list separated by commas>: exits when one is not of the platform
   local rest="$1," feature
   while [ -n "$rest" ]; do
     feature="${rest%%,*}"; rest="${rest#*,}"
-    case " $FEATURES " in
-      *" ${feature:-,} "*) features="$features $feature" ;;
-      *) wrong_usage "unknown feature: $feature. The features are: $FEATURES" ;;
+    case ",$FEATURES," in *",$feature,"*) continue ;; esac
+    case ",$OTHER_FEATURES," in
+      *",$feature,"*) wrong_usage "$feature is a feature of $OTHER_PLATFORM, not of $platform" ;;
     esac
+    wrong_usage "unknown feature: $feature. The features of $platform are: ${FEATURES//,/, }"
   done
 }
 
@@ -58,18 +63,20 @@ is_repository_name() ( # is_repository_name <name>: accepts "name" and "owner/na
   case "$1" in '' | -* | /* | */ | */*/* | . | .. | */. | */.. | *[!A-Za-z0-9._/-]*) exit 1 ;; esac
 )
 
-name=""; id=""; features=""; min_sdk=""; repository=""; is_local=""; directory=""
+platform=""; name=""; id=""; features=""; min_sdk=""; min_ios=""; repository=""; is_local=""; directory=""
 template="https://github.com/OlivierGuillet/sdlc-harness.git"; template_ref=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --name | --id | --with | --min-sdk | --repo | --template | --template-ref)
+    --platform | --name | --id | --with | --min-sdk | --min-ios | --repo | --template | --template-ref)
       case "${2:-}" in '' | --*) wrong_usage "$1 needs a value" ;; esac
       case "$1" in
+        --platform) platform="$2" ;;
         --name) name="$2" ;;
         --id) id="$2" ;;
-        --with) add_features "$2" ;;
+        --with) features="${features:+$features,}$2" ;;
         --min-sdk) min_sdk="$2" ;;
+        --min-ios) min_ios="$2" ;;
         --repo) repository="$2" ;;
         --template) template="$2" ;;
         --template-ref) template_ref="$2" ;;
@@ -87,6 +94,26 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+case "$platform" in # what depends on it
+  android)
+    [ -z "$min_ios" ] || wrong_usage "--min-ios is an option of ios, not of android"
+    FEATURES="$ANDROID_FEATURES" OTHER_PLATFORM=ios OTHER_FEATURES="$IOS_FEATURES"
+    ID_QUESTION=application_id MIN_OPTION=--min-sdk MIN_QUESTION=min_sdk min_version="$min_sdk"
+    EDITOR_NAME="Android Studio"
+    ;;
+  ios)
+    [ -z "$min_sdk" ] || wrong_usage "--min-sdk is an option of android, not of ios"
+    FEATURES="$IOS_FEATURES" OTHER_PLATFORM=android OTHER_FEATURES="$ANDROID_FEATURES"
+    ID_QUESTION=bundle_id MIN_OPTION=--min-ios MIN_QUESTION=min_ios min_version="$min_ios"
+    EDITOR_NAME="Xcode"
+    ;;
+  '') wrong_usage "--platform is missing: give android or ios" ;;
+  *) wrong_usage "unknown platform: $platform. Give android or ios" ;;
+esac
+SETUP="$HERE/templates/$platform-setup.sh"
+[ -z "$features" ] || check_features "$features"
+
 [ -n "$name" ] || wrong_usage "--name is missing"
 [ -n "$id" ] || wrong_usage "--id is missing"
 [ -n "$directory" ] || wrong_usage "the directory of the project is missing"
@@ -137,7 +164,7 @@ if [ -z "$is_local" ]; then
   gh auth status --hostname "${GH_HOST:-github.com}" >/dev/null 2>&1 ||
     fail 'gh is not signed in to GitHub, or cannot reach it. "gh auth status" says why; sign in with: gh auth login. To create no GitHub repository, add --local'
   # The push builds the project.
-  "$HERE/project/android/scripts/check.sh" env >/dev/null || exit 1
+  "$HERE/project/$platform/scripts/check.sh" env >/dev/null || exit 1
 fi
 
 # The project is first generated elsewhere: Copier checks the answers, and nothing is left when it fails.
@@ -149,12 +176,12 @@ trap 'rm -rf "$work"' EXIT
 # The settings of the user can hold other default answers.
 echo "{}" > "$work/copier-settings.yml"
 export COPIER_SETTINGS_PATH="$work/copier-settings.yml"
-answers=(--data platform=android --data "project_name=$name" --data "application_id=$id")
-for feature in $FEATURES; do
-  case "$features " in *" $feature "*) included=true ;; *) included=false ;; esac
+answers=(--data "platform=$platform" --data "project_name=$name" --data "$ID_QUESTION=$id")
+for feature in ${FEATURES//,/ }; do
+  case ",$features," in *",$feature,"*) included=true ;; *) included=false ;; esac
   answers+=(--data "$feature=$included")
 done
-[ -z "$min_sdk" ] || answers+=(--data "min_sdk=$min_sdk")
+[ -z "$min_version" ] || answers+=(--data "$MIN_QUESTION=$min_version")
 [ -z "$template_ref" ] || answers+=(--vcs-ref "$template_ref")
 
 echo "Reading the template: $template"
@@ -163,7 +190,7 @@ copier copy --defaults --quiet "${answers[@]}" "$template" "$work/project" >"$wo
 # Copier reports an error as a Python stack trace, whose last lines hold the reason.
 awk '/^Traceback / { trace = 1; next } trace && /^ / { next } { trace = 0; print }' "$work/output" >&2
 [ "$status" = 0 ] ||
-  fail "Copier could not generate the project, for the reason above. Nothing was created. The answers come from --name, --id and --min-sdk"
+  fail "Copier could not generate the project, for the reason above. Nothing was created. The answers come from --name, --id and $MIN_OPTION"
 
 # 2. The local project
 
@@ -217,4 +244,4 @@ if [ -z "$is_local" ]; then
 - If your SSH key has a passphrase, add the key to the agent with ssh-add."
   echo "Pushed: main, to the private repository $repository"
 fi
-echo "Next: open $directory in Android Studio, or start Claude Code from there."
+echo "Next: open $directory in $EDITOR_NAME, or start Claude Code from there."

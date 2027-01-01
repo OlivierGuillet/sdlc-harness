@@ -1,0 +1,5 @@
+# Exceptions of Semgrep, which looks for insecure code: the full name of one rule per line,
+# with its reason in a comment above it. Example:
+#
+# The page only shows a local file.
+# swift.webview.webview-js-window.swift-webview-config-allows-js-open-windows

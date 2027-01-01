@@ -1,0 +1,18 @@
+# "copier update" keeps this file up to date.
+version: 2
+updates:
+  # It updates Package.resolved, but not an exact version written in the Xcode project.
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # The branch v1 moves by itself. The tags of that repository are versions of the template.
+      - dependency-name: "OlivierGuillet/sdlc-harness*"

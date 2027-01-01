@@ -17,10 +17,6 @@ PROJECT="$TMP_ROOT/my project"
 LOG="$TMP_ROOT/full.log"
 REPORTS="$PROJECT/app/build/test-results/testDebugUnitTest"
 
-included() { # included <feature>
-  case "-$COMBINATION-" in *"-$1-"*) return 0 ;; *) return 1 ;; esac
-}
-
 expect_passed() { # expect_passed <test class> <test>: the JUnit report says that the test ran and passed
   local report="$REPORTS/TEST-com.example.myapp.$1.xml"
   [ -f "$report" ] || fail "no report of $1"

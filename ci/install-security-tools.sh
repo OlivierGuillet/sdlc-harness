@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs the security tools that ci/android-security.sh runs, for Linux x64 and macOS arm64:
+# Installs the security tools that ci/android-security.sh and ci/ios-security.sh run, for Linux x64 and
+# macOS arm64:
 #
 #   ci/install-security-tools.sh <directory>
 #
