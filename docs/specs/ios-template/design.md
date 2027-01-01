@@ -1,7 +1,8 @@
 # iOS project template and shared CI
 
 Status: requirements approved on 2026-12-31, with iOS 18.0 as the default minimum
-version. Design approved on 2026-12-31.
+version. Design approved on 2026-12-31. Released as `v1.1.0` and tried in a pilot project on
+2027-01-01 (see "Release and pilot"), which led to `v1.1.1`.
 
 This is the first half of step 3 of four. Step 2
 (`docs/specs/android-template/`) added the Copier template, the shared workflow
@@ -112,7 +113,7 @@ and before each push, and GitHub checks on Linux what needs no Xcode.
 
 #### Acceptance Criteria
 
-1. The generated project shall configure Dependabot for its Swift packages and its GitHub Actions, with a weekly schedule.
+1. The generated project shall configure Dependabot for its GitHub Actions, with a weekly schedule, and shall hold the same configuration for Swift packages as commented lines, to enable with the first package.
 
 ### Requirement 7: Check before a push
 
@@ -467,10 +468,9 @@ because they cost seconds; the compiler, the review and later MobSF do the rest.
 
 ### Dependabot
 
-`swift` and `github-actions`, weekly, on `/`. The step that is not known yet is what
-Dependabot does while a project has no package. The pilot shows it; if it reports an
-error each week, the entry `swift` becomes a commented block to enable with the first
-package, and criterion 6.1 is changed with the owner's agreement.
+`github-actions`, weekly, on `/`. The entry `swift` is there as commented lines: while a project has no
+package, the run of Dependabot fails (`dependency_file_not_found`, seen in the pilot). The README of the
+project says to enable it with the first package.
 
 ### `new-project.sh`
 
@@ -537,6 +537,20 @@ package, and criterion 6.1 is changed with the owner's agreement.
    owner's explicit agreement.
 3. What the pilot reveals is released as `v1.1.1`, which gives it its `copier update`.
 4. Record the CI minutes here.
+
+The pilot was created from `v1.1.0` on 2027-01-01 with both features. One command created the
+project, built and tested it, and pushed it in 48 seconds. Its run on `main` was green, and so was a pull
+request that adds a tab and changes the type of a property of the model, without a change of an
+existing test. Each planted defect was refused, by the pre-push hook, by the CI or by both:
+
+| Defect | Pre-push hook | CI |
+|---|---|---|
+| Formatting, lint, secret, insecure code | refused | refused |
+| Vulnerable package | not checked | refused |
+| Failing test, compiler warning | refused | not checked, as its summary says |
+
+A run takes 45 to 61 seconds. GitHub rounds each job up to a full minute: 1 or 2 minutes, so at least
+1,000 runs for the 2,000 minutes of a month.
 
 Each push, tag and repository is done with the owner's agreement.
 

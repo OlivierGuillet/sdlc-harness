@@ -391,3 +391,41 @@ These steps need the owner's agreement one by one and are not dispatched to a su
 2. After the merge and a green `main`: `v1` forward, tag `v1.1.0`.
 3. A throwaway pilot in a private repository, through the Goals of the design, with the behaviour of Dependabot without a package.
 4. `v1.1.1` if the pilot shows something, `copier update` in the pilot, CI minutes in the design.
+
+---
+
+## Version 1.1.1: what the pilot showed
+
+The owner approved this content, and the change of criterion 6.1, on 2027-01-01. The Global Constraints above apply.
+
+### Task 12: Corrections of the template
+
+**Files:** `project/ios/.github/dependabot.yml`, `project/ios/README.md.jinja`, `project/ios/scripts/check.sh`, `templates/githooks/pre-push`, `tests/ios/defects.sh`, `README.md`, and the quick tests that cover them.
+
+- [ ] **Step 1: Write the failing tests**
+
+| Test | Asserts |
+|---|---|
+| `REQ_ios_template_6_1_...` in `tests/template.test.sh`, changed | the only active entry is `github-actions`, weekly; removing the comment signs of the block gives the entries `swift` and `github-actions` as in `v1.1.0` |
+| `tests/check-script-ios.test.sh` | when swift-format refuses a file, the last lines say that `scripts/check.sh format` corrects the layout; when only SwiftLint refuses, they name SwiftLint and do not promise that; a successful lint says nothing new |
+| the tests of the pre-push hook | one line on stderr before `scripts/check.sh fast` runs; none when there is no check script or only a tag is pushed |
+| `tests/template.test.sh` | the README of a project with `swiftdata` has the section on changing the stored data, and the one without has not; the README says to enable the Swift entry with the first package |
+| `tests/workflow-docs.test.sh` | the README no longer says that Copier refuses `--platform ios` until a tag exists |
+
+- [ ] **Step 2: Run them.** They fail.
+- [ ] **Step 3: Make the changes.** The section on the stored data says: what SwiftData migrates by itself, and what needs a `VersionedSchema` and a `SchemaMigrationPlan`; that an application that cannot open its store stops at its start; that `scripts/check.sh` removes the application before the tests, so it does not see this; how to try an update (install the published version, then the new one over it). Check these statements against the documentation of Apple.
+- [ ] **Step 4: Replace the insecure code of `tests/ios/defects.sh`** by code that compiles without a warning, so that only the security tool refuses it, and assert that the lint accepts it.
+- [ ] **Step 5: Run the quick tests, `tests/ios/defects.sh` and `tests/ios/combination.sh navigation-swiftdata`**, then commit.
+
+### Task 13: Coverage command of the skill `ears-spec`
+
+**Files:** create `plugins/harness-sdlc/skills/ears-spec/coverage.sh`; change `SKILL.md` beside it and the version in `plugins/harness-sdlc/.claude-plugin/plugin.json` (0.6.1); test `tests/ears-coverage.test.sh`.
+
+**Interface:** `coverage.sh <feature> [directory ...]`, run at the root of the project: prints `uncovered: <ID>` for each criterion of `docs/specs/<feature>/design.md` whose ID is in no file of the directories, in either form (`REQ-a-b-1.2`, `REQ_a_b_1_2`). Exit 0 when the check could be made, 2 for a missing argument, specification or directory. Without directories: those that exist among `Tests`, `tests`, `src`, `AppTests`, `app/src`.
+
+- [ ] **Step 1: Write the failing tests**: an ID found in each default directory; an uncovered ID; `1.1` is not covered by `1.10`; criteria inside a code block are ignored; removed criteria as the present command treats them; given directories replace the default ones; the three errors.
+- [ ] **Step 2: Run them.** They fail.
+- [ ] **Step 3: Move the command of `SKILL.md` to the script.** In the skill, `$0` was replaced when the skill was called with arguments. The skill gives the command with the base directory of the skill.
+- [ ] **Step 4: Run the tests, then the script on `ios-template` over `tests` and `project/ios`**: no uncovered ID. Commit.
+
+Then, each with the owner's agreement: pull request, merge, `v1` forward if the shared workflow changed, tag `v1.1.1`, `copier update` in the pilot.
