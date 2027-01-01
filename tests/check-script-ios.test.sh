@@ -353,6 +353,28 @@ REQ_ios_template_3_5_runs_both_linters() {
   done
 }
 
+REQ_ios_template_3_5_says_what_corrects_the_lint() {
+  new_ios_project; swift_files a.swift
+  local layout='check.sh: swift-format refused files. "scripts/check.sh format" corrects the layout; correct by hand what it leaves.'
+  local rules='check.sh: SwiftLint refused files. Correct by hand what it reports.'
+  check lint; assert_success; [ -z "$OUT$ERR" ] || fail "output: $OUT $ERR"
+  export SWIFT_FORMAT_EXIT=1 SWIFT_FORMAT_STDERR="a.swift:1:1: error: [Indentation]"; check lint
+  assert_failure; [ "$ERR" = "$SWIFT_FORMAT_STDERR
+$layout" ] || fail "swift-format: $ERR"
+  export SWIFTLINT_EXIT=2; check lint
+  assert_failure; [ "$ERR" = "$SWIFT_FORMAT_STDERR
+$layout
+$rules" ] || fail "both: $ERR"
+  export SWIFT_FORMAT_EXIT=0 SWIFT_FORMAT_STDERR=""; check lint
+  assert_failure; [ "$ERR" = "$rules" ] || fail "SwiftLint: $ERR"
+  check fast
+  assert_failure; [ "$ERR" = "$rules" ] || fail "fast: $ERR"
+  # A tool that is missing refused nothing.
+  rm -rf "$P/.build/tools"; export SWIFT_FORMAT_MISSING=1 CURL_FAILURE=offline; check lint
+  assert_failure; assert_error "swift-format was not found"; assert_error "could not be downloaded"
+  case "$ERR" in *"refused files"*) fail "missing tools: $ERR" ;; esac
+}
+
 # With thousands of files, xargs starts a tool several times: the last status is not the only one that counts.
 REQ_ios_template_3_5_keeps_the_failure_of_the_first_files() {
   new_ios_project; (cd "$P" && touch a-long-enough-name-to-fill-a-command-line-{10000..16000}.swift)
@@ -872,6 +894,7 @@ run_case REQ_ios_template_3_3_formats_every_file
 run_case REQ_ios_template_3_3_works_in_a_git_worktree
 run_case REQ_ios_template_3_4_names_a_file_that_cannot_be_formatted
 run_case REQ_ios_template_3_5_runs_both_linters
+run_case REQ_ios_template_3_5_says_what_corrects_the_lint
 run_case REQ_ios_template_3_5_keeps_the_failure_of_the_first_files
 run_case REQ_ios_template_3_5_lints_the_project_from_any_directory
 run_case REQ_ios_template_3_5_fails_outside_a_git_repository

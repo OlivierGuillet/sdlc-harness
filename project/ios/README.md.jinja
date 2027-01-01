@@ -46,6 +46,46 @@ merge.
 Xcode signs the application for a device. At the first run, choose your team in "Signing & Capabilities" of the
 target `{{ project_name }}`: Xcode writes it in the project. The simulator needs no signing.
 
+{% if swiftdata -%}
+## Changing the stored data
+
+The classes marked `@Model`, such as `Item`, describe the data that the application keeps on the device. When an
+update changes these classes, SwiftData has to convert the data that is already there: this is a migration. It does
+it by itself, at the first start of the update, when the change allows it:
+
+| Change | What to do |
+|---|---|
+| add a property | give it a default value, as in `var rank = 0`, or make it optional |
+| remove a property | nothing. Its data is lost |
+| rename a property | keep the old name in the code: `@Attribute(originalName: "title") var name: String` |
+| change a type, for example `Int` to `String` | keep the property, and add one with the new type and a default value |
+
+**An application that cannot open its data stops at its start**, each time. A new property without a default value,
+or a type that SwiftData cannot convert, is enough. `App/MainApp.swift` does not replace the data, because the user
+would lose it.
+
+To fill a new property from the existing data, write a migration plan:
+
+1. Put a copy of the classes as they were published in a `VersionedSchema`, and the new ones in another.
+2. List both in a `SchemaMigrationPlan`, with a custom stage that computes the new values and saves them.
+3. Give the plan to the `ModelContainer` of `App/MainApp.swift`, with its argument `migrationPlan`.
+
+Even with a plan, the type of one property cannot go from `Int` to `String`: hence the second property. See
+[`SchemaMigrationPlan`](https://developer.apple.com/documentation/swiftdata/schemamigrationplan) in the documentation
+of Apple.
+
+`scripts/check.sh` does not see a migration that fails: it removes the application from its simulator before the
+tests, so they start without data. Before you publish an update that changes these classes, try it in Xcode, on
+another simulator than `Harness tests`:
+
+1. Check out the published version, run it and add some data.
+2. Check out the update and run it on the same simulator, without deleting the application. It must start and show
+   this data.
+
+As long as you are the only user, you can also delete the application from the simulator or the device, with its
+data, and run it again.
+
+{% endif -%}
 ## Security exceptions
 
 The CI runs four security tools. When one of them reports something that does not apply to this project, add an
@@ -61,9 +101,13 @@ exception, with its reason, to the file of the tool:
 ## Swift packages
 
 The project has none. When you add one in Xcode, commit the `Package.resolved` that Xcode writes: the CI looks for
-vulnerabilities in it. Choose a version rule such as "Up to Next Major Version": Dependabot updates
-`Package.resolved`, but not an exact version written in the project. GitHub neither builds nor tests its pull
-requests: check out the branch and run `scripts/check.sh fast` before you merge one.
+vulnerabilities in it.
+
+With the first package, also let Dependabot propose the new versions: in `.github/dependabot.yml`, remove `# ` from
+each line of the block `package-ecosystem: swift`. It is off until then, because Dependabot fails in a project
+without a package. Choose a version rule such as "Up to Next Major Version": Dependabot updates `Package.resolved`,
+but not an exact version written in the project. GitHub neither builds nor tests its pull requests: check out the
+branch and run `scripts/check.sh fast` before you merge one.
 
 `scripts/check.sh` neither fails on the compiler warnings of a local package nor runs its tests.
 
