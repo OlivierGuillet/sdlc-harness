@@ -121,3 +121,39 @@ project, from which the CI sends it to Sonar.
 1. When `copier update` moves a project to the version that adds Sonar, without an answer to the new question, the update shall keep Sonar off.
 2. When a pull request to `main` of this repository changes a template, a shared workflow or what Sonar needs, the CI shall check, on a generated project where Sonar is chosen, that the coverage report holds covered and uncovered lines of the application.
 3. When such a pull request is checked, the CI shall check that a generated project whose Sonar cannot be reached still passes.
+
+## Trials
+
+Made on 2027-01-01 on throwaway projects and a throwaway local server, to settle the
+design. The rest of the design follows once the trials on iOS are done.
+
+Android, with SonarQube Community Build 26.12, SonarScanner CLI 8.5.0 and a generated
+project with the three features:
+
+- The Android plugin measures the coverage by itself: `enableUnitTestCoverage` on
+  the debug build type, and the task `createDebugUnitTestCoverageReport`, whose XML
+  report is `app/build/reports/coverage/test/debug/report.xml`. Both can be set from
+  `gradle/quality.gradle.kts`, a tooling file, so that no project file changes.
+- Robolectric gives a coverage of 0 % unless `isIncludeNoLocationClasses` is set. The
+  setting has an effect only inside `plugins.withId("jacoco")`, because the Android
+  plugin applies JaCoCo late.
+- The coverage adds about 2 seconds to the tests. The release APK is identical,
+  byte for byte, with and without it.
+- The command-line scanner is enough: Sonar received the coverage, the tests, the
+  findings of detekt and its own measures in 12 seconds. The token can therefore stay out
+  of Gradle, which runs the code of the project and of its plugins.
+- Without the list of the libraries of the application (`sonar.java.libraries`), the
+  Kotlin rules that need types report nothing, and nothing says so.
+- detekt has to write a Checkstyle report with paths relative to the root of the
+  project (`--base-path`), or Sonar cannot find the files.
+- On this server, the default profile, "Sonar way core", holds 54 of the 145 Kotlin
+  rules and leaves out most of the maintainability ones. "Sonar way comprehensive" holds 129.
+- A project created without a `visibility` is public on the server.
+- A project token is refused for another project. The errors of the scanner quote the
+  address of the server: its output has to be filtered (REQ-sonar-7.2).
+- With an unreachable server, the scanner fails after 3 seconds.
+
+iOS, on a generated project with Xcode 27.3:
+
+- The coverage adds no measurable time to the tests: 17 seconds with and without it.
+- `xcrun xccov view --archive --json` gives the result of each line, with absolute paths.
