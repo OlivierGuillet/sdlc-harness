@@ -1,6 +1,6 @@
 # Sonar: coverage and quality measures
 
-Status: requirements waiting for approval.
+Status: requirements approved on 2027-01-01. Design in progress.
 
 This is the first of the three parts of step 4. The static analysis of the
 Android APK with MobSF and the weekly dynamic test of Android each get their own
