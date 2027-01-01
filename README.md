@@ -202,7 +202,7 @@ This recipe is for a project that already exists. For a new application, [create
 ~/sdlc-harness/templates/ios-setup.sh /path/to/project
 ```
 
-It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and exports Xcode's agent skills with `xcrun agent skills export --output-dir .claude/skills`. Add `--replace-skills` to refresh them after an Xcode update. The export starts Xcode when it is closed and is tried once; if Xcode does not answer, a warning says how to export later (open Xcode, answer what it asks, run the script again) and the setup goes on. It also installs the pre-push hook and the harness `CLAUDE.md`.
+It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and exports Xcode's agent skills with `xcrun agent skills export --output-dir .claude/skills`. Add `--replace-skills` to refresh them after an Xcode update. The export starts Xcode when it is closed and is tried once; if Xcode does not answer, a warning says how to export later (open Xcode, answer what it asks, run the same command again) and the setup goes on. It also installs the pre-push hook and the harness `CLAUDE.md`.
 
 ### Android
 
@@ -369,7 +369,7 @@ cd ~/sdlc-harness
 
 The script works [as for Android](#create-an-android-project): it takes the latest released version of the template, asks no question, needs a directory that is empty or does not exist yet, and keeps the project when the push fails.
 
-If Xcode was missing, a warning says that its agent skills were not exported. Run `templates/ios-setup.sh` on the project once Xcode is installed.
+If Xcode is not installed, or does not answer, a warning says that its agent skills were not exported. Run `templates/ios-setup.sh` on the project once Xcode is installed, or open Xcode, answer what it asks, and run the command again.
 
 The `README.md` of the new project describes its checks, its files for security exceptions, and what to do when you add a Swift package.
 

@@ -848,6 +848,17 @@ generate_does_not_export_the_xcode_skills() {
   ! grep -qF "agent skills export" "$stub/calls" || fail "the skills were exported: $(cat "$stub/calls")"
 }
 
+setup_without_xcode_skills_returns_the_status_and_shows_the_errors() {
+  local fake="$TMP_ROOT/fake-repo" status=0 err
+  mkdir -p "$fake/templates"
+  printf '#!/bin/sh\necho "setup stdout"\necho "setup failed" >&2\necho "%s" >&2\nexit 7\n' "'xcrun agent' not available" > "$fake/templates/ios-setup.sh"
+  chmod +x "$fake/templates/ios-setup.sh"
+  err="$( (REPO="$fake"; setup_without_xcode_skills ios "$TMP_ROOT/fake-project") 2>&1 >/dev/null)" || status=$?
+  [ "$status" = "7" ] || fail "status $status instead of 7"
+  printf '%s' "$err" | grep -qF "setup failed" || fail "stderr not shown: $err"
+  ! printf '%s' "$err" | grep -qF "'xcrun agent' not available" || fail "the xcrun warning was not dropped: $err"
+}
+
 REQ_ios_template_3_5_is_executable_in_a_generated_project() {
   local p; p="$(new_project)"; render_ios "$p" || fail "no project"
   [ -x "$p/scripts/check.sh" ] || fail "scripts/check.sh is not executable"
@@ -896,4 +907,5 @@ run_case REQ_ios_template_7_2_refuses_what_is_not_pushed
 need_copier
 run_case REQ_ios_template_3_5_is_executable_in_a_generated_project
 run_case generate_does_not_export_the_xcode_skills
+run_case setup_without_xcode_skills_returns_the_status_and_shows_the_errors
 finish

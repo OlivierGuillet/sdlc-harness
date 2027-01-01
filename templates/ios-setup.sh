@@ -50,7 +50,8 @@ if xcrun --find agent >/dev/null 2>&1 || xcrun agent --help >/dev/null 2>&1; the
     echo "exported Xcode skills into .claude/skills"
   else
     command_line="$(LC_ALL=C; printf '%q' "$HERE/ios-setup.sh") $(LC_ALL=C; printf '%q' "$PROJECT")"
-    echo "warning: Xcode did not answer, so its skills were not exported. Open Xcode, answer what it asks, then run the setup again on the project: $command_line" >&2
+    [ -n "$REPLACE" ] && command_line="$command_line --replace-skills"
+    echo "warning: the skills of Xcode were not exported; the error is above. If Xcode did not answer, open it and answer what it asks. Then run: $command_line" >&2
   fi
 else
   echo "warning: 'xcrun agent' not available (requires Xcode 27); skipped skills export" >&2

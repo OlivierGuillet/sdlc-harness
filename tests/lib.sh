@@ -181,12 +181,10 @@ generate_committed() {
     commit_all "$directory" "Generate the project"
 }
 
-# setup_without_xcode_skills <platform> <directory>: runs the setup script of the platform, as it is for Android, without the export of
-# the Xcode skills. The tests that build generated projects do not check the skills, and the export opens the
-# Xcode application: on the macOS image of GitHub, Xcode never answers and each export loses 90 seconds. The
-# setup uses xcrun for nothing else, so a stand-in that fails, first on the PATH of the setup alone, skips the
-# export; the check script and the builds that follow get the real xcrun. Of the output of the setup, only the
-# warning that xcrun has no agent command is dropped, because it would mislead here; the other lines stay.
+# setup_without_xcode_skills <platform> <directory>: runs the setup of the platform without the Xcode skills export.
+# The export opens Xcode, which never answers on GitHub's macOS image: each export would lose 90 seconds.
+# A stand-in xcrun that fails, on the PATH of the setup only, skips it; the later builds get the real xcrun.
+# The setup's stdout is discarded. Of its stderr, only the line saying 'xcrun agent' is missing is dropped.
 setup_without_xcode_skills() {
   local stub="$TMP_ROOT/no-xcrun" status=0
   if [ "$1" != ios ]; then "$REPO/templates/$1-setup.sh" "$2" > /dev/null; return; fi

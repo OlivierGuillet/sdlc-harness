@@ -127,7 +127,8 @@ warns_and_goes_on_when_the_skills_export_fails() {
   ! printf '%s' "$out" | grep -qF "exported Xcode skills" || fail "success message printed: $out"
   [ -f "$p/CLAUDE.md" ] || fail "CLAUDE.md was not created"
   # The command of the warning can be pasted: it runs the setup on the project, whose path has a space.
-  cmd="${err#*again on the project: }"
+  cmd="${err#*Then run: }"
+  ! printf '%s' "$cmd" | grep -qF -- "--replace-skills" || fail "the command of the warning has --replace-skills: $cmd"
   resolved="$(cd "$p" && pwd -P)"
   rm -f "$stub/export-args"
   (cd / && PATH="$stub:$PATH" eval "$cmd") </dev/null >/dev/null 2>&1 || fail "the command of the warning failed: $cmd"
@@ -139,8 +140,10 @@ replace_skills_passes_replace_existing() {
   local p stub
   p="$(new_project)"; stub="$TMP_ROOT/stub-bin-replace"
   stub_failing_export "$stub"
-  PATH="$stub:$PATH" "$SETUP" "$p" --replace-skills </dev/null >/dev/null 2>&1 || fail "setup exited $?"
+  PATH="$stub:$PATH" "$SETUP" "$p" --replace-skills </dev/null >/dev/null 2>"$TMP_ROOT/replace.err" || fail "setup exited $?"
   grep -qF -- "--replace-existing" "$stub/export-args" || fail "--replace-existing was not given"
+  # The command of the warning must refresh the skills too, or the stale ones stay.
+  grep -q "Then run: .* --replace-skills$" "$TMP_ROOT/replace.err" || fail "the command of the warning lacks --replace-skills: $(cat "$TMP_ROOT/replace.err")"
 }
 
 run_case installs_harness_claude_md
