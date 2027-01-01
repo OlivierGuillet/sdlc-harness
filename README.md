@@ -202,7 +202,7 @@ This recipe is for a project that already exists. For a new application, [create
 ~/sdlc-harness/templates/ios-setup.sh /path/to/project
 ```
 
-It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and exports Xcode's agent skills with `xcrun agent skills export --output-dir .claude/skills`. Add `--replace-skills` to refresh them after an Xcode update. The export starts Xcode when it is closed, so it is tried up to 6 times, 10 seconds apart; if every try fails, a warning says how to export later (open Xcode, run the script again). It also installs the pre-push hook and the harness `CLAUDE.md`.
+It merges `templates/ios.settings.json` into `.claude/settings.json`, creates `.harness`, `docs/specs/` and `docs/adr/`, and exports Xcode's agent skills with `xcrun agent skills export --output-dir .claude/skills`. Add `--replace-skills` to refresh them after an Xcode update. The export starts Xcode when it is closed and is tried once; if Xcode does not answer, a warning says how to export later (open Xcode, answer what it asks, run the script again) and the setup goes on. It also installs the pre-push hook and the harness `CLAUDE.md`.
 
 ### Android
 

@@ -833,6 +833,21 @@ REQ_ios_template_7_2_refuses_what_is_not_pushed() {
   assert_failure # git cannot tell
 }
 
+# The export of the skills opens the Xcode application, and the tests that build generated projects do not
+# check the skills: tests/ios/generate.sh must not ask for it.
+generate_does_not_export_the_xcode_skills() {
+  local stub="$TMP_ROOT/stub-xcrun" p
+  mkdir -p "$stub"
+  printf '#!/bin/sh\necho "$@" >> "%s/calls"\nexit 0\n' "$stub" > "$stub/xcrun"
+  chmod +x "$stub/xcrun"
+  : > "$stub/calls"
+  p="$TMP_ROOT/generated project"
+  PATH="$stub:$PATH" "$REPO/tests/ios/generate.sh" base "$p" > "$TMP_ROOT/generate.log" 2>&1 ||
+    fail_with_log "generate.sh failed" "$TMP_ROOT/generate.log"
+  [ -f "$p/CLAUDE.md" ] || fail "the harness was not added to the project"
+  ! grep -qF "agent skills export" "$stub/calls" || fail "the skills were exported: $(cat "$stub/calls")"
+}
+
 REQ_ios_template_3_5_is_executable_in_a_generated_project() {
   local p; p="$(new_project)"; render_ios "$p" || fail "no project"
   [ -x "$p/scripts/check.sh" ] || fail "scripts/check.sh is not executable"
@@ -880,4 +895,5 @@ run_case REQ_ios_template_3_13_env_prints_what_the_other_commands_use
 run_case REQ_ios_template_7_2_refuses_what_is_not_pushed
 need_copier
 run_case REQ_ios_template_3_5_is_executable_in_a_generated_project
+run_case generate_does_not_export_the_xcode_skills
 finish

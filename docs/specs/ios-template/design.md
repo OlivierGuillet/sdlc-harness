@@ -321,7 +321,8 @@ ci/mobsfscan-accepted.txt           gains the five rules of iOS
 tests/ios/                          the tests that build generated projects
 ```
 
-`plugins/`, `dotfiles/` and `templates/ios-setup.sh` do not change. The pre-push hook only
+`plugins/` and `dotfiles/` do not change; `templates/ios-setup.sh` only warns, and goes on, when the export of the
+Xcode skills fails. The pre-push hook only
 gains the variable described under "`scripts/check.sh`".
 
 ### Questions
@@ -358,7 +359,8 @@ The folders `App` and `AppTests` and the module names `AppModule` and `AppModule
 the same in every project. A module named `App` would hide the `App` protocol of
 SwiftUI.
 
-The harness files come from `templates/ios-setup.sh`, as today.
+The harness files come from `templates/ios-setup.sh`, as today. The tests that build generated projects
+(`tests/ios/generate.sh`) run it without the export of the Xcode skills, which opens Xcode and checks nothing there.
 
 ### The Xcode project
 

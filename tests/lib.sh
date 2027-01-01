@@ -177,8 +177,23 @@ generate_committed() {
   command -v copier >/dev/null 2>&1 || { echo "$(basename "$0"): copier is not installed" >&2; return 1; }
   isolate_git
   render "$directory" "platform=$platform" "$@" && git_repo "$directory" &&
-    "$REPO/templates/$platform-setup.sh" "$directory" > /dev/null &&
+    setup_without_xcode_skills "$platform" "$directory" &&
     commit_all "$directory" "Generate the project"
+}
+
+# setup_without_xcode_skills <platform> <directory>: runs the setup script of the platform, as it is for Android, without the export of
+# the Xcode skills. The tests that build generated projects do not check the skills, and the export opens the
+# Xcode application: on the macOS image of GitHub, Xcode never answers and each export loses 90 seconds. The
+# setup uses xcrun for nothing else, so a stand-in that fails, first on the PATH of the setup alone, skips the
+# export; the check script and the builds that follow get the real xcrun. Of the output of the setup, only the
+# warning that xcrun has no agent command is dropped, because it would mislead here; the other lines stay.
+setup_without_xcode_skills() {
+  local stub="$TMP_ROOT/no-xcrun" status=0
+  if [ "$1" != ios ]; then "$REPO/templates/$1-setup.sh" "$2" > /dev/null; return; fi
+  mkdir -p "$stub" && printf '#!/bin/sh\nexit 1\n' > "$stub/xcrun" && chmod +x "$stub/xcrun" || return 1
+  PATH="$stub:$PATH" "$REPO/templates/$1-setup.sh" "$2" > /dev/null 2> "$TMP_ROOT/setup.err" || status=$?
+  grep -vF "'xcrun agent' not available" "$TMP_ROOT/setup.err" >&2 || true
+  return "$status"
 }
 
 fail_with_log() { # fail_with_log <message> <file>: aborts the current case and shows the end of the output
