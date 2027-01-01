@@ -1,6 +1,6 @@
 # 0013. The coverage of iOS is stored in git references of the project
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2027-01-01
 - Deciders: repository owner
 - Related: docs/specs/sonar/design.md (REQ-sonar-5.1 to 5.7), ADR 0009

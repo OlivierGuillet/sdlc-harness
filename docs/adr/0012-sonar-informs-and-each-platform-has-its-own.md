@@ -1,6 +1,6 @@
 # 0012. Sonar informs without blocking, on the server for Android and on Cloud for iOS
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2027-01-01
 - Deciders: repository owner
 - Related: docs/specs/sonar/design.md (REQ-sonar-1.1, 2.1 to 2.3, 3.1 to 3.5), ADR 0005

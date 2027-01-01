@@ -1,6 +1,6 @@
 # 0014. Both platforms use the command-line scanner of Sonar
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2027-01-01
 - Deciders: repository owner
 - Related: docs/specs/sonar/design.md (REQ-sonar-4.1, 4.5, 7.1, 7.3), ADR 0006
