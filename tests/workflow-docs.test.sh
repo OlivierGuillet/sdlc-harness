@@ -176,7 +176,10 @@ docs_describe_the_ios_template() {
     case "$option" in --min-sdk | --template | --template-ref | --help) continue ;; esac # not of iOS, or for tests
     section_says 'Create an iOS project' "\`$option"
   done
-  section_says 'Create an iOS project' '--platform ios' '`navigation`' '`swiftdata`' 'xcodebuild -downloadPlatform iOS' 'after `v1.0.1`'
+  section_says 'Create an iOS project' '--platform ios' '`navigation`' '`swiftdata`' 'xcodebuild -downloadPlatform iOS'
+  # v1.1.0 offers iOS.
+  ! grep -qF -e 'Until that tag exists' -e 'Copier refuses `--platform ios`' "$REPO/README.md" ||
+    fail "README says that the template does not offer iOS yet"
   section_says 'What runs where' '`Harness tests`' 'CHECK_TEST_TIMEOUT' 'GitHub does not build' 'Dependabot' \
     '--no-verify' 'scripts/check.sh fast' 'not exactly the pushed commit' 'git config core.hooksPath .githooks'
   section_says 'Update an iOS project' 'copier update' 'templates/ios-setup.sh' 'pre-push hook'
