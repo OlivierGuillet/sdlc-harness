@@ -62,6 +62,22 @@ REQ_quality_hooks_4_3_runs_the_fast_check_before_a_branch_push() {
   [ "$(cat "$CHECK_LOG")" = "fast||$(real "$P")" ] || fail "log: $(cat "$CHECK_LOG" 2>&1)"
 }
 
+# A check that passes says nothing, for a minute or more.
+ANNOUNCEMENT='pre-push: running scripts/check.sh fast, which can take a while'
+REQ_quality_hooks_4_3_says_that_the_check_runs() {
+  new_log; export CHECK_OUTPUT="THE CHECK RUNS"
+  new_pair; fake_check "$P"; git -C "$P" switch -q -c feat/x
+  local sha; sha="$(git -C "$P" rev-parse HEAD)"
+  printf 'refs/heads/feat/x %s refs/heads/feat/x %s\n' "$sha" "${sha//?/0}" |
+    (cd "$P" && .githooks/pre-push origin "$R") > "$P/../stdout" 2> "$P/../stderr" || fail "status $?"
+  [ "$(cat "$P/../stdout")" = "THE CHECK RUNS" ] || fail "standard output: $(cat "$P/../stdout")"
+  [ "$(grep -cxF "$ANNOUNCEMENT" "$P/../stderr")" = 1 ] || fail "standard error: $(cat "$P/../stderr")"
+  push origin feat/x
+  [ "$(printf '%s\n' "$OUT" | grep -xF -e "$ANNOUNCEMENT" -e "THE CHECK RUNS")" = "$ANNOUNCEMENT
+THE CHECK RUNS" ] || fail "order: $OUT"
+}
+assert_no_announcement() { case "$OUT" in *"running scripts/check.sh"*) fail "a check is announced: $OUT" ;; esac; }
+
 REQ_quality_hooks_4_3_refuses_the_push_when_the_check_fails() {
   new_log; export CHECK_EXIT=1
   new_pair; fake_check "$P"; git -C "$P" switch -q -c feat/x; push origin feat/x
@@ -75,6 +91,7 @@ REQ_quality_hooks_4_4_allows_a_branch_push_without_a_check_script() {
   new_log; new_pair; git -C "$P" switch -q -c feat/x; push origin feat/x
   [ "$STATUS" = 0 ] && [ -n "$(remote_sha feat/x)" ] || fail "status $STATUS: $OUT"
   [ "$(calls)" = 0 ] || fail "ran $(calls) times"
+  assert_no_announcement
 }
 
 REQ_quality_hooks_4_4_ignores_a_check_script_that_is_not_executable() {
@@ -82,12 +99,14 @@ REQ_quality_hooks_4_4_ignores_a_check_script_that_is_not_executable() {
   git -C "$P" switch -q -c feat/x; push origin feat/x
   [ "$STATUS" = 0 ] && [ -n "$(remote_sha feat/x)" ] || fail "status $STATUS: $OUT"
   [ "$(calls)" = 0 ] || fail "ran $(calls) times"
+  assert_no_announcement
 }
 
 REQ_quality_hooks_4_3_does_not_check_a_tag_only_push() {
   new_log; new_pair; fake_check "$P"; git -C "$P" tag v1; push origin v1
   [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
   [ "$(calls)" = 0 ] || fail "ran $(calls) times"
+  assert_no_announcement
 }
 
 REQ_quality_hooks_4_3_does_not_check_a_branch_deletion() {
@@ -97,6 +116,7 @@ REQ_quality_hooks_4_3_does_not_check_a_branch_deletion() {
   push origin --delete feat/x
   [ "$STATUS" = 0 ] && [ -z "$(remote_sha feat/x)" ] || fail "status $STATUS: $OUT"
   [ "$(calls)" = 0 ] || fail "ran $(calls) times"
+  assert_no_announcement
 }
 
 REQ_quality_hooks_4_3_runs_the_check_without_the_git_variables() {
@@ -155,6 +175,7 @@ run_case REQ_quality_hooks_4_1_refuses_an_update_of_master
 run_case REQ_quality_hooks_4_1_refuses_a_deletion_of_main
 run_case REQ_quality_hooks_4_1_no_verify_bypasses_the_hook
 run_case REQ_quality_hooks_4_3_runs_the_fast_check_before_a_branch_push
+run_case REQ_quality_hooks_4_3_says_that_the_check_runs
 run_case REQ_quality_hooks_4_3_refuses_the_push_when_the_check_fails
 run_case REQ_quality_hooks_4_4_allows_a_branch_push_without_a_check_script
 run_case REQ_quality_hooks_4_4_ignores_a_check_script_that_is_not_executable
