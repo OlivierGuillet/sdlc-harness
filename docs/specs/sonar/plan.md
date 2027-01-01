@@ -6,7 +6,7 @@
 
 **Architecture:** The template gains a question whose answer creates `sonar-project.properties`; this file switches everything else on. The check scripts measure the coverage. On iOS, the pre-push hook stores it in git references of the project. The shared workflows end with three steps that prepare the reports, install the command-line scanner and send the analysis. `connect-sonar.sh` creates the project in Sonar and its connection in GitHub from values kept in the keychain.
 
-**Tech Stack:** bash 3.2, `jq`, `git`, `curl`, `gh`, Copier 9.19.3, SonarScanner CLI 8.5.0.16571, SonarQube Community Build 26.12, SonarQube Cloud, JaCoCo through the Android Gradle plugin 9.5.3, `xccov` and `xcresulttool` of Xcode 27.3, GitHub Actions.
+**Tech Stack:** bash 3.2, `jq`, `git`, `curl`, `gh`, Copier 9.19.3, SonarScanner CLI 8.5.0.16571, SonarQube Community Build 26.1 (the server of the owner) and 26.12, SonarQube Cloud, JaCoCo through the Android Gradle plugin 9.5.3, `xccov` and `xcresulttool` of Xcode 27.3, GitHub Actions.
 
 **Spec:** `docs/specs/sonar/design.md` (IDs `REQ-sonar-<N>.<M>`). ADRs 0012 to 0014 in `docs/adr/`.
 
@@ -292,7 +292,7 @@ Conditions the spec implies but does not spell out, most likely first. Each has 
   - `REQ_sonar_6_2_revokes_the_previous_token_last`: a failure of `gh` leaves the previous token valid and names the command to run again; tokens of other projects stay.
   - `REQ_sonar_6_2_refuses_a_project_without_sonar`: names `copier update --data sonar=<choice>`.
   - `REQ_sonar_6_2_warns_about_an_old_hook`: an iOS project whose `.githooks/pre-push` does not call `store-coverage.sh`.
-  - `REQ_sonar_6_2_warns_without_the_profile`, and goes on.
+  - `REQ_sonar_6_2_goes_on_without_the_profile`: a server of version 26.1 has only "Sonar way". One line says to choose "Sonar way comprehensive" for this project after an update of the server.
 - [ ] **Step 2: Run the tests.** Expected: these fail.
 - [ ] **Step 3: Implement.** Messages follow those of `new-project.sh`: one line, the cause, then the command.
 - [ ] **Step 4: Run the tests.** Expected: all pass.

@@ -183,6 +183,9 @@ project with the three features:
   project (`--base-path`), or Sonar cannot find the files.
 - On this server, the default profile, "Sonar way core", holds 54 of the 145 Kotlin
   rules and leaves out most of the maintainability ones. "Sonar way comprehensive" holds 129.
+- The server of the owner has version 26.1. The same trial, repeated with this version, gave the same
+  results, and the same calls of its API work. It has a single Kotlin profile, "Sonar way", with
+  130 rules. The small default profile therefore comes with a later update of the server.
 - A project created without a `visibility` is public on the server.
 - A project token is refused for another project. The errors of the scanner quote the
   address of the server: its output has to be filtered (REQ-sonar-7.2).
@@ -310,8 +313,9 @@ The server has to be reachable from the machines of GitHub, with a certificate t
    address starts with `https://`;
 2. creates the project if it does not exist: private, `main` as its main branch, and the last 30
    days as the definition of new code;
-3. on the server, gives it the Kotlin profile "Sonar way comprehensive". A server that
-   does not have it gives a warning;
+3. on the server, gives it the Kotlin profile "Sonar way comprehensive". A server that does not
+   have it, as in version 26.1, keeps its default one, and the script says to choose this
+   profile after an update of the server;
 4. on the server, creates the token of the project, under a new name;
 5. writes the secrets and the variables with `gh`, the secrets through its standard input;
 6. on the server, revokes the previous token that this command created, only now, so that a
@@ -423,8 +427,6 @@ and a commit made on GitHub.
 
 ## What the work needs from the owner
 
-- The version of the SonarQube server. The trials used 26.12. An older one may lack the
-  profile, or ask for another version of the scanner.
 - The four values in the keychain, before the pilots.
 - The default Swift profile of the organization.
 
