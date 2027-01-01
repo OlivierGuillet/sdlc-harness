@@ -225,23 +225,20 @@ JSON
   expect_accepted_without_the_defect run_security ios
 }
 
+# The file can be read while the device is locked. Neither the compiler nor the lint refuses this, only mobsfscan.
 REQ_ios_template_9_3_refuses_insecure_code() {
-  cat > App/Keychain.swift <<'SWIFT'
+  cat > App/Export.swift <<'SWIFT'
 import Foundation
-import Security
 
-func save(_ data: Data) -> OSStatus {
-    let query: [CFString: Any] = [
-        kSecClass: kSecClassGenericPassword,
-        kSecAttrAccessible: kSecAttrAccessibleAlways,
-        kSecValueData: data,
-    ]
-    return SecItemAdd(query as CFDictionary, nil)
+func export(_ data: Data, to file: URL) throws {
+    try data.write(to: file, options: .noFileProtection)
 }
 SWIFT
+  run_check fast
+  expect_accepted
   commit_all . "Plant a defect"
   run_security ios
-  expect_reported_only_by mobsfscan ios_keychain_weak_accessibility_value App/Keychain.swift
+  expect_reported_only_by mobsfscan ios_file_no_special App/Export.swift
   expect_accepted_without_the_defect run_security ios
 }
 

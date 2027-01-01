@@ -88,29 +88,18 @@ Unwanted-behaviour (`If`) criteria always need a negative-path test.
 
 ## Coverage check
 
-To list criteria without a test, compute the IDs from the spec and grep the test sources:
+`coverage.sh`, beside this file, lists the criteria of `docs/specs/<feature>/design.md` that no
+test mentions, in one of the forms of the ID (`REQ-login-2.3`, `REQ-login-2_3`, `REQ_login_2_3`). An
+ID followed by another digit is another ID, so `2.3` is not covered by `2.30`. It reads the same
+criteria as the lint; those struck through as a whole and marked `(removed)` need no
+test. Run it at the root of the project, with the base directory of this skill:
 
 ```bash
-f=login; s="docs/specs/$f/design.md"
-awk -v f="$f" '
-  function run(s, c,   n) { n = 0; while (substr(s, n + 1, 1) == c) n++; return n }
-  function opens(s,   c, n) { sub(/^[ \t]+/, "", s); c = substr(s, 1, 1)
-    if (c != "`" && c != "~") return 0
-    n = run(s, c); if (n < 3) return 0
-    if (c == "`" && index(substr(s, n + 1), "`")) return 0
-    FC = c; return n }
-  function closes(s, c, n,   m) { sub(/^[ \t]+/, "", s); m = run(s, c)
-    return m >= n && substr(s, m + 1) ~ /^[[:space:]]*$/ }
-  { L[NR] = $0 }
-  END { for (i = 1; i <= NR; i++) {
-    if (n = opens(L[i])) { c = FC; for (j = i + 1; j <= NR && !closes(L[j], c, n); j++) ; if (j <= NR) { i = j; continue } }
-    l = L[i]
-    if (l ~ /^### Requirement [0-9]+/) { match(l, /[0-9]+/); r = substr(l, RSTART, RLENGTH) }
-    if (l ~ /^#### Acceptance Criteria/) { a = 1; continue }
-    if (l ~ /^#/) a = 0
-    if (a && l ~ /^[0-9]+\./) { split(l, p, "."); print "REQ-" f "-" r "." p[1] }
-  } }' "$s" \
-  | while read id; do grep -rqF -e "$id" -e "${id//[.-]/_}" Tests tests src 2>/dev/null || echo "uncovered: $id"; done
+"<base directory of this skill>/coverage.sh" login
 ```
+
+It reads `Tests`, `tests`, `src`, `AppTests` and `app/src` where they exist, and says so when there
+is none of them. For another layout, give the directories:
+`"<base directory of this skill>/coverage.sh" login ios/Tests shared/src`.
 
 Report uncovered IDs during superpowers `verification-before-completion`.

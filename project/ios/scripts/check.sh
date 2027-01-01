@@ -73,14 +73,18 @@ swift_format() {
   local status=0
   if [ "$(uname -s)" = Darwin ]; then
     on_files xcrun swift-format "$@" || status=$?
-    [ "$status" -eq 0 ] || xcrun --find swift-format > /dev/null 2>&1 < /dev/null ||
+    [ "$status" -eq 0 ] || has_swift_format ||
       error "swift-format was not found. It comes with Xcode: $INSTALL_XCODE."
   else
     on_files swift format "$@" || status=$?
-    [ "$status" -eq 0 ] || swift format --version > /dev/null 2>&1 < /dev/null ||
+    [ "$status" -eq 0 ] || has_swift_format ||
       error "swift-format was not found. It comes with Swift 6 or later: install it from https://www.swift.org/install/."
   fi
   return "$status"
+}
+
+has_swift_format() {
+  if [ "$(uname -s)" = Darwin ]; then xcrun --find swift-format; else swift format --version; fi > /dev/null 2>&1 < /dev/null
 }
 
 # install_swiftlint: downloads SwiftLint, unless it is there. The last step is a single move, so that an
@@ -161,12 +165,22 @@ format_all() {
 }
 
 lint() {
-  local status=0
+  local status=0 advice=()
   list_files || return
   [ "${#FILES[@]}" -gt 0 ] || return 0
-  swift_format lint --strict || status=1
-  install_swiftlint &&
-    on_files "$SWIFTLINT" lint --strict --quiet --disable-sourcekit --config .swiftlint.yml || status=1
+  if ! swift_format lint --strict; then
+    status=1
+    ! has_swift_format ||
+      advice+=('swift-format refused files. "scripts/check.sh format" corrects the layout; correct by hand what it leaves.')
+  fi
+  if ! install_swiftlint; then
+    status=1
+  elif ! on_files "$SWIFTLINT" lint --strict --quiet --disable-sourcekit --config .swiftlint.yml; then
+    status=1
+    advice+=("SwiftLint refused files. Correct by hand what it reports.")
+  fi
+  # After the reports of both tools, where it is read.
+  [ "${#advice[@]}" -eq 0 ] || printf 'check.sh: %s\n' "${advice[@]}" >&2
   return "$status"
 }
 

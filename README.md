@@ -15,7 +15,7 @@ To [add it to a project](#add-the-harness-to-a-project), you need nothing else. 
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
 plugins/harness-sdlc/               the plugin (never at the repo root, see "claude.ai" below)
   .claude-plugin/plugin.json
-  skills/ears-spec/                 EARS rules for the requirements section, requirement ID -> test mapping
+  skills/ears-spec/                 EARS rules for the requirements section, requirement ID -> test mapping; coverage.sh lists the IDs without a test
   skills/adr/                       Architecture Decision Records (docs/adr/NNNN-title.md)
   hooks/hooks.json, hooks/scripts/  guardrails, gated by the .harness marker
 dotfiles/CLAUDE.md                  global rules (linked to ~/.claude/CLAUDE.md)
@@ -336,8 +336,6 @@ copier update --defaults       # --defaults keeps your answers and asks nothing
 
 With `--platform ios`, the same script creates an application for iPhone and iPad, written in Swift with SwiftUI. It gets the same parts as an Android project, with one difference: [GitHub does not build it](#what-runs-where), your Mac does.
 
-The template offers iOS from the first tag after `v1.0.1` on. Until that tag exists, Copier refuses `--platform ios` and nothing is created.
-
 You need the harness, [installed](#install-on-a-fresh-machine) from a clone of this repository, and:
 
 - Xcode 27.2 or later, selected with `xcode-select`;
@@ -398,6 +396,7 @@ copier update --defaults
 ```
 
 - Only the tooling files change: `scripts/check.sh`, `.swift-format`, `.swiftlint.yml`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`. The application code, the Xcode project and every other file stay as they are.
+- From a version before v1.1.1, the update turns the Swift entry of `.github/dependabot.yml` into comments, without a conflict. If the project has a Swift package, enable the entry again before you commit: remove `# ` from each line of the block.
 - The files of the harness, among them the pre-push hook, do not come from the template. To update them, run `templates/ios-setup.sh` again.
 
 ## The shared Android workflow
@@ -646,7 +645,7 @@ git push origin main:v1
 
 - **Create no other tag in this repository**, for the plugin or for anything else. Copier reads the tags as versions of the template and takes the latest one.
 - Moving `v1` acts on all the projects at once. A change that existing projects could not follow goes to a new branch `v2` instead.
-- When a template version needs a change of a workflow, release the workflows first. This is the case of the first version that offers iOS: its projects call `ios-quality.yml`, which `v1` must hold.
+- When a template version needs a change of a workflow, release the workflows first. This was the case of `v1.1.0`, the first version that offers iOS: its projects call `ios-quality.yml`, which `v1` had to hold.
 - `new-project.sh` and the CI of the projects need a first release: a tag `vX.Y.Z` and the branch `v1`.
 
 Every project runs the code of `v1`, so protect both branches in the settings of the repository on GitHub:

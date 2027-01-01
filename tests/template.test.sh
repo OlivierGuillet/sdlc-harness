@@ -534,6 +534,7 @@ expect_ios_features_only() { # expect_ios_features_only <project> <navigation> <
   "$swiftdata" || [ ! -e "$p/App/Storage" ] || fail "$COMBINATION: unexpected App/Storage"
   expect_text "$swiftdata" "$p" App/MainApp.swift 'import SwiftData'
   expect_text "$swiftdata" "$p" App/MainApp.swift '.environment(\.itemStore, '
+  expect_text "$swiftdata" "$p" README.md '## Changing the stored data'
 
   if "$navigation"; then
     texts="favoritesMessage favoritesTitle homeDetailLink homeDetailMessage homeDetailTitle homeGreeting homeTitle"
@@ -637,16 +638,40 @@ REQ_ios_template_5_12_cancels_the_previous_run_of_a_pull_request() {
     "$(yaml "$p/.github/workflows/ci.yml" .concurrency)"
 }
 
-REQ_ios_template_6_1_updates_packages_and_actions_weekly() {
-  local p dependabot name; p="$(new_project)"; dependabot="$p/.github/dependabot.yml"
+# While a project has no package, the run of Dependabot for Swift fails, so its entry waits as comments.
+REQ_ios_template_6_1_updates_the_actions_weekly_and_packages_when_enabled() {
+  local p dependabot name actions; p="$(new_project)"; dependabot="$p/.github/dependabot.yml"
   render_ios "$p" || fail "copier exited $?"
-  expect_yaml "$dependabot" .version 2
-  expect_yaml "$dependabot" \
-    '[.updates[] | [.["package-ecosystem"], .directory, .schedule.interval, .["open-pull-requests-limit"]]]' \
-    '[["swift","/","weekly",5],["github-actions","/","weekly",5]]'
-  expect_yaml "$dependabot" '[.updates[] | .ignore // []]' '[[],[{"dependency-name":"OlivierGuillet/sdlc-harness*"}]]'
+  actions='{"package-ecosystem":"github-actions","directory":"/","schedule":{"interval":"weekly"},"open-pull-requests-limit":5'
+  actions="$actions"',"ignore":[{"dependency-name":"OlivierGuillet/sdlc-harness*"}]}'
+  expect_yaml "$dependabot" . "{\"version\":2,\"updates\":[$actions]}"
   name=OlivierGuillet/sdlc-harness/.github/workflows/ios-quality.yml
   [ "$(ignored_versions "$dependabot" github-actions "$name")" = all ] || fail "the shared workflow is not ignored"
+
+  grep '^ *# ' "$dependabot" | grep -qi 'first package' || fail "the file does not say when to enable the entry"
+  # The block goes from the entry to the next empty line.
+  awk '/^ *# - package-ecosystem: swift$/ { block = 1 } /^$/ { block = 0 } block { sub(/# /, "") } { print }' \
+    "$dependabot" > "$TMP_ROOT/enabled.yml"
+  expect_yaml "$TMP_ROOT/enabled.yml" . '{"version":2,"updates":[{"package-ecosystem":"swift","directory":"/",'\
+'"schedule":{"interval":"weekly"},"open-pull-requests-limit":5},'"$actions]}"
+  ios_readme_says "$p" 'Swift packages' 'first' '.github/dependabot.yml' '`# `'
+}
+
+ios_readme_says() { # ios_readme_says <project> <title> <text> ...: this section of its README holds each text
+  local p="$1" title="$2" section text; shift 2
+  section="$(awk -v title="## $title" '/^## / { inside = ($0 == title) } inside' "$p/README.md")"
+  [ -n "$section" ] || fail "the README has no section: $title"
+  for text in "$@"; do
+    printf '%s' "$section" | grep -qF -e "$text" || fail "README, $title: does not say: $text"
+  done
+}
+
+# An application that cannot open its store stops at its start, and no check sees it.
+REQ_ios_template_2_6_explains_how_to_change_the_stored_data() {
+  local p; p="$(new_project)"
+  render_ios "$p" swiftdata=true || fail "copier exited $?"
+  ios_readme_says "$p" 'Changing the stored data' 'default value' VersionedSchema SchemaMigrationPlan originalName \
+    'stops at its start' 'scripts/check.sh' App/MainApp.swift 'published version'
 }
 
 REQ_ios_template_5_9_has_one_exception_file_per_security_tool() {
@@ -692,11 +717,12 @@ run_case REQ_ios_template_1_7_holds_no_path_nor_team
 run_case REQ_ios_template_1_7_ignores_signing_files_and_archives
 run_case REQ_ios_template_1_9_uses_synchronized_folders
 run_case REQ_ios_template_1_10_leaves_android_projects_alone
+run_case REQ_ios_template_2_6_explains_how_to_change_the_stored_data
 run_case REQ_ios_template_2_7_uses_swift_6_and_no_package
 run_case REQ_ios_template_2_8_supports_iphone_and_ipad
 run_case REQ_ios_template_5_1_calls_the_shared_workflow
 run_case REQ_ios_template_5_11_requests_read_access_only
 run_case REQ_ios_template_5_12_cancels_the_previous_run_of_a_pull_request
-run_case REQ_ios_template_6_1_updates_packages_and_actions_weekly
+run_case REQ_ios_template_6_1_updates_the_actions_weekly_and_packages_when_enabled
 run_case REQ_ios_template_5_9_has_one_exception_file_per_security_tool
 finish

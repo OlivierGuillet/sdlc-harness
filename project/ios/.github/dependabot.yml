@@ -1,12 +1,15 @@
 # "copier update" keeps this file up to date.
 version: 2
 updates:
-  # It updates Package.resolved, but not an exact version written in the Xcode project.
-  - package-ecosystem: swift
-    directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+  # The entry for Swift packages is off: while the project has none, Dependabot would fail each week. With the
+  # first package, remove "# " from each line of the block below. Dependabot then updates Package.resolved, but
+  # not an exact version written in the Xcode project.
+
+  # - package-ecosystem: swift
+  #   directory: /
+  #   schedule:
+  #     interval: weekly
+  #   open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
     directory: /

@@ -113,9 +113,9 @@ plugin_json_has_no_cc_sdd() {
   local j="$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json"
   ! grep -qF 'cc-sdd' "$j" || fail "plugin.json still names cc-sdd"
 }
-plugin_version_is_0_6_0() {
-  [ "$(jq -r .version "$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json")" = "0.6.0" ] \
-    || fail "plugin.json version is not 0.6.0"
+plugin_version_is_0_6_1() {
+  [ "$(jq -r .version "$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json")" = "0.6.1" ] \
+    || fail "plugin.json version is not 0.6.1"
 }
 
 # The check script, the pre-push hook and the GitHub marketplace.
@@ -176,10 +176,14 @@ docs_describe_the_ios_template() {
     case "$option" in --min-sdk | --template | --template-ref | --help) continue ;; esac # not of iOS, or for tests
     section_says 'Create an iOS project' "\`$option"
   done
-  section_says 'Create an iOS project' '--platform ios' '`navigation`' '`swiftdata`' 'xcodebuild -downloadPlatform iOS' 'after `v1.0.1`'
+  section_says 'Create an iOS project' '--platform ios' '`navigation`' '`swiftdata`' 'xcodebuild -downloadPlatform iOS'
+  # v1.1.0 offers iOS.
+  ! grep -qF -e 'Until that tag exists' -e 'Copier refuses `--platform ios`' "$REPO/README.md" ||
+    fail "README says that the template does not offer iOS yet"
   section_says 'What runs where' '`Harness tests`' 'CHECK_TEST_TIMEOUT' 'GitHub does not build' 'Dependabot' \
     '--no-verify' 'scripts/check.sh fast' 'not exactly the pushed commit' 'git config core.hooksPath .githooks'
-  section_says 'Update an iOS project' 'copier update' 'templates/ios-setup.sh' 'pre-push hook'
+  section_says 'Update an iOS project' 'copier update' 'templates/ios-setup.sh' 'pre-push hook' \
+    'before v1.1.1' 'Swift package' 'into comments' 'without a conflict'
   for file in scripts/check.sh .swift-format .swiftlint.yml .github/workflows/ci.yml .github/dependabot.yml .copier-answers.yml; do
     section_says 'Update an iOS project' "\`$file\`"
   done
@@ -220,7 +224,7 @@ run_case ears_skill_names_design_md
 run_case adr_template_names_design_md
 run_case adr_skill_triggers_at_end_of_brainstorming
 run_case plugin_json_has_no_cc_sdd
-run_case plugin_version_is_0_6_0
+run_case plugin_version_is_0_6_1
 run_case readme_documents_the_check_script
 run_case global_rules_name_the_check_script_and_the_push_rule
 run_case project_template_names_the_check_script_and_the_push_rule

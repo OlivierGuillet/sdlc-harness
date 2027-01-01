@@ -267,7 +267,7 @@ REQ_android_template_7_2_does_not_run_the_check_after_a_finding() {
 REQ_android_template_7_3_continues_without_gitleaks() {
   without_gitleaks; new_pair; push origin main main:feat/x
   assert_accepted
-  [ "$(printf '%s\n' "$OUT" | grep -c 'pre-push:')" = 1 ] || fail "not one line: $OUT"
+  [ "$(printf '%s\n' "$OUT" | grep 'pre-push:' | grep -vc 'running scripts/check.sh fast')" = 1 ] || fail "not one line: $OUT"
   printf '%s\n' "$OUT" | grep 'pre-push:.*gitleaks' | grep -q skipped || fail "message: $OUT"
   [ "$(checks)" = 1 ] || fail "the check script did not run"
 }
