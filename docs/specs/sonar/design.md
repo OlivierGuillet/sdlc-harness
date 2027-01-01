@@ -1,6 +1,6 @@
 # Sonar: coverage and quality measures
 
-Status: requirements approved on 2027-01-01. Design waiting for approval.
+Status: requirements approved on 2027-01-01. Design approved on 2027-01-01.
 
 This is the first of the three parts of step 4. The static analysis of the
 Android APK with MobSF and the weekly dynamic test of Android each get their own
@@ -134,6 +134,9 @@ project, from which the CI sends it to Sonar.
 - Sonar blocks nothing and replaces no other check.
 - No comment of Sonar in the pull requests. It needs the GitHub application of Sonar on
   each repository; the summary of the run gives the link instead.
+- No analysis of the Android pull requests. SonarQube Community only analyses `main`. An unofficial
+  plugin adds the pull requests, but replaces a part of the server and has to follow each of its
+  versions. The owner chose to do without it.
 - No Android project on SonarQube Cloud and no iOS project on the server. The plugin
   sonar-apple was studied for the server: it brings no rule of its own, knows Swift 5
   only, and its code has not changed since June 2025.
@@ -434,5 +437,6 @@ and a commit made on GitHub.
 
 ## Decisions
 
-To write once this design is approved: what Sonar is for and where each platform goes; the
-coverage of iOS stored in git references; the command-line scanner.
+- ADR 0012: Sonar informs without blocking, on the server for Android and on Cloud for iOS.
+- ADR 0013: the coverage of iOS is stored in git references of the project.
+- ADR 0014: both platforms use the command-line scanner of Sonar.
