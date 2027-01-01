@@ -42,9 +42,27 @@ install_pre_push "$PROJECT"
 # 3. Xcode agent skills
 if xcrun --find agent >/dev/null 2>&1 || xcrun agent --help >/dev/null 2>&1; then
   mkdir -p "$PROJECT/.claude/skills"
-  # shellcheck disable=SC2086
-  xcrun agent skills export --output-dir "$PROJECT/.claude/skills" $REPLACE
-  echo "exported Xcode skills into .claude/skills"
+  # The export starts Xcode when it is closed, then waits only 5 seconds for a
+  # connection. The first start can take a minute, so the command fails while
+  # Xcode is still starting: try again, Xcode is open by then. Running it again
+  # over skills already exported is harmless.
+  exported=""
+  for try in 1 2 3 4 5 6; do
+    # shellcheck disable=SC2086
+    if xcrun agent skills export --output-dir "$PROJECT/.claude/skills" $REPLACE; then
+      exported=1
+      break
+    fi
+    if [ "$try" -lt 6 ]; then
+      echo "Xcode is not ready, trying the skills export again in 10 seconds ($try/6)" >&2
+      sleep 10
+    fi
+  done
+  if [ -n "$exported" ]; then
+    echo "exported Xcode skills into .claude/skills"
+  else
+    echo "warning: Xcode skills were not exported; open Xcode, then run: $HERE/ios-setup.sh \"$PROJECT\"" >&2
+  fi
 else
   echo "warning: 'xcrun agent' not available (requires Xcode 27); skipped skills export" >&2
 fi

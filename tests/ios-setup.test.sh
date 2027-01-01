@@ -102,9 +102,57 @@ installs_ios_permissions_and_xcode_skills() {
   grep -qF "agent skills export --output-dir $(cd "$p" && pwd -P)/.claude/skills" "$stub/xcrun-args" || fail "Xcode skills were not exported"
 }
 
+# A stub xcrun whose "agent skills export" fails the first $2 times, and a
+# stub sleep that records its argument instead of waiting.
+stub_flaky_xcode() {
+  local stub="$1" fails="$2"
+  mkdir -p "$stub"
+  cat > "$stub/xcrun" <<STUB
+#!/bin/sh
+[ "\$1" = "--find" ] && exit 0
+echo "\$@" >> "$stub/export-args"
+[ "\$(wc -l < "$stub/export-args")" -gt $fails ]
+STUB
+  printf '#!/bin/sh\necho "$1" >> "%s/sleeps"\n' "$stub" > "$stub/sleep"
+  chmod +x "$stub/xcrun" "$stub/sleep"
+}
+
+retries_the_skills_export_until_xcode_is_up() {
+  local p stub out err status=0
+  p="$(new_project)"; stub="$TMP_ROOT/stub-bin-flaky"
+  stub_flaky_xcode "$stub" 2
+  out="$(PATH="$stub:$PATH" "$SETUP" "$p" --replace-skills </dev/null 2>"$TMP_ROOT/flaky.err")" || status=$?
+  err="$(cat "$TMP_ROOT/flaky.err")"
+  [ "$status" = "0" ] || fail "setup exited $status"
+  [ "$(wc -l < "$stub/export-args" | tr -d ' ')" = "3" ] || fail "expected 3 tries"
+  [ "$(grep -cF -- '--replace-existing' "$stub/export-args")" = "3" ] || fail "--replace-existing was not given at every try"
+  [ "$(tr '\n' ' ' < "$stub/sleeps")" = "10 10 " ] || fail "expected two pauses of 10"
+  printf '%s' "$out" | grep -qF "exported Xcode skills" || fail "no success message: $out"
+  ! printf '%s' "$err" | grep -qi "not exported" || fail "unexpected warning: $err"
+  printf '%s' "$err" | grep -qi "again" || fail "no message about trying again: $err"
+  [ -f "$p/CLAUDE.md" ] || fail "CLAUDE.md was not created"
+}
+
+warns_when_the_skills_export_always_fails() {
+  local p stub out err status=0
+  p="$(new_project)"; stub="$TMP_ROOT/stub-bin-down"
+  stub_flaky_xcode "$stub" 99
+  out="$(PATH="$stub:$PATH" "$SETUP" "$p" </dev/null 2>"$TMP_ROOT/down.err")" || status=$?
+  err="$(cat "$TMP_ROOT/down.err")"
+  [ "$status" = "0" ] || fail "setup exited $status"
+  [ "$(wc -l < "$stub/export-args" | tr -d ' ')" = "6" ] || fail "expected 6 tries"
+  [ "$(tr '\n' ' ' < "$stub/sleeps")" = "10 10 10 10 10 " ] || fail "expected five pauses of 10"
+  printf '%s' "$err" | grep -qi "warning:.*not exported" || fail "no warning: $err"
+  printf '%s' "$err" | grep -qF "$(cd "$p" && pwd -P)" || fail "the warning does not give the project path: $err"
+  ! printf '%s' "$out" | grep -qF "exported Xcode skills" || fail "success message printed: $out"
+  [ -f "$p/CLAUDE.md" ] || fail "CLAUDE.md was not created"
+}
+
 run_case installs_harness_claude_md
 run_case installs_ios_permissions_and_xcode_skills
 run_case keeps_every_settings_backup
+run_case retries_the_skills_export_until_xcode_is_up
+run_case warns_when_the_skills_export_always_fails
 run_case never_runs_npx
 run_case rejects_an_unknown_option
 run_case help_prints_the_header_only
