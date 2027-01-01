@@ -396,6 +396,7 @@ copier update --defaults
 ```
 
 - Only the tooling files change: `scripts/check.sh`, `.swift-format`, `.swiftlint.yml`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`. The application code, the Xcode project and every other file stay as they are.
+- From a version before v1.1.1, the update turns the Swift entry of `.github/dependabot.yml` into comments, without a conflict. If the project has a Swift package, enable the entry again before you commit: remove `# ` from each line of the block.
 - The files of the harness, among them the pre-push hook, do not come from the template. To update them, run `templates/ios-setup.sh` again.
 
 ## The shared Android workflow

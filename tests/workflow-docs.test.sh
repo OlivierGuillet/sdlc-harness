@@ -182,7 +182,8 @@ docs_describe_the_ios_template() {
     fail "README says that the template does not offer iOS yet"
   section_says 'What runs where' '`Harness tests`' 'CHECK_TEST_TIMEOUT' 'GitHub does not build' 'Dependabot' \
     '--no-verify' 'scripts/check.sh fast' 'not exactly the pushed commit' 'git config core.hooksPath .githooks'
-  section_says 'Update an iOS project' 'copier update' 'templates/ios-setup.sh' 'pre-push hook'
+  section_says 'Update an iOS project' 'copier update' 'templates/ios-setup.sh' 'pre-push hook' \
+    'before v1.1.1' 'Swift package' 'into comments' 'without a conflict'
   for file in scripts/check.sh .swift-format .swiftlint.yml .github/workflows/ci.yml .github/dependabot.yml .copier-answers.yml; do
     section_says 'Update an iOS project' "\`$file\`"
   done

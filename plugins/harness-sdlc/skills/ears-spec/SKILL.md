@@ -89,15 +89,17 @@ Unwanted-behaviour (`If`) criteria always need a negative-path test.
 ## Coverage check
 
 `coverage.sh`, beside this file, lists the criteria of `docs/specs/<feature>/design.md` that no
-test mentions, in either form of the ID (`REQ-login-2.3`, `REQ_login_2_3`). An ID followed by
-another digit is another ID, so `2.3` is not covered by `2.30`. Struck-through criteria marked
-`(removed)` need no test. Run it at the root of the project, with the base directory of this skill:
+test mentions, in one of the forms of the ID (`REQ-login-2.3`, `REQ-login-2_3`, `REQ_login_2_3`). An
+ID followed by another digit is another ID, so `2.3` is not covered by `2.30`. It reads the same
+criteria as the lint; those struck through as a whole and marked `(removed)` need no
+test. Run it at the root of the project, with the base directory of this skill:
 
 ```bash
 "<base directory of this skill>/coverage.sh" login
 ```
 
-It reads `Tests`, `tests`, `src`, `AppTests` and `app/src` where they exist. For another layout, give
-the directories: `"<base directory of this skill>/coverage.sh" login ios/Tests shared/src`.
+It reads `Tests`, `tests`, `src`, `AppTests` and `app/src` where they exist, and says so when there
+is none of them. For another layout, give the directories:
+`"<base directory of this skill>/coverage.sh" login ios/Tests shared/src`.
 
 Report uncovered IDs during superpowers `verification-before-completion`.
