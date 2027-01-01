@@ -15,7 +15,7 @@ To [add it to a project](#add-the-harness-to-a-project), you need nothing else. 
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
 plugins/harness-sdlc/               the plugin (never at the repo root, see "claude.ai" below)
   .claude-plugin/plugin.json
-  skills/ears-spec/                 EARS rules for the requirements section, requirement ID -> test mapping
+  skills/ears-spec/                 EARS rules for the requirements section, requirement ID -> test mapping; coverage.sh lists the IDs without a test
   skills/adr/                       Architecture Decision Records (docs/adr/NNNN-title.md)
   hooks/hooks.json, hooks/scripts/  guardrails, gated by the .harness marker
 dotfiles/CLAUDE.md                  global rules (linked to ~/.claude/CLAUDE.md)

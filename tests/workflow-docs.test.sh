@@ -113,9 +113,9 @@ plugin_json_has_no_cc_sdd() {
   local j="$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json"
   ! grep -qF 'cc-sdd' "$j" || fail "plugin.json still names cc-sdd"
 }
-plugin_version_is_0_6_0() {
-  [ "$(jq -r .version "$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json")" = "0.6.0" ] \
-    || fail "plugin.json version is not 0.6.0"
+plugin_version_is_0_6_1() {
+  [ "$(jq -r .version "$REPO/plugins/harness-sdlc/.claude-plugin/plugin.json")" = "0.6.1" ] \
+    || fail "plugin.json version is not 0.6.1"
 }
 
 # The check script, the pre-push hook and the GitHub marketplace.
@@ -223,7 +223,7 @@ run_case ears_skill_names_design_md
 run_case adr_template_names_design_md
 run_case adr_skill_triggers_at_end_of_brainstorming
 run_case plugin_json_has_no_cc_sdd
-run_case plugin_version_is_0_6_0
+run_case plugin_version_is_0_6_1
 run_case readme_documents_the_check_script
 run_case global_rules_name_the_check_script_and_the_push_rule
 run_case project_template_names_the_check_script_and_the_push_rule
