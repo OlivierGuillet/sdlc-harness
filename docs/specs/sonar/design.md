@@ -157,3 +157,12 @@ iOS, on a generated project with Xcode 27.3:
 
 - The coverage adds no measurable time to the tests: 17 seconds with and without it.
 - `xcrun xccov view --archive --json` gives the result of each line, with absolute paths.
+- The coverage was stored in the private pilot as a commit without parent, under
+  `refs/harness/coverage/<date>-<tree>`. GitHub accepts it in one second, lists no new
+  branch or tag, starts no workflow, and lets the reference be deleted. The file is 3 kB
+  for 12 Swift files and names no person, computer or absolute path.
+- A job on Linux, with read access only, fetched it and used it for each file whose
+  git blob is the one that was measured. A file changed after the measure was left out.
+- `xcrun xcresulttool get test-results tests` names the suite of each test, not its
+  file, which Sonar needs: the file has to be found from the declaration of the suite.
+- Not tried yet: the analysis of Swift on Linux, which needs an account.
