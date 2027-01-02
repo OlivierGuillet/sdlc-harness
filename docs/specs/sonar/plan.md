@@ -107,7 +107,7 @@ Conditions the spec implies but does not spell out, most likely first. Each has 
 **Interfaces:**
 - Consumes `sonar-project.properties` (Task 1).
 - Produces the Gradle property `harnessCoverage`. With it: `enableUnitTestCoverage` on the debug build type of each module, and for its tests `isIncludeNoLocationClasses = true` and `excludes = listOf("jdk.internal.*")`, inside `plugins.withId("jacoco")`.
-- Produces the Gradle task `sonarLibraries` of each module, which writes `build/sonar/libraries.txt`: the libraries that detekt receives, separated by commas. Same source as `detektArguments.libraries`.
+- Produces the Gradle task `sonarLibraries` of each module, which writes `build/sonar/libraries.txt`: the libraries that detekt receives, one per line, and an empty file when there is none. Same source as `detektArguments.libraries`.
 - detekt always writes `build/reports/detekt/detekt.xml` (`--report checkstyle:<path>`), with `--base-path` at the root of the project.
 - `scripts/check.sh full` passes `-PharnessCoverage` to each of its Gradle calls when the project has `sonar-project.properties`. `fast` never does.
 - Produces `scripts/check.sh coverage`: runs `createDebugUnitTestCoverageReport sonarLibraries` with the property. The reports are `*/build/reports/coverage/test/debug/report.xml`.

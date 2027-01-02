@@ -74,7 +74,10 @@ abstract class DetektArguments : CommandLineArgumentProvider {
     )
 }
 
-/** Writes the paths of the libraries of a module: without them, the rules of Sonar that need types find nothing. */
+/**
+ * Writes the paths of the libraries of a module, one per line: without them, the rules of Sonar that need types find
+ * nothing.
+ */
 abstract class SonarLibraries : DefaultTask() {
     // Not a classpath, which Gradle compares without the paths.
     @get:InputFiles
@@ -84,7 +87,10 @@ abstract class SonarLibraries : DefaultTask() {
     abstract val output: RegularFileProperty
 
     @TaskAction
-    fun write() = output.asFile.get().writeText(libraries.files.filter { it.exists() }.joinToString(","))
+    fun write() {
+        val paths = libraries.files.filter { it.exists() }.joinToString("") { "${it.path}\n" }
+        output.asFile.get().writeText(paths)
+    }
 }
 
 /** Measures the coverage of the unit tests, only when asked. The release build is the same in both cases. */
