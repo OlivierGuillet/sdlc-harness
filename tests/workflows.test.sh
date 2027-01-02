@@ -680,7 +680,8 @@ REQ_sonar_8_3_fails_at_an_address_that_does_not_answer() {
     setup_analysis "$platform"; real_scripts
     run_analysis "${PULL_REQUEST[@]}" inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1 \
       inputs.sonar-project-key=$KEY
-    [ "$(cat "$W/output")" = result=failed ] || fail "$platform: $(cat "$W/output" "$W/log")"
+    [ "$(cat "$W/output")" = "scanner=started
+result=failed" ] || fail "$platform: $(cat "$W/output" "$W/log")"
     [ "$(cat "$CALLS.scanner")" = http://127.0.0.1:1 ] || fail "$platform: the scanner was sent to $(cat "$CALLS.scanner")"
     grep -q 'The analysis failed: .*Connection refused' "$GITHUB_STEP_SUMMARY" || fail "summary: $(cat "$GITHUB_STEP_SUMMARY")"
     expect_outcome "Prepare the analysis" success; expect_outcome job success
@@ -702,8 +703,10 @@ REQ_sonar_7_4_passes_without_a_connection() {
 REQ_sonar_8_3_gives_the_result_to_the_caller() {
   local WORKFLOW
   for WORKFLOW in "$SHARED" "$IOS"; do
-    expect_yaml "$WORKFLOW" '.["true"].workflow_call.outputs | map_values(.value)' '{"sonar":"${{ jobs.check.outputs.sonar }}"}'
-    expect_yaml "$WORKFLOW" .jobs.check.outputs '{"sonar":"${{ steps.sonar.outputs.result }}"}'
+    expect_yaml "$WORKFLOW" '.["true"].workflow_call.outputs | map_values(.value)' \
+      '{"sonar":"${{ jobs.check.outputs.sonar }}","sonar-scanner":"${{ jobs.check.outputs.sonar-scanner }}"}'
+    expect_yaml "$WORKFLOW" .jobs.check.outputs \
+      '{"sonar":"${{ steps.sonar.outputs.result }}","sonar-scanner":"${{ steps.sonar.outputs.scanner }}"}'
     expect_steps 'steps | map(select(.id == "sonar") | .name)' '["Send the analysis"]'
   done
 }
@@ -1030,20 +1033,23 @@ REQ_android_template_9_2_a_cache_never_fails_a_job() {
 
 # result_of <tests> <changes> <android> <the five jobs of Android>... [<ios> <the four jobs of iOS>...]: runs the job
 # "result" on these results. Without the last five, a pull request that changes nothing for iOS. A shared workflow that
-# ran says what became of the analysis: $ANDROID_SONAR and $IOS_SONAR, "failed" by default.
+# ran says what became of the analysis, $ANDROID_SONAR and $IOS_SONAR, "failed" by default, and whether the scanner was
+# started, $ANDROID_SCANNER and $IOS_SCANNER, "started" by default.
 result_of() {
   local needs
   [ "$#" -gt 8 ] || set -- "$@" false skipped skipped skipped skipped
-  needs="$(jq -nc --arg android "${ANDROID_SONAR-failed}" --arg ios "${IOS_SONAR-failed}" '$ARGS.positional as $r
+  needs="$(jq -nc --arg android "${ANDROID_SONAR-failed}" --arg ios "${IOS_SONAR-failed}" \
+    --arg android_scanner "${ANDROID_SCANNER-started}" --arg ios_scanner "${IOS_SCANNER-started}" '$ARGS.positional as $r
     # GitHub gives no output of a job that was skipped.
-    | def shared($result; $sonar): {$result, outputs: (if $result == "skipped" then {} else {$sonar} end)};
+    | def shared($result; $sonar; $scanner):
+        {$result, outputs: (if $result == "skipped" then {} else {$sonar, "sonar-scanner": $scanner} end)};
     {tests: {result: $r[0], outputs: {}},
     changes: {result: $r[1], outputs: ({android: $r[2], ios: $r[8]} | with_entries(select(.value != "")))},
     dependencies: {result: $r[3], outputs: {}}, combinations: {result: $r[4], outputs: {}},
-    archive: {result: $r[5], outputs: {}}, "shared-workflow": shared($r[6]; $android),
+    archive: {result: $r[5], outputs: {}}, "shared-workflow": shared($r[6]; $android; $android_scanner),
     defects: {result: $r[7], outputs: {}}, "ios-combinations": {result: $r[9], outputs: {}},
     "ios-defects": {result: $r[10], outputs: {}}, "ios-archive": {result: $r[11], outputs: {}},
-    "ios-shared-workflow": shared($r[12]; $ios)}' --args "$@")"
+    "ios-shared-workflow": shared($r[12]; $ios; $ios_scanner)}' --args "$@")"
   NEEDS="$needs" WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > "$TMP_ROOT/result" 2>&1
 }
 
@@ -1434,6 +1440,16 @@ REQ_sonar_8_3_checks_a_sonar_that_does_not_answer() {
     IOS_SONAR="$value" result_of $android_built || fail "refused for the analysis of iOS, which was skipped"
     ANDROID_SONAR="$value" result_of $ios_built || fail "refused for the analysis of Android, which was skipped"
   done
+  # "failed" without the scanner: the reports are missing, for example, which a project would not see either.
+  # shellcheck disable=SC2086
+  {
+    if ANDROID_SCANNER="" result_of $android_built; then fail "Android: accepted without the scanner"; fi
+    grep -q '^shared-workflow: .*scanner' "$TMP_ROOT/result" || fail "Android: $(cat "$TMP_ROOT/result")"
+    if IOS_SCANNER="" result_of $ios_built; then fail "iOS: accepted without the scanner"; fi
+    grep -q '^ios-shared-workflow: .*scanner' "$TMP_ROOT/result" || fail "iOS: $(cat "$TMP_ROOT/result")"
+    IOS_SCANNER="" result_of $android_built || fail "refused for the scanner of iOS, which was skipped"
+    ANDROID_SCANNER="" result_of $ios_built || fail "refused for the scanner of Android, which was skipped"
+  }
 }
 
 REQ_sonar_8_3_archives_projects_with_sonar() { # needs Copier

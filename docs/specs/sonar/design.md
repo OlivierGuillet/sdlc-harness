@@ -312,7 +312,7 @@ The server has to be reachable from the machines of GitHub, with a certificate t
 
 1. checks that the project has `sonar-project.properties` and a GitHub repository, that
    Sonar accepts the token, that this token has the rights that the next steps need, and that the
-   address starts with `https://`;
+   address starts with `https://`, or with `http://` for `127.0.0.1` and `localhost` only;
 2. creates the project if it does not exist: private, and the last 30 days as the definition of
    new code;
 3. as long as Sonar has never analysed the project, gives it `main` as its main branch, and on
@@ -386,7 +386,8 @@ After all the other steps, when every check has passed and `sonar-project.proper
   analysis is sent all the same, as criterion 5.6 says.
 - It stops the scanner after 10 minutes. It always ends with status 0, and the three steps
   have `continue-on-error`. Each step has its own time limit: 5 minutes, 3 minutes, and 11 for the
-  analysis. The limit of each job grows by 20 minutes, so that Sonar never makes the job reach it.
+  analysis. The limit of the job grows by 20 minutes, so that Sonar never makes the job reach it, but only
+  when the workflow receives the key of a project or a test address: a project without Sonar keeps its limit.
 - It keeps the output of the scanner in a file and shows only its warnings and errors, in which
   the address of the server, its host name and the token are replaced.
 - The summary says one of: the link to the analysis on Cloud; "sent to your SonarQube server";
@@ -418,6 +419,10 @@ organization. Without it, everything works with 28 rules instead of 65.
   Sonar that does not answer, which must pass and whose summary must say that the analysis
   failed. For this, the shared workflows gain an input that gives the address of Sonar and
   forces the analysis. It is refused without the input `artifact`, which only this repository uses.
+  "Failed" is not enough for the job `Result`: the analysis also fails when the reports of Android are missing, and a broken
+  `scripts/check.sh coverage` would stay unseen. `ci/sonar.sh` therefore gives a second output, `scanner=started`, which
+  the shared workflows give back as `sonar-scanner`. `Result` requires both, for each shared workflow that ran. Nothing
+  else depends on it.
 - `tests/workflows.test.sh` refuses any use of secrets today. It will accept the optional ones above and
   no other.
 - What only a real Sonar can show is checked in the pilots.

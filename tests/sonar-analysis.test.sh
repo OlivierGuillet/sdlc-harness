@@ -67,18 +67,24 @@ assert_setting() { # assert_setting <name> <value as it is written>
   [ "$(setting "$1")" = "$2" ] || fail "$1 is \"$(setting "$1")\" instead of \"$2\""
 }
 assert_no_setting() { ! grep -qF -e "$1" "$FAKE/settings" || fail "$1 is in the settings: $(cat "$FAKE/settings")"; }
-assert_result() { # assert_result <result> [text of the summary]
-  [ "$(cat "$GITHUB_OUTPUT")" = "result=$1" ] || fail "outputs: $(cat "$GITHUB_OUTPUT"), log: $OUT"
+# assert_result <result> [text of the summary]: the output also says whether the scanner was started, which the stand-in
+# tells by the arguments that it kept
+assert_result() {
+  local started=""
+  [ ! -e "$FAKE/arguments" ] || started=$'scanner=started\n'
+  [ "$(cat "$GITHUB_OUTPUT")" = "${started}result=$1" ] || fail "outputs: $(cat "$GITHUB_OUTPUT"), log: $OUT"
   grep -qF -e "${2:-}" "$GITHUB_STEP_SUMMARY" || fail "no \"$2\" in the summary: $(cat "$GITHUB_STEP_SUMMARY")"
 }
 assert_warning() { # assert_warning <text>: the analysis failed, and the log and the summary say why
   assert_result failed "$1"
   printf '%s\n' "$OUT" | grep '^::warning::' | grep -qF -e "$1" || fail "no warning with \"$1\": $OUT"
 }
-assert_hidden() { # assert_hidden <text>...: in no place that GitHub shows
+# assert_hidden <text>...: in no place that GitHub shows. The path of this checkout, which a message of bash can hold, may
+# contain one of these words.
+assert_hidden() {
   local text
   for text in "$@"; do
-    ! printf '%s\n' "$OUT" | cat - "$GITHUB_STEP_SUMMARY" "$GITHUB_OUTPUT" | grep -iF -e "$text" || fail "shown: $text"
+    ! printf '%s\n' "${OUT//"$REPO"/}" | cat - "$GITHUB_STEP_SUMMARY" "$GITHUB_OUTPUT" | grep -iF -e "$text" || fail "shown: $text"
   done
 }
 
@@ -301,6 +307,9 @@ before the names of the certificate are *.example.com and example.com after
 before the token $TOKEN is wrong, at $ADDRESS?token=$TOKEN after
 before POST /quality/api/ce/submit after
 before sonar.example.com.:9443 after
+before sonar.example.com.%3A9443%2Fquality after
+before see /quality. And after
+before after, see /quality.
 LINES
 
   # White space that came with a value, and the final dot of a complete name, change nothing.
@@ -311,12 +320,15 @@ LINES
   grep -qxF SONAR_HOST_URL=https://sonar.example.com.:9443/quality/ "$FAKE/env" || fail "$(grep SONAR_HOST "$FAKE/env")"
   SONAR_TOKEN=$' \n'; analyse; assert_result skipped SONAR_TOKEN
 
+  # Another file than the path of the address.
+  setup android; scanner_says 1 '12:00:00.000 ERROR /quality.txt is unreadable'
+  analyse; assert_warning '/quality.txt is unreadable'
   # An address without a path hides no other path.
   setup android; SONAR_HOST_URL=https://sonar.example.com/; scanner_says 1 '12:00:00.000 ERROR /tmp/quality/a.kt is unreadable'
   analyse; assert_warning '/tmp/quality/a.kt is unreadable'
-  # What is public stays readable.
-  scanner_says 1 '12:00:00.000 ERROR sonar.host.url 26.1, see https://docs.sonarsource.com/scanner'
-  analyse; assert_warning 'sonar.host.url 26.1, see https://docs.sonarsource.com/scanner'
+  # What is public stays readable, such as a version that looks like an IP address.
+  scanner_says 1 '12:00:00.000 ERROR sonar.host.url of SonarQube 26.1 and scanner 8.5.0.16571, see https://docs.sonarsource.com/scanner'
+  analyse; assert_warning 'sonar.host.url of SonarQube 26.1 and scanner 8.5.0.16571, see https://docs.sonarsource.com/scanner'
 
   # The address of the tests is hidden like the other one.
   export SONAR_TEST_ADDRESS=http://127.0.0.1:1; scanner_says 1 '12:00:00.000 ERROR Call to URL [http://127.0.0.1:1/api] failed'

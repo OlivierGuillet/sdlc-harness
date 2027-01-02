@@ -66,8 +66,8 @@ jobs:
           ci/install-security-tools.sh "$RUNNER_TEMP/security-tools"
           echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
 
-      # The tests use a stand-in. In a project, a scanner that cannot be installed only gives a warning, and the
-      # analysis ends with "failed", which is what "Result" expects: nothing else here would show it.
+      # The tests use a stand-in. In a project, a scanner that is not installed or does not work only
+      # gives a warning, and the analysis ends with "failed", which is what "Result" expects.
       - name: Install the Sonar scanner
         run: |
           ci/install-sonar-scanner.sh "$RUNNER_TEMP/sonar-scanner"
@@ -451,9 +451,16 @@ jobs:
                   and (map(select(.ios | not)) | accepted($changed.android)))
           ' <<< "$NEEDS" > /dev/null || { echo "At least one job failed, or was skipped or cancelled."; exit 1; }
           # A shared workflow passes whatever becomes of the analysis. "skipped", or nothing, says that there was none.
+          # "failed" also says that the reports of Android are missing: only the scanner shows that it was tried.
           unexpected="$(jq -r '
             to_entries[] | select(.key | endswith("shared-workflow"))
             | select(.value.result != "skipped" and .value.outputs.sonar != "failed")
             | "\(.key): the analysis of Sonar should have failed, and its result is \"\(.value.outputs.sonar // "")\"."
+          ' <<< "$NEEDS")"
+          [ -z "$unexpected" ] || { echo "$unexpected"; exit 1; }
+          unexpected="$(jq -r '
+            to_entries[] | select(.key | endswith("shared-workflow"))
+            | select(.value.result != "skipped" and .value.outputs["sonar-scanner"] != "started")
+            | "\(.key): the analysis failed before the scanner of Sonar was started. Its summary says why."
           ' <<< "$NEEDS")"
           [ -z "$unexpected" ] || { echo "$unexpected"; exit 1; }

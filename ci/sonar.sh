@@ -8,8 +8,8 @@
 # files without coverage. The reports of Android are in the "build" directories of the project.
 #
 # Sonar informs and never blocks: the status is always 0. What happened goes to $GITHUB_STEP_SUMMARY, and
-# result=sent, skipped or failed to $GITHUB_OUTPUT. Neither they nor the log hold the token or the address of the
-# server: the scanner receives both in its environment, and its output is filtered.
+# result=sent, skipped or failed to $GITHUB_OUTPUT, after scanner=started when the scanner was. Neither they nor the log
+# hold the token or the address of the server: the scanner receives both in its environment, and its output is filtered.
 #
 # Environment: SONAR_TOKEN, SONAR_PROJECT_KEY, SONAR_HOST_URL (Android) or SONAR_ORGANIZATION (iOS), and
 # SONAR_PREPARED, the outcome of the step that wrote the reports. For a pull request of iOS: SONAR_PULL_REQUEST (its
@@ -30,6 +30,8 @@ summarize() { # summarize <line> ...: in the summary of the run
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"
 }
 
+output() { [ -z "${GITHUB_OUTPUT:-}" ] || printf '%s\n' "$1" >> "$GITHUB_OUTPUT"; } # output <name>=<value>
+
 conclude() { # conclude <sent|skipped|failed> <text>: says what happened, then ends the script
   RESULT="$1"
   if [ "$1" = failed ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
@@ -38,7 +40,7 @@ conclude() { # conclude <sent|skipped|failed> <text>: says what happened, then e
     printf 'Sonar: %s\n' "$2"
   fi
   summarize "## Sonar" "" "$2"
-  [ -z "${GITHUB_OUTPUT:-}" ] || printf 'result=%s\n' "$1" >> "$GITHUB_OUTPUT"
+  output "result=$1"
   exit 0
 }
 fail() { conclude failed "The analysis failed: $*"; }
@@ -177,10 +179,15 @@ write_settings() {
 run_scanner() {
   local limit="${SONAR_TIMEOUT:-600}"
   set -m # a process group of its own, which includes what the scanner starts
-  (cd "$project" && SONAR_HOST_URL="$address" exec sonar-scanner "-Dproject.settings=$WORK/settings.properties" \
-    "-Dsonar.projectBaseDir=$project") > "$WORK/output" 2>&1 < /dev/null &
+  # bash puts the child in this group twice, from both processes. When they do it at the same time, macOS can refuse the
+  # one of the child, which prints "child setpgid: Operation not permitted" although the group is right.
+  {
+    (cd "$project" && SONAR_HOST_URL="$address" exec sonar-scanner "-Dproject.settings=$WORK/settings.properties" \
+      "-Dsonar.projectBaseDir=$project") > "$WORK/output" 2>&1 < /dev/null &
+  } 2> /dev/null
   CHILD=$!
   set +m
+  output scanner=started
   SECONDS=0
   while kill -0 "$CHILD" 2> /dev/null; do
     if [ "$SECONDS" -ge "$limit" ]; then
@@ -215,8 +222,8 @@ messages() {
       | (if $host | test("^[0-9.]+$|^\\[") then $host else $host | split(".") | .[-2:] | join(".") end) as $domain
       | gsub("(?<url>[a-z][a-z0-9+.-]*://[^\\s\"\u0027<>()\\]]+)";
           if .url | test("^https://([a-z0-9-]+\\.)*(sonarsource\\.com|sonarcloud\\.io)(/|$)"; "i") then .url else "[server]" end; "i")
-      | gsub("[a-z0-9_.*%-]*" + ($domain | literally) + "(?![a-z0-9-])(\\.(?=[:/]))?" + rest; "[server]"; "i")
-      | (if $path == "" then . else gsub("(?<![a-z0-9_.%-])" + ($path | literally) + "(?![a-z0-9_.%-])"; "[server]"; "i") end)
+      | gsub("[a-z0-9_.*%-]*" + ($domain | literally) + "(?![a-z0-9-])(\\.(?=[:/]|%3A|%2F))?" + rest; "[server]"; "i")
+      | (if $path == "" then . else gsub("(?<![a-z0-9_.%-])" + ($path | literally) + "(?!\\.?[a-z0-9_%-])"; "[server]"; "i") end)
       | gsub("/?(?<![0-9.])([0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9]|\\.[0-9])" + rest; "[server]"; "i")
       | gsub("/?\\[?(?<![0-9a-z:])(([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(:[0-9]+)?|(?=[0-9a-f:]*::)[0-9a-f:]{3,39})(?![0-9a-z:])(%[a-z0-9]+)?\\]?"
           + rest; "[server]"; "i");

@@ -40,6 +40,10 @@ on:
       sonar:
         description: What became of the analysis, "sent", "skipped" or "failed". Empty when none was due.
         value: ${{ jobs.check.outputs.sonar }}
+      sonar-scanner:
+        description: >-
+          Reserved to the CI of this repository: "started" when the scanner was, whatever became of the analysis.
+        value: ${{ jobs.check.outputs.sonar-scanner }}
 
 permissions:
   contents: read
@@ -52,6 +56,7 @@ jobs:
     timeout-minutes: ${{ (inputs.sonar-project-key || inputs.sonar-address) && 35 || 15 }}
     outputs:
       sonar: ${{ steps.sonar.outputs.result }}
+      sonar-scanner: ${{ steps.sonar.outputs.scanner }}
     steps:
       # The address would receive the token of the project.
       - name: Refuse the test address of Sonar
