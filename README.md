@@ -307,6 +307,7 @@ cd ~/sdlc-harness
 | `--min-sdk <number>` | minimum SDK, from 24 to 37. 24 by default |
 | `--min-ios <version>` | for an iOS project only |
 | `--repo <name>` | name of the GitHub repository, `name` or `owner/name`. By default, the name of the directory |
+| `--sonar` | sends the analyses of the project to your SonarQube server. `./connect-sonar.sh --help` says what to prepare once. Not with `--local` |
 | `--local` | creates no GitHub repository. `gh` is not needed. The script does not look for the JDK and the SDK either: you need them when you build |
 | `--help` | prints the options |
 
@@ -363,6 +364,7 @@ cd ~/sdlc-harness
 | `--with <features>` | features to include, separated by commas: `navigation` (three tabs), `swiftdata` (a sample store). None by default |
 | `--min-ios <version>` | minimum iOS version: `18.x`, `26.x` or `27.x`. 18.0 by default |
 | `--repo <name>` | as for Android |
+| `--sonar` | sends the analyses of the project to SonarQube Cloud. `./connect-sonar.sh --help` says what to prepare once. Not with `--local` |
 | `--local` | creates no GitHub repository. `gh` is not needed. The script does not look for Xcode and an iOS version either: you need them when you build |
 
 The script works [as for Android](#create-an-android-project): it takes the latest released version of the template, asks no question, needs a directory that is empty or does not exist yet, and keeps the project when the push fails.
