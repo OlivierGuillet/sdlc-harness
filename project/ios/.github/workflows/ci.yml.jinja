@@ -14,9 +14,16 @@ permissions:
 
 # A new commit cancels the previous run of its pull request. Each commit on main has its own group.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: {% raw %}ci-${{ github.event.pull_request.number || github.sha }}{% endraw %}
   cancel-in-progress: true
 
 jobs:
   ios:
     uses: OlivierGuillet/sdlc-harness/.github/workflows/ios-quality.yml@v1
+{%- if sonar != 'none' %}{% raw %}
+    with:
+      sonar-project-key: ${{ vars.SONAR_PROJECT_KEY }}
+      sonar-organization: ${{ vars.SONAR_ORGANIZATION }}
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+{%- endraw %}{% endif %}

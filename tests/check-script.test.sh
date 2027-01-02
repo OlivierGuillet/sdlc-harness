@@ -139,12 +139,39 @@ REQ_android_template_3_9_detekt_does_not_fail_the_check() {
   printf '%s\n' "$OUT" | grep -q '^::warning::.*detekt' || fail "no GitHub warning: $OUT"
 }
 
+REQ_sonar_4_1_full_measures_the_coverage() {
+  new_android_project; touch "$P/sonar-project.properties"; check full
+  assert_success
+  assert_calls "$FAST|-PharnessCoverage" "detekt|--continue|-PharnessCoverage" "assembleRelease|-PharnessCoverage"
+}
+
+REQ_sonar_1_3_full_measures_nothing_without_sonar() {
+  new_android_project; check full
+  assert_success; assert_calls "$FAST" "detekt|--continue" assembleRelease
+}
+
+REQ_sonar_4_1_fast_never_measures() {
+  new_android_project; touch "$P/sonar-project.properties"; check fast
+  assert_success; assert_calls "$FAST"
+}
+
+REQ_sonar_4_1_coverage_writes_the_reports() {
+  new_android_project; touch "$P/sonar-project.properties"; check coverage
+  assert_success; assert_calls "createDebugUnitTestCoverageReport|sonarLibraries|-PharnessCoverage"
+  export GRADLE_EXIT=1; check coverage
+  assert_failure
+  : > "$GRADLE_LOG"; check coverage app/a.kt
+  [ "$STATUS" = 2 ] || fail "status with an argument: $STATUS: $OUT $ERR"
+  assert_error "coverage takes no argument: app/a.kt"; assert_error "Usage: scripts/check.sh"; assert_calls
+  check; assert_error "  coverage "
+}
+
 REQ_android_template_3_10_names_what_is_missing() {
   new_android_project; fake_jdk "$P/../jdk 17" 17.0.9; fake_jdk "$P/../jdk 8" 1.8.0_402; touch "$P/a.kt"
   mkdir -p "$P/../stub/bin"; printf '#!/bin/sh\necho "Unable to locate a Java Runtime." >&2\nexit 1\n' > "$P/../stub/bin/java"
   chmod +x "$P/../stub/bin/java"
   local command candidates
-  for command in "format a.kt" format fast full env; do
+  for command in "format a.kt" format fast full coverage env; do
     for candidates in "" "$P/../jdk 17:$P/../jdk 8" "$P/../stub:$P/../none"; do
       export CHECK_JAVA_CANDIDATES="$candidates"
       check $command # unquoted: a command and its argument
@@ -230,7 +257,7 @@ REQ_android_template_3_12_refuses_an_argument() {
   new_android_project; local command
   # Without tools too: the message is about the argument, not about what is missing.
   export CHECK_JAVA_CANDIDATES="" CHECK_SDK_CANDIDATES=""
-  for command in fast full env; do
+  for command in fast full coverage env; do
     check "$command" "app/a b.kt" --info
     [ "$STATUS" = 2 ] || fail "$command: status $STATUS: $OUT $ERR"
     assert_error "$command takes no argument: app/a b.kt --info"; assert_error "Usage: scripts/check.sh"
@@ -240,7 +267,7 @@ REQ_android_template_3_12_refuses_an_argument() {
     [ "$STATUS" = 2 ] || fail "$command with an empty argument: status $STATUS: $OUT $ERR"
   done
   export CHECK_JAVA_CANDIDATES="$JDK" CHECK_SDK_CANDIDATES="$SDK"
-  for command in fast full env; do
+  for command in fast full coverage env; do
     check "$command" app/a.kt
     [ "$STATUS" = 2 ] || fail "$command with the tools: status $STATUS: $OUT $ERR"
   done
@@ -261,6 +288,10 @@ run_case REQ_android_template_3_4_reports_a_file_that_cannot_be_formatted
 run_case REQ_android_template_3_5_fast_checks_format_lint_and_tests
 run_case REQ_android_template_3_8_full_adds_detekt_and_the_release_build
 run_case REQ_android_template_3_9_detekt_does_not_fail_the_check
+run_case REQ_sonar_4_1_full_measures_the_coverage
+run_case REQ_sonar_1_3_full_measures_nothing_without_sonar
+run_case REQ_sonar_4_1_fast_never_measures
+run_case REQ_sonar_4_1_coverage_writes_the_reports
 run_case REQ_android_template_3_10_names_what_is_missing
 run_case REQ_android_template_3_10_prefers_the_environment_to_the_usual_locations
 run_case REQ_android_template_3_10_gives_gradle_a_single_sdk

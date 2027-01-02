@@ -98,6 +98,36 @@ exception, with its reason, to the file of the tool:
 | Semgrep | insecure code | `.semgrep-exceptions` |
 | OSV-Scanner | known vulnerabilities in the Swift packages | `osv-scanner.toml` |
 
+{% if sonar != 'none' -%}
+## Sonar
+
+The CI sends an analysis to SonarQube Cloud after each commit on `main` and for each pull request to `main`, when its
+checks pass. Cloud then shows the coverage, the issues, the duplication and the complexity, and for `main` the unit
+tests. The summary of the run on GitHub gives the link.
+
+Sonar informs and never blocks: whatever it says, the result of the CI is the same.
+
+GitHub does not run the tests, so the pre-push hook measures the coverage on your Mac and stores it in the GitHub
+repository, outside the branches. A file that no Mac has measured in its present content is left out of the coverage,
+and the summary counts these files. To measure a commit that no Mac has tested, for example a change made on GitHub,
+check it out on a Mac, run this, then run the workflow again:
+
+```
+scripts/store-coverage.sh
+```
+
+`sonar-project.properties` turns Sonar on and holds its settings. It is yours, and `copier update` does not change it:
+
+| Setting | Effect |
+|---|---|
+| `sonar.sources`, `sonar.tests` | the directories of the code and those of the tests. Add those of a new local package |
+| `sonar.exclusions` | files that Sonar ignores: no issue and no measure |
+| `sonar.coverage.exclusions` | files that do not count in the coverage. Sonar still looks for issues there |
+
+The README of [sdlc-harness](https://github.com/OlivierGuillet/sdlc-harness#sonar) says how to replace the token and how to
+turn Sonar off.
+
+{% endif -%}
 ## Swift packages
 
 The project has none. When you add one in Xcode, commit the `Package.resolved` that Xcode writes: the CI looks for

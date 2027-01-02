@@ -27,7 +27,8 @@ while IFS= read -r file; do
   case "$file" in
     project/android/* | ci/android-security.sh | ci/*.init.gradle.kts | .github/workflows/android-ci.yml | \
       templates/android* | tests/android/*) android=true ;;
-    project/ios/* | ci/ios-security.sh | .github/workflows/ios-quality.yml | templates/ios* | tests/ios/*) ios=true ;;
+    project/ios/* | ci/ios-security.sh | ci/stored-coverage.sh | .github/workflows/ios-quality.yml | templates/ios* | \
+      tests/ios/*) ios=true ;;
     templates/web*) ;; # no project template uses them
     copier.yml | ci/* | .github/workflows/ci.yml | templates/* | tests/lib.sh | tests/changed.sh) android=true ios=true ;;
   esac

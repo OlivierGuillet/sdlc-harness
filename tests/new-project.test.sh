@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for new-project.sh, with the real Copier and git, on a temporary template repository. GitHub, the
 # JDK, the Android SDK, Gradle, Xcode and the check script of the iOS projects are fake: nothing is built, and
-# no network is used.
+# no network is used. The cases of Sonar run the real connect-sonar.sh, with a fake keychain and a fake curl: the PATH
+# holds no other command with these names, and the cases do not start when it does.
 . "$(dirname "$0")/lib.sh"
 need_copier
 
@@ -9,10 +10,13 @@ ANSWERS=.copier-answers.yml
 ID=com.example.myapp
 
 # The commands of the system without the tools that the script checks. Each case adds its own.
-SYSTEM_BIN="$TMP_ROOT/system bin"
+REAL_PATH="$PATH"; SYSTEM_BIN="$TMP_ROOT/system bin"
 mkdir "$SYSTEM_BIN"
 ln -s /usr/bin/* /bin/* "$SYSTEM_BIN" 2>/dev/null # the names that are in both directories fail
-rm -f "$SYSTEM_BIN/"{copier,jq,gh,git,gitleaks}
+rm -f "$SYSTEM_BIN/"{copier,jq,gh,git,gitleaks,security,curl}
+for command in gh security curl; do
+  ! (PATH="$SYSTEM_BIN"; command -v "$command") || { echo "FAIL $(basename "$0"): the real $command can be reached"; exit 1; }
+done
 
 # The template of the working tree with a fake Gradle and a fake check script for iOS, released as v1.0.0 then v1.1.0, with a later commit.
 TEMPLATE="$(
@@ -23,6 +27,10 @@ printf '%s\n' "$*" >> "$GRADLE_LOG"
 exit "${GRADLE_EXIT:-0}"
 FAKE
   fake_check "$template/project/ios"
+  # As the real one does when Sonar is chosen, it can leave a coverage.
+  sed -i.bak '1a\
+[ -z "${CHECK_COVERAGE:-}" ] || { mkdir -p .build \&\& echo "$CHECK_COVERAGE" > .build/coverage.json; }
+' "$template/project/ios/scripts/check.sh" && rm "$template/project/ios/scripts/check.sh.bak" || exit 1
   isolate_git
   commit_all "$template" "Build nothing" && git -C "$template" tag v1.0.0 || exit 1
   echo "# second version" >> "$template/project/android/lint.xml"
@@ -47,6 +55,7 @@ chmod +x "$SYSTEM_BIN/stdin-kind"
 # new_case: sets WORK, the directory where the script runs, whose name has a space; BIN, the directory of
 # the tools; CALLS, a line per call of a tool. Everything the script needs is there.
 new_case() {
+  PATH="$REAL_PATH" # to find the real tools, also when the case already called this function
   WORK="$(real "$(new_project)")"; BIN="$WORK/../bin"; mkdir "$BIN" "$WORK/../tmp" "$WORK/../sdk" "$WORK/../remotes"
   export CALLS="$WORK/../calls" GRADLE_LOG="$WORK/../gradle.log" REMOTES="$WORK/../remotes" TMPDIR="$WORK/../tmp"
   : > "$CALLS"
@@ -62,6 +71,11 @@ printf 'gh|%s|%s\n' "$(stdin-kind)" "$*" >> "$CALLS"
 case "$1 $2" in
   "auth status") exit "${GH_AUTH_EXIT:-0}" ;;
   "repo create") ;;
+  "repo view") # of the repository that the current directory has as its remote
+    name="$(git remote get-url origin)" || exit 1
+    name="${name#"$REMOTES/"}"; name="${name%.git}"; case "$name" in */*) ;; *) name="someone/$name" ;; esac
+    printf '{"nameWithOwner":"%s"}\n' "$name"; exit ;;
+  "secret set" | "variable set") [ -n "$(cat)" ]; exit ;;
   *) echo "unknown command: $*" >&2; exit 1 ;;
 esac
 [ -z "${GH_CREATE_ERROR:-}" ] || { echo "$GH_CREATE_ERROR" >&2; exit 1; }
@@ -123,6 +137,77 @@ case "$*" in
   *) echo "unknown command: $*" >&2; exit 1 ;;
 esac
 FAKE
+}
+
+# new_sonar_case <android|ios>: the case of this platform, with a keychain and a Sonar that has no project. The
+# keychain does not have the entry MISSING_ENTRY, and Sonar answers HTTP 503 for the path SONAR_FAILS.
+new_sonar_case() {
+  PLATFORM="$1"
+  if [ "$1" = ios ]; then new_ios_case; else new_case; fi
+  unset MISSING_ENTRY SONAR_FAILS CHECK_COVERAGE
+  export SONAR_CLOUD_ADDRESS=https://cloud.test
+  fake_tool security <<'FAKE'
+printf 'security|%s|%s\n' "$(stdin-kind)" "$*" >> "$CALLS"
+[ "$1" = find-generic-password ] || exit 1
+[ "$5" != "${MISSING_ENTRY:-}" ] || exit 44
+case "$5" in *-url) echo https://private-host.example ;; *) echo "private-${5##*-}" ;; esac
+FAKE
+  fake_tool curl <<'FAKE'
+config="$(cat)"; method=POST
+case "$config" in *$'\nget\n'* | *$'\nget') method=GET ;; esac
+url="$(printf '%s\n' "$config" | sed -n 's/^url = "\(.*\)"$/\1/p')"; path="${url#*/api/}"
+printf 'curl|%s|%s %s\n' "$(stdin-kind)" "$method" "$path" >> "$CALLS"
+code=200; body="{}"
+case "$path" in
+  "${SONAR_FAILS:-}") code=503 ;;
+  users/current) body='{"permissions":{"global":["admin"]}}' ;;
+  authentication/validate) body='{"valid":true}' ;;
+  organizations/search) body='{"organizations":[{"actions":{"provision":true}}]}' ;;
+  components/show) code=404 ;;
+  project_branches/list) body='{"branches":[{"name":"main","isMain":true}]}' ;;
+  user_tokens/generate) body='{"token":"private-token"}' ;;
+  user_tokens/search) body='{"userTokens":[]}' ;;
+esac
+printf '%s\n%s' "$body" "$code"
+FAKE
+}
+
+# create_sonar_app <argument> ...: creates an application of the platform of the case, with Sonar. The values of the
+# keychain are not in the output, the arguments of a command or a file.
+create_sonar_app() {
+  create --platform "$PLATFORM" --name "My App" --id "$ID" --sonar "$@"
+  ! printf '%s\n' "$OUT" | grep private- || fail "a value of the keychain is in the output: $OUT"
+  ! grep -rl private- "$CALLS" "$WORK" "$TMPDIR" || fail "a value of the keychain is in these files"
+}
+
+steps() { # the calls that change Sonar or GitHub, those of the checks, and the one of Copier, in their order
+  sed -n -E -e 's/^(copier)\|.*/\1/p' -e 's/^curl\|[a-z]*\|/sonar: /p' \
+    -e 's/^gh\|[a-z]*\|(repo create|(secret|variable) set [A-Z_]*).*/github: \1/p' -e 's/^git\|.* push -u origin main$/push/p' "$CALLS"
+}
+CHECK_android="sonar: GET users/current"
+CHECK_ios="sonar: GET authentication/validate
+sonar: GET organizations/search"
+CONNECT_android="$CHECK_android
+sonar: GET components/show
+sonar: POST projects/create
+sonar: GET project_branches/list
+sonar: POST new_code_periods/set
+sonar: POST qualityprofiles/add_project
+sonar: POST user_tokens/generate
+github: secret set SONAR_HOST_URL
+github: variable set SONAR_PROJECT_KEY
+github: secret set SONAR_TOKEN
+sonar: GET user_tokens/search"
+CONNECT_ios="$CHECK_ios
+sonar: GET components/show
+sonar: POST projects/create
+sonar: GET project_branches/list
+github: variable set SONAR_ORGANIZATION
+github: variable set SONAR_PROJECT_KEY
+github: secret set SONAR_TOKEN"
+assert_steps() { # assert_steps <line> ...: these steps and no other, in this order
+  [ "$(steps)" = "$(printf '%s\n' "$@")" ] || fail "steps: $(steps)
+output: $OUT"
 }
 
 assert_success() { [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"; }
@@ -529,6 +614,113 @@ REQ_ios_template_8_5_says_what_is_missing() {
   assert_output "--min-ios"
 }
 
+REQ_sonar_6_1_connects_the_project_before_the_push() {
+  local platform check connect project
+  for platform in android:server ios:cloud; do
+    new_sonar_case "${platform%%:*}"; project="$WORK/new apps/my app"
+    check="CHECK_$PLATFORM"; connect="CONNECT_$PLATFORM"
+    create_sonar_app --repo jane/other "new apps/my app"; assert_success
+    assert_steps "${!check}" copier "github: repo create" "${!connect}" push
+    assert_answer "$project" "sonar: ${platform#*:}"
+    git -C "$project" cat-file -e HEAD:sonar-project.properties || fail "$PLATFORM: Sonar is not in the commit"
+    assert_committed "$project"; assert_pushed "$project" jane/other
+    grep -q '^gh|other|secret set SONAR_TOKEN --repo jane/other$' "$CALLS" || fail "calls: $(grep '^gh' "$CALLS")"
+  done
+  OUT="$("$REPO/new-project.sh" --help)"; assert_output "--sonar"
+  printf '%s\n' "$OUT" | sed -n '/^  --sonar /,/^  --local /p' | sed '$d' | grep -qF -e --local ||
+    fail "the help does not say that --sonar needs a GitHub repository: $OUT"
+}
+
+# The hook of an iOS project pushes the coverage to a repository that has no branch yet.
+REQ_sonar_6_1_stores_the_coverage_at_the_first_push() {
+  new_sonar_case ios; export CHECK_COVERAGE='{"files": []}'
+  create_sonar_app app; assert_success; assert_pushed "$WORK/app" app
+  local references; references="$(git --git-dir "$REMOTES/app.git" for-each-ref --format='%(refname)')"
+  [ "$(printf '%s\n' "$references" | sed 's/[0-9]\{8\}T[0-9]\{6\}Z-[0-9a-f]*$/<date>-<tree>/')" = "refs/harness/coverage/<date>-<tree>
+refs/heads/main" ] || fail "references: $references, output: $OUT"
+  assert_committed "$WORK/app"
+  # Without a measure, the push goes on.
+  unset CHECK_COVERAGE; create_sonar_app second; assert_success; assert_pushed "$WORK/second" second
+  assert_output "the coverage was not stored, the push goes on"
+}
+
+refuses_sonar() { # refuses_sonar <expected text> <argument> ...: refuses, with --sonar, and creates nothing in Sonar either
+  local text="$1"; shift
+  refuses "$text" --platform "$PLATFORM" --name "My App" --id "$ID" --sonar "$@" new/app
+  ! grep '^curl|[a-z]*|POST' "$CALLS" || fail "\"$text\": something was created in Sonar"
+}
+
+REQ_sonar_6_4_checks_sonar_before_creating() {
+  local entry
+  for entry in android:server-url android:server-token ios:cloud-organization ios:cloud-token; do
+    new_sonar_case "${entry%%:*}"; entry="harness-sonar-${entry#*:}"
+    MISSING_ENTRY="$entry" refuses_sonar "security add-generic-password -U -a \"\$USER\" -s $entry -w"
+    ! grep -q '^copier' "$CALLS" || fail "$entry: the template was read before the check"
+  done
+  new_sonar_case android; SONAR_FAILS=users/current refuses_sonar "HTTP 503"
+  refuses_sonar "min_sdk: use a number" --min-sdk 12 # Copier refuses after the check
+  new_sonar_case ios; SONAR_FAILS=organizations/search refuses_sonar "HTTP 503"
+}
+
+# A version of the template from before Sonar would ignore the answer.
+REQ_sonar_6_4_refuses_a_template_without_sonar() {
+  new_sonar_case ios
+  git clone -q "$TEMPLATE" "$WORK/../old template" && rm "$WORK/../old template/project/ios/"*sonar-project.properties* || fail "no old template"
+  commit_all "$WORK/../old template" "Remove Sonar" && git -C "$WORK/../old template" tag v1.1.1
+  TEMPLATE="$WORK/../old template"; refuses_sonar "v1.1.1 of the template has no Sonar"
+  create_ios_app --local app; assert_success
+}
+
+REQ_sonar_6_1_resumes_after_a_failed_connection() {
+  local utf8 platform connect project command
+  utf8="$(locale -a | grep -i 'utf-\{0,1\}8$' | sed -n 1p)" || fail "no UTF-8 locale"
+  for platform in android ios; do
+    new_sonar_case "$platform"; connect="CONNECT_$platform"; project="$WORK/Mon École"
+    command="$(LC_ALL=C; printf '%q %q' "$REPO/connect-sonar.sh" "$project")"
+    SONAR_FAILS=projects/create LC_ALL="$utf8" create_sonar_app "Mon École"
+    [ "$STATUS" != 0 ] || fail "status 0: $OUT"
+    assert_output "HTTP 503"; assert_committed "$project"
+    ! steps | grep push || fail "main was pushed without the connection"
+    # The repository exists already.
+    [ "$(printed_commands | sed 's/^git .* push .*/push/')" = "$command
+push" ] || fail "commands: $(printed_commands)"
+    : > "$CALLS"; resume; assert_pushed "$project" Mon-cole; assert_steps "${!connect}" push
+  done
+
+  # After an earlier failure, the connection is between the creation of the repository and the push.
+  GH_CREATE_ERROR="no" create_sonar_app "an app"
+  : > "$CALLS"; resume; assert_pushed "$WORK/an app" an-app; assert_steps "github: repo create" "$CONNECT_ios" push
+  fake_tool touch <<< 'echo "no marker today" >&2; exit 1'
+  create_sonar_app second; rm "$BIN/touch"
+  : > "$CALLS"; resume; assert_pushed "$WORK/second" second; assert_steps "github: repo create" "$CONNECT_ios" push
+  # Once connected, a project is only pushed.
+  CHECK_EXIT=1 create_sonar_app "red app"
+  : > "$CALLS"; resume; assert_pushed "$WORK/red app" red-app; assert_steps push
+}
+
+REQ_sonar_6_7_refuses_sonar_with_local() {
+  local platform
+  for platform in android ios; do
+    new_sonar_case "$platform"; rm "$BIN"/*
+    refuses_usage "--local" --platform "$platform" --name "My App" --id "$ID" --sonar --local new/app
+    assert_output "--sonar"; assert_output "GitHub"
+    refuses_usage "--sonar" --local --platform "$platform" --name "My App" --id "$ID" new/app --sonar
+  done
+}
+
+REQ_sonar_1_2_creates_a_project_without_sonar() {
+  local platform
+  for platform in android ios; do
+    new_sonar_case "$platform"
+    create --platform "$platform" --name "My App" --id "$ID" app; assert_success
+    assert_steps copier "github: repo create" push; assert_pushed "$WORK/app" app
+    assert_answer "$WORK/app" "sonar: none"; [ ! -e "$WORK/app/sonar-project.properties" ] || fail "$platform: Sonar is chosen"
+    ! grep -e '^security' -e sonar= "$CALLS" || fail "$platform: Sonar is used" # an older template has no such question
+    GH_CREATE_ERROR="no" create --platform "$platform" --name "My App" --id "$ID" second
+    ! printed_commands | grep connect-sonar || fail "$platform: a connection is asked for"
+  done
+}
+
 run_case REQ_android_template_8_1_creates_a_committed_project
 run_case REQ_android_template_8_1_uses_the_latest_version
 run_case REQ_android_template_8_1_takes_the_template_from_github
@@ -556,4 +748,11 @@ run_case REQ_ios_template_8_2_resumes_with_the_setup_of_ios
 run_case REQ_ios_template_8_3_requires_the_platform
 run_case REQ_ios_template_8_4_refuses_the_options_of_the_other_platform
 run_case REQ_ios_template_8_5_says_what_is_missing
+run_case REQ_sonar_6_1_connects_the_project_before_the_push
+run_case REQ_sonar_6_1_stores_the_coverage_at_the_first_push
+run_case REQ_sonar_6_1_resumes_after_a_failed_connection
+run_case REQ_sonar_6_4_checks_sonar_before_creating
+run_case REQ_sonar_6_4_refuses_a_template_without_sonar
+run_case REQ_sonar_6_7_refuses_sonar_with_local
+run_case REQ_sonar_1_2_creates_a_project_without_sonar
 finish

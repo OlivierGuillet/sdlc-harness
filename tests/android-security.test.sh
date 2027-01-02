@@ -182,7 +182,13 @@ REQ_android_template_5_5_an_incomplete_scan_fails_the_check() {
   tool_reports mobsfscan 0 '{"errors": ["semgrep not found"], "results": {}}'
   check; assert_could_not_run mobsfscan "errors in the report"; clean mobsfscan
   printf '\033[33mFailed to parse XML: app/src/main/AndroidManifest.xml\033[0m\n' > "$FAKE/mobsfscan.err"
-  check; assert_could_not_run mobsfscan "a file it could not read"; rm "$FAKE/mobsfscan.err"
+  check; assert_could_not_run mobsfscan "a file it could not read"
+  # Before more messages than a pipe holds.
+  seq -f 'a warning about the file %g' 1 10000 >> "$FAKE/mobsfscan.err"
+  check; assert_could_not_run mobsfscan "a file it could not read, in a long output"
+  # With this byte, grep takes the messages for a binary file.
+  printf 'a warning\0\nFailed to parse XML: app/src/main/AndroidManifest.xml\n' > "$FAKE/mobsfscan.err"
+  check; assert_could_not_run mobsfscan "a file it could not read, after a NUL byte"; rm "$FAKE/mobsfscan.err"
   tool_reports semgrep 2 '{"errors": [], "results": []}'; check; assert_could_not_run semgrep "a status with a clean report"; clean semgrep
   tool_reports osv-scanner 1 '{"results": []}'; check; assert_could_not_run osv-scanner "a finding that is not in the report"
 }

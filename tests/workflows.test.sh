@@ -30,8 +30,8 @@ run_steps() {
 
 expect_project_of_the_caller_or_of_an_artifact() {
   expect_yaml "$WORKFLOW" '.["true"] | keys' '["workflow_call"]'
-  expect_yaml "$WORKFLOW" '.["true"].workflow_call | [keys, (.inputs | map_values([.type, .required]))]' \
-    '[["inputs"],{"artifact":["string",false]}]'
+  expect_yaml "$WORKFLOW" '.["true"].workflow_call | [keys, (.inputs.artifact | [.type, .required])]' \
+    '[["inputs","outputs","secrets"],["string",false]]'
   # The security checks read the full history.
   expect_steps 'using("actions/checkout")[0] | [.if, .with.path, .with["fetch-depth"], .with.repository, .with.ref]' \
     '["${{ !inputs.artifact }}","project",0,null,null]'
@@ -86,16 +86,31 @@ expect_installed_tools_on_the_path() { # even when one could not be installed
   [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "the tools are not on the path"
 }
 
+# expect_no_secret_and_read_access <JSON>: no secret but in these values of the last step, which sends the analysis to
+# Sonar
 expect_no_secret_and_read_access() {
   expect_yaml "$WORKFLOW" .permissions '{"contents":"read"}'
   expect_yaml "$WORKFLOW" '[.jobs[] | .permissions | values]' '[]'
-  if grep -nE 'secrets\b' "$WORKFLOW"; then fail "the workflow uses a secret"; fi
+  # GitHub ignores the case of a name in an expression.
+  expect_steps 'steps[-1].env | with_entries(select(.value | tostring | test("secrets\\b"; "i")))' "$1"
+  expect_yaml "$WORKFLOW" 'del(.["true"].workflow_call.secrets, .jobs.check.steps[-1].env)
+    | [.. | strings, (objects | keys[]) | select(test("secrets\\b"; "i"))]' '[]'
   expect_steps 'using("actions/checkout") | map(.with["persist-credentials"])' '[false,false]'
 }
 
 expect_no_text_of_the_caller() {
   # An expression inside a script would run what the caller, or the name of a branch, puts there.
   expect_steps 'steps | map(.run // "" | select(contains("${{")))' '[]'
+}
+
+# generated_workflows: lists the workflows of a project of each platform, without Sonar then with it. Needs Copier.
+generated_workflows() {
+  local answers project
+  for answers in "android none" "android server" "ios none" "ios cloud"; do
+    project="$TMP_ROOT/workflows of ${answers% *} with ${answers#* }"
+    [ -d "$project" ] || render "$project" "platform=${answers% *}" "sonar=${answers#* }" || return 1
+    find "$project/.github/workflows" -type f
+  done
 }
 
 expect_no_concurrency() {
@@ -118,13 +133,13 @@ expect_linux_runners() { # expect_linux_runners <workflow> ...
 
 REQ_android_template_5_2_runs_the_full_check_on_linux() {
   local workspace; workspace="$(new_project)"
-  expect_yaml "$SHARED" '[.jobs[] | [.["runs-on"], .["timeout-minutes"]]]' '[["ubuntu-24.04",30]]'
+  expect_yaml "$SHARED" '[.jobs[]["runs-on"]]' '["ubuntu-24.04"]'
   fake_check "$workspace/project"
   export CHECK_LOG="$workspace/check.log"
-  run_steps 'running("scripts/check.sh")' "$workspace" || fail "the check failed"
+  run_steps 'running("scripts/check.sh full")' "$workspace" || fail "the check failed"
   [ "$(cat "$CHECK_LOG")" = "full||$workspace/project" ] || fail "calls: $(cat "$CHECK_LOG")"
   # The project decides whether a problem fails the check.
-  if CHECK_EXIT=3 run_steps 'running("scripts/check.sh")' "$workspace"; then fail "a failed check is hidden"; fi
+  if CHECK_EXIT=3 run_steps 'running("scripts/check.sh full")' "$workspace"; then fail "a failed check is hidden"; fi
 }
 
 REQ_android_template_5_2_prepares_the_tools_of_the_check() {
@@ -145,7 +160,8 @@ GRADLE_STEPS="$RUNS_GRADLE"' . as $workflow | [.jobs[] | . as $job | .steps[]? |
 # checks that Gradle obeys this setting.
 REQ_android_template_5_2_waits_for_a_repository_that_refuses() {
   local options="-Dorg.gradle.internal.repository.max.tentatives=8"
-  expect_yaml "$SHARED" "$GRADLE_STEPS" "[[\"Check the project\",\"$options\"],[\"Check the security\",\"$options\"]]"
+  expect_yaml "$SHARED" "$GRADLE_STEPS" \
+    "[[\"Check the project\",\"$options\"],[\"Check the security\",\"$options\"],[\"Prepare the analysis\",\"$options\"]]"
   expect_yaml "$OWN" "$GRADLE_STEPS" \
     "[[\"Download them with a build\",\"$options\"],[\"Generate the project and check it\",\"$options\"],[\"Check that each defect is refused\",\"$options\"]]"
 }
@@ -186,10 +202,12 @@ REQ_android_template_5_13_asks_the_mirror_for_robolectric_only() {
 }
 
 REQ_android_template_5_2_runs_the_steps_in_order() {
-  expect_steps 'steps | map(.name)' "$(jq -nc '["Check out the project", "Download the project", "Unpack the project",
+  expect_steps 'steps | map(.name)' "$(jq -nc '["Refuse the test address of Sonar", "Check out the project", "Download the project",
+    "Unpack the project",
     "Check out the harness", "Set up the JDK", "Show the version catalog to the Gradle cache", "Set up Gradle",
     "Take Robolectric from the mirror", "Cache the Android images of Robolectric", "Check the project", "Install the security tools",
-    "Check the security", "Keep the lint and test reports"]')"
+    "Check the security", "Keep the lint and test reports", "Prepare the analysis", "Install the Sonar scanner",
+    "Send the analysis"]')"
 }
 
 REQ_android_template_5_2_checks_the_calling_project_or_the_one_of_an_artifact() {
@@ -222,8 +240,8 @@ REQ_android_template_5_3_runs_the_security_script_of_the_same_commit() {
 REQ_android_template_5_5_checks_security_after_a_failed_check() {
   expect_steps 'running("install-security-tools.sh")[].if' '"${{ !cancelled() }}"'
   expect_steps 'running("android-security.sh")[].if' '"${{ !cancelled() }}"'
-  # A failed step still fails the run.
-  expect_steps '[.jobs[], steps[] | select(has("continue-on-error"))]' '[]'
+  # A failed step still fails the run, except the three of Sonar.
+  expect_steps '[.jobs[], steps[:-3][] | select(has("continue-on-error"))]' '[]'
 }
 
 REQ_android_template_5_5_uses_the_installed_tools_when_one_cannot_be_installed() {
@@ -252,7 +270,8 @@ REQ_android_template_5_9_pins_every_action() {
 }
 
 REQ_android_template_5_10_needs_no_secret_and_reads_only() {
-  expect_no_secret_and_read_access
+  expect_no_secret_and_read_access \
+    "{\"SONAR_TOKEN\":\"\${{ secrets.SONAR_TOKEN || (inputs.sonar-address && 'none') }}\",\"SONAR_HOST_URL\":\"\${{ secrets.SONAR_HOST_URL }}\"}"
 }
 
 REQ_android_template_5_10_runs_no_text_of_the_caller() {
@@ -263,11 +282,12 @@ REQ_android_template_5_11_leaves_the_concurrency_to_the_caller() {
   expect_no_concurrency
 }
 
-REQ_android_template_5_12_uses_linux_runners_only() {
+REQ_android_template_5_12_uses_linux_runners_only() { # needs Copier
   # Not the CI of this repository: iOS projects are built on macOS there, where these runners are free.
   local files=() file
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
   while IFS= read -r file; do files+=("$file"); done < <(
-    find "$REPO/.github/workflows" "$REPO/project/android/.github/workflows" -type f ! -path "$OWN")
+    find "$REPO/.github/workflows" -type f ! -path "$OWN"; cat "$TMP_ROOT/generated")
   expect_linux_runners "${files[@]}"
 }
 
@@ -275,7 +295,7 @@ REQ_android_template_5_12_uses_linux_runners_only() {
 
 REQ_ios_template_5_2_runs_the_lint_on_linux() {
   local WORKFLOW="$IOS" workspace; workspace="$(new_project)"
-  expect_yaml "$IOS" '.jobs | map_values([.name, .["runs-on"], .["timeout-minutes"]])' '{"check":["Check","ubuntu-24.04",15]}'
+  expect_yaml "$IOS" '.jobs | map_values([.name, .["runs-on"]])' '{"check":["Check","ubuntu-24.04"]}'
   fake_check "$workspace/project"
   export CHECK_LOG="$workspace/check.log"
   run_steps 'steps | map(select(.name == "Check the lint"))' "$workspace" || fail "the check failed"
@@ -286,8 +306,10 @@ REQ_ios_template_5_2_runs_the_lint_on_linux() {
 
 REQ_ios_template_5_2_runs_the_steps_in_order() {
   local WORKFLOW="$IOS"
-  expect_steps 'steps | map(.name)' "$(jq -nc '["Check out the project", "Download the project", "Unpack the project",
-    "Check out the harness", "Check the lint", "Install the security tools", "Check the security", "Say what was not checked"]')"
+  expect_steps 'steps | map(.name)' "$(jq -nc '["Refuse the test address of Sonar", "Check out the project", "Download the project",
+    "Unpack the project",
+    "Check out the harness", "Check the lint", "Install the security tools", "Check the security", "Say what was not checked",
+    "Prepare the analysis", "Install the Sonar scanner", "Send the analysis"]')"
 }
 
 REQ_ios_template_5_2_checks_the_calling_project_or_the_one_of_an_artifact() {
@@ -308,8 +330,8 @@ REQ_ios_template_5_4_checks_security_after_a_failed_lint() {
   local WORKFLOW="$IOS"
   expect_steps 'running("install-security-tools.sh")[].if' '"${{ !cancelled() }}"'
   expect_steps 'running("ios-security.sh")[].if' '"${{ !cancelled() }}"'
-  # A failed step still fails the run.
-  expect_steps '[.jobs[], steps[] | select(has("continue-on-error"))]' '[]'
+  # A failed step still fails the run, except the three of Sonar.
+  expect_steps '[.jobs[], steps[:-3][] | select(has("continue-on-error"))]' '[]'
 }
 
 REQ_ios_template_5_4_uses_the_installed_tools_when_one_cannot_be_installed() {
@@ -328,7 +350,8 @@ REQ_ios_template_5_10_pins_the_actions_of_the_android_workflow() {
 }
 
 REQ_ios_template_5_11_needs_no_secret_and_reads_only() {
-  local WORKFLOW="$IOS"; expect_no_secret_and_read_access
+  local WORKFLOW="$IOS"
+  expect_no_secret_and_read_access "{\"SONAR_TOKEN\":\"\${{ secrets.SONAR_TOKEN || (inputs.sonar-address && 'none') }}\"}"
 }
 
 REQ_ios_template_5_11_runs_no_text_of_the_caller() {
@@ -339,11 +362,12 @@ REQ_ios_template_5_12_leaves_the_concurrency_to_the_caller() {
   local WORKFLOW="$IOS"; expect_no_concurrency
 }
 
-REQ_ios_template_5_13_uses_linux_runners_only() {
+REQ_ios_template_5_13_uses_linux_runners_only() { # needs Copier
   local files=("$IOS") file
   expect_linux_runners "$IOS" # the other files may only call it
-  while IFS= read -r file; do files+=("$file"); done < <(find "$REPO"/project/*/.github/workflows -type f)
-  [ "${#files[@]}" -ge 3 ] || fail "not a workflow per platform: ${files[*]}"
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
+  while IFS= read -r file; do files+=("$file"); done < "$TMP_ROOT/generated"
+  [ "${#files[@]}" -ge 5 ] || fail "not a workflow per platform and choice of Sonar: ${files[*]}"
   expect_linux_runners "${files[@]}"
 }
 
@@ -358,6 +382,332 @@ REQ_ios_template_5_14_says_what_was_not_checked() {
   for text in before 'neither built nor tested' '`scripts/check.sh fast`' Dependabot 'made on GitHub' '`--no-verify`' \
     'before you merge'; do
     grep -qF -e "$text" "$GITHUB_STEP_SUMMARY" || fail "no '$text' in the summary: $(cat "$GITHUB_STEP_SUMMARY")"
+  done
+}
+
+# The analysis of Sonar, in the last steps of both shared workflows.
+
+ANALYSIS_STEPS='["Prepare the analysis","Install the Sonar scanner","Send the analysis"]'
+KEY=jane_my-app
+FAKE_TOKEN="$(printf '%s%s' sq p_0f1e2d3c4b5a6978)" # fake, assembled here like SECRET
+
+# setup_analysis <android|ios>: sets WORKFLOW and W, a workspace whose project chose Sonar. Each script that the steps
+# call is a stand-in that writes its name and its arguments in $CALLS, and what it receives in $CALLS.<name>. The one
+# that $FAILING names fails.
+setup_analysis() {
+  local script
+  PLATFORM="$1"; WORKFLOW="$SHARED"; [ "$1" = android ] || WORKFLOW="$IOS"
+  W="$(new_project)"
+  unset GH_TOKEN ${!SONAR_@} # those of the person who runs the tests
+  export CALLS="$W/calls" RUNNER_TEMP="$W/runner temp" GITHUB_STEP_SUMMARY="$W/summary" FAILING=""
+  mkdir -p "$RUNNER_TEMP" "$W/project/scripts" "$W/harness/ci"
+  echo sonar.sources=app > "$W/project/sonar-project.properties"
+  for script in project/scripts/check.sh harness/ci/stored-coverage.sh harness/ci/install-sonar-scanner.sh \
+    harness/ci/sonar.sh; do
+    cat > "$W/$script" <<'FAKE'
+#!/usr/bin/env bash
+name="$(basename "$0")"
+{ printf '%s' "$name"; printf '|%s' "$@"; echo; } >> "$CALLS"
+env | grep -E '^(SONAR_[A-Z_]*|GH_TOKEN)=.' | LC_ALL=C sort > "$CALLS.$name"
+[ "$name" != "$FAILING" ]
+FAKE
+    chmod +x "$W/$script"
+  done
+}
+
+# run_analysis [<name>=<value> ...]: runs the steps of Sonar as GitHub does, with their conditions, their values and
+# continue-on-error. Unless a value of an expression says otherwise, the job works on a push to main, its other steps
+# have passed, and the caller gives nothing. $W/outcomes gets the time limit of the job, the outcome of each step, then
+# the one of the job.
+run_analysis() {
+  rm -f "$CALLS" "$CALLS".*; : > "$CALLS"
+  (cd "$W" && ruby -ryaml - "$WORKFLOW" "$@" > outcomes) <<'RUNNER' || fail "the steps cannot be run"
+    values = {
+      "success()" => "true", "github.event_name" => "push", "github.ref" => "refs/heads/main",
+      "github.token" => "job-token",
+      "hashFiles('project/sonar-project.properties')" => File.exist?("project/sonar-project.properties") ? "hash" : ""
+    }
+    %w[inputs.artifact inputs.sonar-address inputs.sonar-organization inputs.sonar-project-key secrets.SONAR_TOKEN
+       secrets.SONAR_HOST_URL github.event.pull_request.number github.event.pull_request.head.ref
+       github.event.pull_request.head.sha github.event.pull_request.base.ref].each { |name| values[name] = "" }
+    ARGV.drop(1).each do |argument|
+      name, value = argument.split("=", 2)
+      values.fetch(name)
+      values[name] = value
+    end
+    # The expressions use only operators that Ruby shares with GitHub, where an empty text is false. An unknown name
+    # stops the test.
+    evaluate = lambda do |text|
+      code = text.to_s[/\A\$\{\{(.*)\}\}\z/m, 1]
+      next text.to_s unless code
+      names = Regexp.union(values.keys.sort_by { |name| -name.size })
+      eval(code.gsub(names) { |name| values[name].empty? ? "nil" : values[name].inspect })
+    end
+
+    check = YAML.load_file(ARGV[0])["jobs"]["check"]
+    puts "limit: #{evaluate.call(check["timeout-minutes"])}"
+    steps = check["steps"].select { |step| step["name"] =~ /Sonar|analysis/ }
+    abort "no step" if steps.empty?
+    job = "success"
+    steps.each do |step|
+      # As GitHub does for a condition that does not look at the previous steps.
+      condition = step["if"].to_s
+      condition = "${{ success() && (#{condition[/\{\{(.*)\}\}/m, 1]}) }}" unless condition =~ /(success|failure|cancelled|always)\(\)/
+      outcome = "skipped"
+      if evaluate.call(condition)
+        env = (step["env"] || {}).map { |name, value| [name, evaluate.call(value).to_s] }.to_h
+        env["GITHUB_PATH"] = File.expand_path("added")
+        env["GITHUB_OUTPUT"] = File.expand_path("output")
+        added = File.exist?("added") ? File.readlines("added", chomp: true).reverse : []
+        env["PATH"] = (added + [ENV["PATH"]]).join(":")
+        File.write("step.sh", step["run"])
+        passed = system(env, "bash", "-e", File.expand_path("step.sh"), chdir: step["working-directory"] || ".",
+                        in: File::NULL, out: ["log", "a"], err: [:child, :out])
+        outcome = passed ? "success" : "failure"
+      end
+      values["steps.#{step["id"]}.outcome"] = outcome if step["id"]
+      if outcome == "failure" && step["continue-on-error"] != true
+        job = "failure"
+        values["success()"] = ""
+      end
+      puts "#{step["name"]}: #{outcome}"
+    end
+    puts "job: #{job}"
+RUNNER
+}
+
+expect_calls() { # expect_calls [<line> ...]: the scripts that the steps called, and their arguments
+  local expected=""
+  [ "$#" -eq 0 ] || expected="$(printf '%s\n' "$@")"
+  [ "$(cat "$CALLS")" = "$expected" ] || fail "$PLATFORM: calls: $(cat "$CALLS"), steps: $(cat "$W/outcomes")"
+}
+expect_given() { # expect_given <script> [<name>=<value> ...]: what it received, in alphabetical order
+  local script="$1" expected=""; shift
+  [ "$#" -eq 0 ] || expected="$(printf '%s\n' "$@")"
+  [ "$(cat "$CALLS.$script")" = "$expected" ] || fail "$PLATFORM: $script received $(cat "$CALLS.$script")"
+}
+expect_outcome() { # expect_outcome <step, "job" or "limit"> <outcome>
+  grep -qxF -e "$1: $2" "$W/outcomes" || fail "$PLATFORM: not \"$1: $2\": $(cat "$W/outcomes")"
+}
+PULL_REQUEST=(github.event_name=pull_request github.ref=refs/pull/12/merge github.event.pull_request.number=12
+  github.event.pull_request.head.ref=feat/new github.event.pull_request.head.sha=0123abcd github.event.pull_request.base.ref=main)
+
+expect_analysis() { # the three steps, one after the other
+  local prepare='check.sh|coverage'
+  [ "$PLATFORM" = android ] || prepare="stored-coverage.sh|project|$RUNNER_TEMP/sonar-reports"
+  expect_calls "$prepare" "install-sonar-scanner.sh|$RUNNER_TEMP/sonar-scanner" \
+    "sonar.sh|$PLATFORM|project|$RUNNER_TEMP/sonar-reports"
+}
+
+REQ_sonar_2_1_analyses_main_after_the_checks() {
+  local platform
+  for platform in android ios; do
+    setup_analysis "$platform"
+    expect_steps 'steps[-3:] | map(.name)' "$ANALYSIS_STEPS"
+    run_analysis; expect_analysis; expect_outcome job success
+    # The scanner is then on the path.
+    [ "$(cat "$W/added")" = "$RUNNER_TEMP/sonar-scanner/bin" ] || fail "path: $(cat "$W/added")"
+    # Sonar would take any other branch for main.
+    run_analysis github.ref=refs/heads/feat/new; expect_calls; expect_outcome job success
+    run_analysis github.event_name=schedule; expect_calls
+  done
+}
+
+REQ_sonar_2_2_analyses_the_pull_requests_of_ios() {
+  setup_analysis ios
+  run_analysis "${PULL_REQUEST[@]}"; expect_analysis
+  # The commit of the branch: the checkout is on a merge commit that Sonar cannot know.
+  expect_given sonar.sh SONAR_PREPARED=success SONAR_PULL_REQUEST=12 SONAR_PULL_REQUEST_BASE=main \
+    SONAR_PULL_REQUEST_BRANCH=feat/new SONAR_REVISION=0123abcd
+  run_analysis; expect_given sonar.sh SONAR_PREPARED=success
+}
+
+REQ_sonar_2_3_analyses_no_pull_request_of_android() {
+  setup_analysis android
+  run_analysis "${PULL_REQUEST[@]}"; expect_calls; expect_outcome job success
+}
+
+REQ_sonar_2_4_analyses_nothing_after_a_failed_check() {
+  local platform
+  for platform in android ios; do
+    setup_analysis "$platform"
+    run_analysis "success()="; expect_calls
+    run_analysis "success()=" inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1; expect_calls
+  done
+}
+
+REQ_sonar_1_3_does_nothing_without_sonar() {
+  local platform
+  for platform in android ios; do
+    setup_analysis "$platform"; rm "$W/project/sonar-project.properties"
+    run_analysis; expect_calls; expect_outcome job success
+    expect_outcome limit "$([ "$platform" = android ] && echo 30 || echo 15)"
+    run_analysis inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1; expect_calls
+  done
+}
+
+REQ_sonar_3_2_cannot_fail_the_job() {
+  local platform prepare limit
+  for platform in android ios; do
+    setup_analysis "$platform"
+    prepare=check.sh; [ "$platform" = android ] || prepare=stored-coverage.sh
+    expect_steps 'steps[-3:] | map([.["continue-on-error"], .["timeout-minutes"]])' '[[true,5],[true,3],[true,11]]'
+    # With Sonar, the job has 20 minutes more than without, and these steps take 19: the checks keep their own.
+    limit="$([ "$platform" = android ] && echo 50 || echo 35)"
+    run_analysis inputs.sonar-project-key=$KEY; expect_outcome limit "$limit"
+    run_analysis inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1; expect_outcome limit "$limit"
+
+    # ci/sonar.sh says what is missing: it runs whatever happened to the two others.
+    FAILING="$prepare"; run_analysis
+    expect_analysis; expect_outcome "Prepare the analysis" failure; expect_outcome job success
+    grep -qx SONAR_PREPARED=failure "$CALLS.sonar.sh" || fail "$platform: received $(cat "$CALLS.sonar.sh")"
+    FAILING=install-sonar-scanner.sh; run_analysis
+    expect_analysis; expect_outcome "Install the Sonar scanner" failure; expect_outcome job success
+    grep -qx SONAR_PREPARED=success "$CALLS.sonar.sh" || fail "$platform: received $(cat "$CALLS.sonar.sh")"
+    FAILING=sonar.sh; run_analysis
+    expect_outcome "Send the analysis" failure; expect_outcome job success
+  done
+}
+
+REQ_sonar_7_1_gives_the_token_to_one_step() {
+  setup_analysis android
+  run_analysis secrets.SONAR_TOKEN="$FAKE_TOKEN" secrets.SONAR_HOST_URL=https://sonar.example.com \
+    inputs.sonar-project-key=$KEY
+  expect_given check.sh; expect_given install-sonar-scanner.sh
+  expect_given sonar.sh SONAR_HOST_URL=https://sonar.example.com SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY \
+    SONAR_TOKEN="$FAKE_TOKEN"
+  setup_analysis ios
+  run_analysis secrets.SONAR_TOKEN="$FAKE_TOKEN" inputs.sonar-project-key=$KEY inputs.sonar-organization=jane-org
+  expect_given stored-coverage.sh GH_TOKEN=job-token; expect_given install-sonar-scanner.sh
+  expect_given sonar.sh SONAR_ORGANIZATION=jane-org SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY \
+    SONAR_TOKEN="$FAKE_TOKEN"
+}
+
+# No new artifact, and no cache of what the scanner keeps.
+REQ_sonar_7_2_keeps_no_report_of_sonar() {
+  local WORKFLOW="$SHARED"
+  expect_steps 'steps | map(.uses // "" | select(test("upload-artifact|cache")) | split("@")[0])' \
+    '["actions/cache","actions/upload-artifact"]'
+  expect_steps 'steps[-3:] | map(has("uses"))' '[false,false,false]'
+  WORKFLOW="$IOS"
+  expect_steps 'steps | map(.uses // "" | select(test("upload-artifact|cache")))' '[]'
+}
+
+REQ_sonar_7_4_declares_every_secret_optional() {
+  expect_yaml "$SHARED" '.["true"].workflow_call.secrets | map_values(.required)' '{"SONAR_TOKEN":false,"SONAR_HOST_URL":false}'
+  expect_yaml "$IOS" '.["true"].workflow_call.secrets | map_values(.required)' '{"SONAR_TOKEN":false}'
+  expect_yaml "$SHARED" '.["true"].workflow_call.inputs | map_values([.type, .required])' \
+    '{"artifact":["string",false],"sonar-project-key":["string",false],"sonar-address":["string",false]}'
+  expect_yaml "$IOS" '.["true"].workflow_call.inputs | map_values([.type, .required])' \
+    "$(jq -nc '{"artifact": ["string", false], "sonar-project-key": ["string", false],
+      "sonar-organization": ["string", false], "sonar-address": ["string", false]}')"
+}
+
+# GitHub refuses to start a workflow that gives a value that the shared one does not declare.
+REQ_sonar_7_4_declares_what_the_projects_give() { # needs Copier
+  local file shared count=0
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
+  while IFS= read -r file; do
+    shared="$(yaml "$file" -r '[.jobs[].uses | select(contains("/sdlc-harness/"))][0] | split("/")[-1] | split("@")[0]')"
+    shared="$REPO/.github/workflows/$shared"
+    expect_yaml "$file" "$(yaml "$shared" '.["true"].workflow_call | [(.inputs | keys), (.secrets | keys)]') as \$declared
+      | [(.jobs[].with // {} | keys) - \$declared[0], (.jobs[].secrets // {} | keys) - \$declared[1]]" '[[],[]]'
+    count=$((count + $(yaml "$file" '[.jobs[].secrets // {} | keys[]] | length')))
+  done < "$TMP_ROOT/generated"
+  [ "$count" -eq 3 ] || fail "the projects give $count secrets"
+}
+
+REQ_sonar_7_5_reads_the_contents_only() {
+  local filter='[.. | strings | select(test("github\\.token|github_token"; "i"))] | length'
+  expect_yaml "$SHARED" '[.permissions, (.jobs[] | .permissions | values)]' '[{"contents":"read"}]'
+  expect_yaml "$IOS" '[.permissions, (.jobs[] | .permissions | values)]' '[{"contents":"read"}]'
+  # The token of the job, to fetch the stored coverages.
+  expect_yaml "$SHARED" "$filter" 0
+  expect_yaml "$IOS" "$filter" 1
+  # GitHub knows this repository only, not the project of an artifact.
+  setup_analysis ios
+  run_analysis inputs.artifact=project; expect_given stored-coverage.sh
+}
+
+REQ_sonar_8_3_refuses_the_test_address_without_an_artifact() {
+  local platform refusal="Refuse the test address of Sonar"
+  for platform in android ios; do
+    setup_analysis "$platform"
+    expect_steps 'steps[0].name' "\"$refusal\""
+    run_analysis inputs.sonar-address=http://127.0.0.1:1 secrets.SONAR_TOKEN="$FAKE_TOKEN"
+    expect_calls; expect_outcome "$refusal" failure; expect_outcome job failure
+    grep -q '^::error::.*sonar-address.*artifact' "$W/log" || fail "no reason: $(cat "$W/log")"
+    run_analysis inputs.sonar-address=http://127.0.0.1:1 inputs.artifact=project
+    expect_outcome "$refusal" skipped; expect_outcome job success
+    run_analysis; expect_outcome "$refusal" skipped
+  done
+}
+
+REQ_sonar_8_3_forces_the_analysis_with_the_test_address() {
+  local given=(inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1 inputs.sonar-project-key=$KEY)
+  setup_analysis android
+  run_analysis "${PULL_REQUEST[@]}" "${given[@]}"; expect_analysis
+  expect_given sonar.sh SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY SONAR_TEST_ADDRESS=http://127.0.0.1:1 SONAR_TOKEN=none
+  setup_analysis ios
+  run_analysis github.ref=refs/heads/feat/new "${given[@]}"; expect_analysis
+  expect_given sonar.sh SONAR_ORGANIZATION=none SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY \
+    SONAR_TEST_ADDRESS=http://127.0.0.1:1 SONAR_TOKEN=none
+}
+
+# real_scripts: replaces the stand-ins of the harness by its own scripts, and the scanner by one that reaches nothing
+real_scripts() {
+  isolate_git
+  export GIT_ALLOW_PROTOCOL=file # nothing contacts GitHub, whatever the workflow gives
+  rm "$W/harness/ci/"*; cp "$REPO/ci/"*sonar* "$REPO/ci/stored-coverage.sh" "$W/harness/ci/"
+  cat > "$W/harness/ci/install-sonar-scanner.sh" <<'FAKE'
+#!/usr/bin/env bash
+mkdir -p "$1/bin"
+printf '#!/usr/bin/env bash\necho "$SONAR_HOST_URL" > "$CALLS.scanner"; echo "ERROR Connection refused"; exit 1\n' > "$1/bin/sonar-scanner"
+chmod +x "$1/bin/sonar-scanner"
+FAKE
+  cat > "$W/project/scripts/check.sh" <<'FAKE'
+#!/usr/bin/env bash
+mkdir -p app/build/reports/coverage/test/debug app/build/reports/detekt app/build/test-results/testDebugUnitTest app/build/sonar
+touch app/build/reports/coverage/test/debug/report.xml app/build/reports/detekt/detekt.xml
+echo /sdk/android.jar > app/build/sonar/libraries.txt
+FAKE
+  git_repo "$W/project"
+}
+
+REQ_sonar_8_3_fails_at_an_address_that_does_not_answer() {
+  local platform
+  for platform in android ios; do
+    setup_analysis "$platform"; real_scripts
+    run_analysis "${PULL_REQUEST[@]}" inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1 \
+      inputs.sonar-project-key=$KEY
+    [ "$(cat "$W/output")" = "scanner=started
+result=failed" ] || fail "$platform: $(cat "$W/output" "$W/log")"
+    [ "$(cat "$CALLS.scanner")" = http://127.0.0.1:1 ] || fail "$platform: the scanner was sent to $(cat "$CALLS.scanner")"
+    grep -q 'The analysis failed: .*Connection refused' "$GITHUB_STEP_SUMMARY" || fail "summary: $(cat "$GITHUB_STEP_SUMMARY")"
+    expect_outcome "Prepare the analysis" success; expect_outcome job success
+  done
+}
+
+REQ_sonar_7_4_passes_without_a_connection() {
+  local platform
+  for platform in android ios; do
+    setup_analysis "$platform"; real_scripts
+    # Without the token of the job, which would contact GitHub.
+    run_analysis github.token=
+    [ "$(cat "$W/output")" = result=skipped ] || fail "$platform: $(cat "$W/output" "$W/log")"
+    [ ! -e "$CALLS.scanner" ] || fail "$platform: the scanner was started"
+    expect_outcome job success
+  done
+}
+
+REQ_sonar_8_3_gives_the_result_to_the_caller() {
+  local WORKFLOW
+  for WORKFLOW in "$SHARED" "$IOS"; do
+    expect_yaml "$WORKFLOW" '.["true"].workflow_call.outputs | map_values(.value)' \
+      '{"sonar":"${{ jobs.check.outputs.sonar }}","sonar-scanner":"${{ jobs.check.outputs.sonar-scanner }}"}'
+    expect_yaml "$WORKFLOW" .jobs.check.outputs \
+      '{"sonar":"${{ steps.sonar.outputs.result }}","sonar-scanner":"${{ steps.sonar.outputs.scanner }}"}'
+    expect_steps 'steps | map(select(.id == "sonar") | .name)' '["Send the analysis"]'
   done
 }
 
@@ -412,11 +762,15 @@ REQ_android_template_9_1_installs_the_tools_of_the_tests() {
   export CALLS="$workspace/calls" RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path"
   export COPIER_VERSION=9.19.3
   fake_script "$workspace/ci/install-security-tools.sh" 0
+  fake_script "$workspace/ci/install-sonar-scanner.sh" 0
+  fake_script "$RUNNER_TEMP/sonar-scanner/bin/sonar-scanner" 0
   fake_script "$workspace/bin/pipx" 0
   PATH="$workspace/bin:$PATH" run_steps '.jobs.tests.steps[:-1] | map(select(.run))' "$workspace" || fail "a step failed"
   # The first one brings gitleaks, with the version and the checksum of the shared workflow.
   [ "$(LC_ALL=C sort "$CALLS")" = "install-security-tools.sh|$RUNNER_TEMP/security-tools
-pipx|install|copier==9.19.3" ] || fail "calls: $(cat "$CALLS")"
+install-sonar-scanner.sh|$RUNNER_TEMP/sonar-scanner
+pipx|install|copier==9.19.3
+sonar-scanner|--version" ] || fail "calls: $(cat "$CALLS")"
   [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "path: $(cat "$GITHUB_PATH")"
 }
 
@@ -443,14 +797,17 @@ REQ_android_template_9_1_gives_nothing_to_a_pull_request() {
   expect_steps 'steps | map(.run // "" | select(contains("${{")))' '[]'
 }
 
-REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request() {
-  local template="$REPO/project/android/.github/workflows/ci.yml"
+REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request() { # needs Copier
+  local file
   expect_yaml "$OWN" '.concurrency["cancel-in-progress"]' true
   # Each commit on main has its own group.
   expect_yaml "$OWN" .concurrency.group '"sdlc-harness-${{ github.event.pull_request.number || github.sha }}"'
   expect_yaml "$OWN" '[.jobs[] | select(has("concurrency"))]' '[]'
   # The workflow of a generated project, which also calls the shared workflow, has another group.
-  expect_yaml "$template" '.concurrency.group | startswith("sdlc-harness-")' false
+  generated_workflows > "$TMP_ROOT/generated" || fail "no generated project"
+  while IFS= read -r file; do
+    expect_yaml "$file" '.concurrency.group | startswith("sdlc-harness-")' false
+  done < "$TMP_ROOT/generated"
 }
 
 REQ_android_template_9_2_builds_the_eight_combinations() {
@@ -463,7 +820,7 @@ REQ_android_template_9_2_builds_the_eight_combinations() {
   expect_yaml "$OWN" '[.jobs.archive.steps[].run // "" | scan("generate[.]sh ([^ ]+)")[0]]' '["navigation-hilt-room"]'
 
   expect_yaml "$OWN" "$step | map(.env)" \
-    '[{"COMBINATION":"${{ matrix.combination }}","MIN_SDK":"${{ matrix.min_sdk }}"}]'
+    '[{"COMBINATION":"${{ matrix.combination }}","MIN_SDK":"${{ matrix.min_sdk }}","SONAR":"${{ matrix.sonar }}"}]'
   export CALLS="$workspace/calls"
   fake_script "$workspace/tests/android/combination.sh" 0
   COMBINATION=hilt MIN_SDK=26 run_steps "$step" "$workspace" || fail "the step failed"
@@ -482,8 +839,8 @@ REQ_android_template_9_2_prepares_the_tools_of_the_builds() {
 }
 
 REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request() {
-  expect_builds '[android[] | select(has("uses")) | [.uses, .with, .needs]]' \
-    '[["./.github/workflows/android-ci.yml",{"artifact":"generated-project"},["changes","dependencies","archive"]]]'
+  expect_builds '[android[] | select(has("uses")) | [.uses, .with.artifact, .needs]]' \
+    '[["./.github/workflows/android-ci.yml","generated-project",["changes","dependencies","archive"]]]'
   expect_builds "[android[] | .steps[]? | select(.uses // \"\" | startswith(\"actions/upload-artifact@\"))
     | .with | [.name, .path, .[\"if-no-files-found\"]]]" '[["generated-project","${{ runner.temp }}/project.tar","error"]]'
   expect_builds '[android[] | .steps[]?.run // "" | select(contains("defects.sh"))]' '["tests/android/defects.sh"]'
@@ -675,17 +1032,24 @@ REQ_android_template_9_2_a_cache_never_fails_a_job() {
 }
 
 # result_of <tests> <changes> <android> <the five jobs of Android>... [<ios> <the four jobs of iOS>...]: runs the job
-# "result" on these results. Without the last five, a pull request that changes nothing for iOS.
+# "result" on these results. Without the last five, a pull request that changes nothing for iOS. A shared workflow that
+# ran says what became of the analysis, $ANDROID_SONAR and $IOS_SONAR, "failed" by default, and whether the scanner was
+# started, $ANDROID_SCANNER and $IOS_SCANNER, "started" by default.
 result_of() {
   local needs
   [ "$#" -gt 8 ] || set -- "$@" false skipped skipped skipped skipped
-  needs="$(jq -nc '$ARGS.positional as $r | {tests: {result: $r[0], outputs: {}},
+  needs="$(jq -nc --arg android "${ANDROID_SONAR-failed}" --arg ios "${IOS_SONAR-failed}" \
+    --arg android_scanner "${ANDROID_SCANNER-started}" --arg ios_scanner "${IOS_SCANNER-started}" '$ARGS.positional as $r
+    # GitHub gives no output of a job that was skipped.
+    | def shared($result; $sonar; $scanner):
+        {$result, outputs: (if $result == "skipped" then {} else {$sonar, "sonar-scanner": $scanner} end)};
+    {tests: {result: $r[0], outputs: {}},
     changes: {result: $r[1], outputs: ({android: $r[2], ios: $r[8]} | with_entries(select(.value != "")))},
     dependencies: {result: $r[3], outputs: {}}, combinations: {result: $r[4], outputs: {}},
-    archive: {result: $r[5], outputs: {}}, "shared-workflow": {result: $r[6], outputs: {}},
+    archive: {result: $r[5], outputs: {}}, "shared-workflow": shared($r[6]; $android; $android_scanner),
     defects: {result: $r[7], outputs: {}}, "ios-combinations": {result: $r[9], outputs: {}},
     "ios-defects": {result: $r[10], outputs: {}}, "ios-archive": {result: $r[11], outputs: {}},
-    "ios-shared-workflow": {result: $r[12], outputs: {}}}' --args "$@")"
+    "ios-shared-workflow": shared($r[12]; $ios; $ios_scanner)}' --args "$@")"
   NEEDS="$needs" WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > "$TMP_ROOT/result" 2>&1
 }
 
@@ -909,8 +1273,8 @@ REQ_ios_template_9_1_downloads_nothing_when_the_versions_are_unknown() {
 }
 
 REQ_ios_template_9_2_runs_the_shared_workflow_of_the_pull_request() {
-  expect_builds '[ios[] | select(has("uses")) | [.uses, .with, .needs]]' \
-    '[["./.github/workflows/ios-quality.yml",{"artifact":"generated-ios-project"},["changes","ios-archive"]]]'
+  expect_builds '[ios[] | select(has("uses")) | [.uses, .with.artifact, .needs]]' \
+    '[["./.github/workflows/ios-quality.yml","generated-ios-project",["changes","ios-archive"]]]'
   # Two artifacts of one run cannot have the same name.
   expect_builds "[ios[] | .steps[]? | select(.uses // \"\" | startswith(\"actions/upload-artifact@\"))
     | .with | [.name, .path, .[\"if-no-files-found\"]]]" '[["generated-ios-project","${{ runner.temp }}/project.tar","error"]]'
@@ -943,11 +1307,13 @@ REQ_ios_template_9_4_builds_only_the_platform_that_changes() {
   isolate_git
   local file repository value; repository="$(new_project)"; git_repo "$repository"
   for file in project/ios/README.md.jinja "project/ios/a b/é.swift" ci/ios-security.sh .github/workflows/ios-quality.yml \
-    templates/ios-setup.sh templates/ios.settings.json tests/ios/defects.sh; do
+    templates/ios-setup.sh templates/ios.settings.json tests/ios/defects.sh \
+    ci/stored-coverage.sh; do
     expect_changed ios "$repository" "$file"
   done
   for file in ci/security-lib.sh ci/install-security-tools.sh ci/mobsfscan-accepted.txt .github/workflows/ci.yml \
-    templates/lib.sh templates/install-claude-md.sh tests/changed.sh; do
+    templates/lib.sh templates/install-claude-md.sh tests/changed.sh ci/sonar.sh ci/sonar-settings.jq \
+    ci/install-sonar-scanner.sh; do
     expect_changed both "$repository" "$file"
   done
   for file in templates/web-setup.sh templates/web.settings.json tests/changed.sh.bak tests/ios-setup.test.sh \
@@ -1006,6 +1372,99 @@ REQ_ios_template_9_4_gives_a_single_result_for_both_platforms() {
   if result_of $android_built "" $no $no $no $no; then fail "accepted without the answer for iOS"; fi
 }
 
+# Sonar in the CI of this repository.
+
+# fake_combination <workspace> <platform>: a script that writes the combination and $SONAR in $CALLS
+fake_combination() {
+  mkdir -p "$1/tests/$2"
+  printf '#!/usr/bin/env bash\necho "$1|${SONAR:-}" >> "$CALLS"\n' > "$1/tests/$2/combination.sh"
+  chmod +x "$1/tests/$2/combination.sh"
+}
+
+# In a project, a scanner that cannot be installed only gives a warning. The analysis then ends with "failed", which is
+# what the job "Result" waits for: it could not tell.
+REQ_sonar_7_3_installs_and_starts_the_real_scanner() {
+  local WORKFLOW="$OWN" workspace scanner step='.jobs.tests.steps | map(select(.name == "Install the Sonar scanner"))'
+  workspace="$(new_project)"
+  export CALLS="$workspace/calls" RUNNER_TEMP="$workspace/runner temp"
+  scanner="$RUNNER_TEMP/sonar-scanner/bin/sonar-scanner"
+  expect_yaml "$OWN" "$step | map(.[\"continue-on-error\"])" '[null]'
+  fake_script "$workspace/ci/install-sonar-scanner.sh" 0; fake_script "$scanner" 0
+  run_steps "$step" "$workspace" || fail "the step failed"
+  [ "$(cat "$CALLS")" = "install-sonar-scanner.sh|$RUNNER_TEMP/sonar-scanner
+sonar-scanner|--version" ] || fail "calls: $(cat "$CALLS")"
+  fake_script "$scanner" 1
+  if run_steps "$step" "$workspace"; then fail "accepted a scanner that does not start"; fi
+  fake_script "$workspace/ci/install-sonar-scanner.sh" 1; fake_script "$scanner" 0
+  if run_steps "$step" "$workspace"; then fail "accepted a scanner that was not installed"; fi
+}
+
+# The coverage needs libraries that a build without Sonar does not download.
+REQ_android_template_9_2_downloads_what_the_coverage_needs() {
+  local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
+  export CALLS="$workspace/calls"
+  fake_combination "$workspace" android
+  run_steps '.jobs.dependencies.steps | map(select(.name == "Download them with a build"))' "$workspace" || fail "the step failed"
+  [ "$(cat "$CALLS")" = "navigation-hilt-room|server" ] || fail "calls: $(cat "$CALLS")"
+}
+
+REQ_sonar_8_2_builds_projects_with_sonar() {
+  local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
+  expect_yaml "$OWN" '.jobs.combinations.strategy.matrix.include | map(select(.sonar) | [.combination, .sonar])' \
+    '[["navigation-room","server"]]'
+  # The step of Android gives $SONAR to the script: see REQ_android_template_9_2_builds_the_eight_combinations.
+  export CALLS="$workspace/calls"
+  fake_combination "$workspace" ios
+  run_steps '.jobs["ios-combinations"].steps | map(select(.run // "" | contains("combination.sh")))' "$workspace" ||
+    fail "the step failed"
+  [ "$(cat "$CALLS")" = "base|
+navigation|
+swiftdata|
+navigation-swiftdata|cloud" ] || fail "calls: $(cat "$CALLS")"
+}
+
+REQ_sonar_8_3_checks_a_sonar_that_does_not_answer() {
+  local ok=success no=skipped value android_built ios_built
+  expect_yaml "$OWN" '[.jobs[] | select(has("uses")) | .with | [.["sonar-address"], .["sonar-project-key"]]]' \
+    '[["http://127.0.0.1:1","example_my-app"],["http://127.0.0.1:1","example_my-app"]]'
+
+  android_built="$ok $ok true $ok $ok $ok $ok $ok"; ios_built="$ok $ok false $no $no $no $no $no true $ok $ok $ok $ok"
+  # "sent" is impossible. The two others tell that the analysis was not tried.
+  # shellcheck disable=SC2086
+  for value in "" skipped sent; do
+    if ANDROID_SONAR="$value" result_of $android_built; then fail "Android: accepted with \"$value\""; fi
+    grep -q "^shared-workflow: .*Sonar.*\"$value\"" "$TMP_ROOT/result" || fail "Android, \"$value\": $(cat "$TMP_ROOT/result")"
+    if IOS_SONAR="$value" result_of $ios_built; then fail "iOS: accepted with \"$value\""; fi
+    grep -q "^ios-shared-workflow: .*Sonar.*\"$value\"" "$TMP_ROOT/result" || fail "iOS, \"$value\": $(cat "$TMP_ROOT/result")"
+    # A platform that does not change has no analysis.
+    IOS_SONAR="$value" result_of $android_built || fail "refused for the analysis of iOS, which was skipped"
+    ANDROID_SONAR="$value" result_of $ios_built || fail "refused for the analysis of Android, which was skipped"
+  done
+  # "failed" without the scanner: the reports are missing, for example, which a project would not see either.
+  # shellcheck disable=SC2086
+  {
+    if ANDROID_SCANNER="" result_of $android_built; then fail "Android: accepted without the scanner"; fi
+    grep -q '^shared-workflow: .*scanner' "$TMP_ROOT/result" || fail "Android: $(cat "$TMP_ROOT/result")"
+    if IOS_SCANNER="" result_of $ios_built; then fail "iOS: accepted without the scanner"; fi
+    grep -q '^ios-shared-workflow: .*scanner' "$TMP_ROOT/result" || fail "iOS: $(cat "$TMP_ROOT/result")"
+    IOS_SCANNER="" result_of $android_built || fail "refused for the scanner of iOS, which was skipped"
+    ANDROID_SCANNER="" result_of $ios_built || fail "refused for the scanner of Android, which was skipped"
+  }
+}
+
+REQ_sonar_8_3_archives_projects_with_sonar() { # needs Copier
+  local platform job answer project
+  for platform in android ios; do
+    case "$platform" in android) job=archive answer=server ;; ios) job=ios-archive answer=cloud ;; esac
+    export RUNNER_TEMP="$TMP_ROOT/runner temp of sonar $platform"; mkdir -p "$RUNNER_TEMP"
+    WORKFLOW="$OWN" run_steps ".jobs[\"$job\"].steps | map(select(.name == \"Generate the project\"))" "$REPO" ||
+      fail "$platform: the archive could not be made"
+    project="$RUNNER_TEMP/project"
+    grep -qxF "sonar: $answer" "$project/.copier-answers.yml" || fail "$platform: no Sonar in the answers"
+    git -C "$project" cat-file -e HEAD:sonar-project.properties || fail "$platform: Sonar is not chosen"
+  done
+}
+
 run_case REQ_android_template_5_2_runs_the_full_check_on_linux
 run_case REQ_android_template_5_2_prepares_the_tools_of_the_check
 run_case REQ_android_template_5_2_waits_for_a_repository_that_refuses
@@ -1021,7 +1480,6 @@ run_case REQ_android_template_5_9_pins_every_action
 run_case REQ_android_template_5_10_needs_no_secret_and_reads_only
 run_case REQ_android_template_5_10_runs_no_text_of_the_caller
 run_case REQ_android_template_5_11_leaves_the_concurrency_to_the_caller
-run_case REQ_android_template_5_12_uses_linux_runners_only
 run_case REQ_android_template_5_13_puts_the_mirror_in_place_before_gradle
 run_case REQ_android_template_5_13_asks_the_mirror_for_robolectric_only
 run_case REQ_ios_template_5_2_runs_the_lint_on_linux
@@ -1035,14 +1493,27 @@ run_case REQ_ios_template_5_10_pins_the_actions_of_the_android_workflow
 run_case REQ_ios_template_5_11_needs_no_secret_and_reads_only
 run_case REQ_ios_template_5_11_runs_no_text_of_the_caller
 run_case REQ_ios_template_5_12_leaves_the_concurrency_to_the_caller
-run_case REQ_ios_template_5_13_uses_linux_runners_only
 run_case REQ_ios_template_5_14_says_what_was_not_checked
+run_case REQ_sonar_2_1_analyses_main_after_the_checks
+run_case REQ_sonar_2_2_analyses_the_pull_requests_of_ios
+run_case REQ_sonar_2_3_analyses_no_pull_request_of_android
+run_case REQ_sonar_2_4_analyses_nothing_after_a_failed_check
+run_case REQ_sonar_1_3_does_nothing_without_sonar
+run_case REQ_sonar_3_2_cannot_fail_the_job
+run_case REQ_sonar_7_1_gives_the_token_to_one_step
+run_case REQ_sonar_7_2_keeps_no_report_of_sonar
+run_case REQ_sonar_7_4_declares_every_secret_optional
+run_case REQ_sonar_7_5_reads_the_contents_only
+run_case REQ_sonar_8_3_refuses_the_test_address_without_an_artifact
+run_case REQ_sonar_8_3_forces_the_analysis_with_the_test_address
+run_case REQ_sonar_8_3_fails_at_an_address_that_does_not_answer
+run_case REQ_sonar_7_4_passes_without_a_connection
+run_case REQ_sonar_8_3_gives_the_result_to_the_caller
 run_case REQ_ios_template_1_10_gives_the_history_to_the_tests
 run_case REQ_android_template_9_1_runs_the_tests_on_pull_requests
 run_case REQ_android_template_9_1_installs_the_tools_of_the_tests
 run_case REQ_android_template_9_1_a_missing_tool_fails_the_tests_in_ci
 run_case REQ_android_template_9_1_gives_nothing_to_a_pull_request
-run_case REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request
 run_case REQ_android_template_9_2_builds_the_eight_combinations
 run_case REQ_android_template_9_2_prepares_the_tools_of_the_builds
 run_case REQ_android_template_9_2_downloads_the_dependencies_once
@@ -1069,7 +1540,16 @@ run_case REQ_ios_template_9_3_plants_the_defects
 run_case REQ_ios_template_9_4_builds_only_the_platform_that_changes
 run_case REQ_ios_template_9_4_builds_when_the_changes_are_unknown
 run_case REQ_ios_template_9_4_gives_a_single_result_for_both_platforms
+run_case REQ_sonar_7_3_installs_and_starts_the_real_scanner
+run_case REQ_android_template_9_2_downloads_what_the_coverage_needs
+run_case REQ_sonar_8_2_builds_projects_with_sonar
+run_case REQ_sonar_8_3_checks_a_sonar_that_does_not_answer
 need_copier
+run_case REQ_android_template_5_12_uses_linux_runners_only
+run_case REQ_ios_template_5_13_uses_linux_runners_only
+run_case REQ_sonar_7_4_declares_what_the_projects_give
+run_case REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request
 run_case REQ_android_template_9_3_archives_a_project_with_the_three_features
 run_case REQ_ios_template_9_2_archives_a_project_with_the_two_features
+run_case REQ_sonar_8_3_archives_projects_with_sonar
 finish

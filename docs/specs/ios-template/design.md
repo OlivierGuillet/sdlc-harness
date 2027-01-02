@@ -159,7 +159,9 @@ and before each push, and GitHub checks on Linux what needs no Xcode.
 - No delivery: no signing, archive, TestFlight or App Store. This is
   `docs/specs/ios-release/`, with `asc` called from `scripts/release.sh`.
 - No Xcode Cloud. It can be added later without undoing anything.
-- No SonarQube (step 4) and no MobSF on the IPA (step 4).
+- No Sonar and no MobSF on the IPA (step 4). `docs/specs/sonar/design.md` has since
+  added Sonar, whose token is optional: without it, the shared workflow needs no secret,
+  as REQ-ios-template-5.11 says.
 - No user interface test and no snapshot test.
 - No other Apple platform than iOS and iPadOS.
 

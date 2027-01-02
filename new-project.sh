@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Creates an Android or iOS project from the template, adds the harness to it, commits it, then creates its
-# private GitHub repository and pushes it. "--help" lists the options. It runs with bash 3.2.
+# private GitHub repository, connects it to Sonar when this is asked for, and pushes it. "--help" lists the options.
+# It runs with bash 3.2.
 #
 # It checks everything before it creates anything, and asks nothing: what would ask a question fails.
 # The answers are checked by Copier, with the rules of copier.yml.
@@ -26,6 +27,9 @@ Usage: ./new-project.sh --platform <android|ios> --name <name> --id <identifier>
   --min-ios <version>     for iOS: minimum iOS version, instead of the default one of the template
   --repo <name>           name of the GitHub repository, "name" or "owner/name". By default, the name
                           of the directory
+  --sonar                 sends the analyses of the project to Sonar: your SonarQube server for Android,
+                          SonarQube Cloud for iOS. "connect-sonar.sh --help" says what to prepare once.
+                          Not with --local: the CI of the GitHub repository sends the analyses
   --local                 creates no GitHub repository
   --help                  prints this text
 
@@ -63,7 +67,7 @@ is_repository_name() ( # is_repository_name <name>: accepts "name" and "owner/na
   case "$1" in '' | -* | /* | */ | */*/* | . | .. | */. | */.. | *[!A-Za-z0-9._/-]*) exit 1 ;; esac
 )
 
-platform=""; name=""; id=""; features=""; min_sdk=""; min_ios=""; repository=""; is_local=""; directory=""
+platform=""; name=""; id=""; features=""; min_sdk=""; min_ios=""; repository=""; is_local=""; with_sonar=""; directory=""
 template="https://github.com/OlivierGuillet/sdlc-harness.git"; template_ref=""
 
 while [ "$#" -gt 0 ]; do
@@ -84,6 +88,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --local) is_local=1 ;;
+    --sonar) with_sonar=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) wrong_usage "unknown option: $1" ;;
     '') wrong_usage "the directory is empty text" ;;
@@ -100,23 +105,25 @@ case "$platform" in # what depends on it
     [ -z "$min_ios" ] || wrong_usage "--min-ios is an option of ios, not of android"
     FEATURES="$ANDROID_FEATURES" OTHER_PLATFORM=ios OTHER_FEATURES="$IOS_FEATURES"
     ID_QUESTION=application_id MIN_OPTION=--min-sdk MIN_QUESTION=min_sdk min_version="$min_sdk"
-    EDITOR_NAME="Android Studio"
+    EDITOR_NAME="Android Studio" SONAR=server
     ;;
   ios)
     [ -z "$min_sdk" ] || wrong_usage "--min-sdk is an option of android, not of ios"
     FEATURES="$IOS_FEATURES" OTHER_PLATFORM=android OTHER_FEATURES="$ANDROID_FEATURES"
     ID_QUESTION=bundle_id MIN_OPTION=--min-ios MIN_QUESTION=min_ios min_version="$min_ios"
-    EDITOR_NAME="Xcode"
+    EDITOR_NAME="Xcode" SONAR=cloud
     ;;
   '') wrong_usage "--platform is missing: give android or ios" ;;
   *) wrong_usage "unknown platform: $platform. Give android or ios" ;;
 esac
-SETUP="$HERE/templates/$platform-setup.sh"
+SETUP="$HERE/templates/$platform-setup.sh"; CONNECT="$HERE/connect-sonar.sh"
 [ -z "$features" ] || check_features "$features"
 
 [ -n "$name" ] || wrong_usage "--name is missing"
 [ -n "$id" ] || wrong_usage "--id is missing"
 [ -n "$directory" ] || wrong_usage "the directory of the project is missing"
+[ -z "$with_sonar" ] || [ -z "$is_local" ] ||
+  wrong_usage "--sonar cannot be used with --local: the CI of the GitHub repository sends the analyses"
 
 # 1. Checks, which create nothing
 
@@ -165,6 +172,7 @@ if [ -z "$is_local" ]; then
     fail 'gh is not signed in to GitHub, or cannot reach it. "gh auth status" says why; sign in with: gh auth login. To create no GitHub repository, add --local'
   # The push builds the project.
   "$HERE/project/$platform/scripts/check.sh" env >/dev/null || exit 1
+  [ -z "$with_sonar" ] || "$CONNECT" --check "$platform" || exit 1
 fi
 
 # The project is first generated elsewhere: Copier checks the answers, and nothing is left when it fails.
@@ -182,6 +190,8 @@ for feature in ${FEATURES//,/ }; do
   answers+=(--data "$feature=$included")
 done
 [ -z "$min_version" ] || answers+=(--data "$MIN_QUESTION=$min_version")
+# Only then: a version of the template from before Sonar has no such question. "none" is the default answer.
+[ -z "$with_sonar" ] || answers+=(--data "sonar=$SONAR")
 [ -z "$template_ref" ] || answers+=(--vcs-ref "$template_ref")
 
 echo "Reading the template: $template"
@@ -191,6 +201,10 @@ copier copy --defaults --quiet "${answers[@]}" "$template" "$work/project" >"$wo
 awk '/^Traceback / { trace = 1; next } trace && /^ / { next } { trace = 0; print }' "$work/output" >&2
 [ "$status" = 0 ] ||
   fail "Copier could not generate the project, for the reason above. Nothing was created. The answers come from --name, --id and $MIN_OPTION"
+version="$(sed -n 's/^_commit: *//p' "$work/project/.copier-answers.yml")"
+# Copier ignores the answer to a question that the template does not have.
+[ -z "$with_sonar" ] || [ -f "$work/project/sonar-project.properties" ] ||
+  fail "the version $version of the template has no Sonar. Nothing was created. Use a later version, or run this again without --sonar"
 
 # 2. The local project
 
@@ -201,9 +215,10 @@ cp -R "$work/project/." "$directory/" ||
 
 # stop <step> <message>: keeps the project, and prints the commands of this step and of the next ones
 stop() {
-  local step="$1" path setup
+  local step="$1" path setup connect
   # In a UTF-8 locale, bash 3.2 cuts the characters that are not ASCII.
   path="$(LC_ALL=C; printf '%q' "$directory")"; setup="$(LC_ALL=C; printf '%q' "$SETUP")"
+  connect="$(LC_ALL=C; printf '%q' "$CONNECT")"
   {
     printf 'error: %s\nThe project is kept in %s. When the cause is fixed, run:\n\n' "$2" "$directory"
     [ "$step" -gt 1 ] || echo "  git -C $path init -b main"
@@ -212,6 +227,7 @@ stop() {
     [ "$step" -gt 3 ] || echo "  git -C $path commit -m \"$COMMIT_MESSAGE\""
     if [ -z "$is_local" ]; then
       [ "$step" -gt 4 ] || echo "  gh repo create $repository --private --source $path --remote origin"
+      [ "$step" -gt 5 ] || [ -z "$with_sonar" ] || echo "  $connect $path"
       echo "  git -C $path -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin main"
     fi
   } >&2
@@ -225,7 +241,7 @@ git -C "$directory" init -q -b main || stop 1 "the git repository could not be c
 # The files that the user ignores in every project, often *.jar, must not be missing here.
 git -C "$directory" -c core.excludesFile=/dev/null add -A &&
   git -C "$directory" commit -q -m "$COMMIT_MESSAGE" || stop 3 "the project could not be committed."
-echo "Created: $directory, from the version $(sed -n 's/^_commit: *//p' "$directory/.copier-answers.yml") of the template"
+echo "Created: $directory, from the version $version of the template"
 
 # 3. The GitHub repository
 
@@ -233,11 +249,14 @@ if [ -z "$is_local" ]; then
   # gh writes the address of the remote, for the protocol that the user chose.
   gh repo create "$repository" --private --source "$directory" --remote origin ||
     stop 4 "the GitHub repository $repository could not be created. If the name is taken, change it in the command below."
+  # Before the push, so that the first run of the CI finds the connection.
+  [ -z "$with_sonar" ] || "$CONNECT" "$directory" ||
+    stop 5 "the project could not be connected to Sonar, for the reason above. Its GitHub repository exists."
   echo "Pushing main. The pre-push hook first builds the project and runs its tests, which takes several minutes."
   echo "If it fails, the project and its repository are kept, and the command to run next is printed."
   # With the account of gh, as "gh repo create --push" does: git may not know it. An SSH remote ignores this.
   git -C "$directory" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin main ||
-    stop 5 "main could not be pushed.
+    stop 6 "main could not be pushed.
 - If the check of the project failed, fix the project and commit first.
 - If git could not sign in to GitHub over HTTPS, run \"gh auth setup-git\", which your next pushes need too.
 - If GitHub refused the workflow for lack of the \"workflow\" scope, run \"gh auth refresh -s workflow\".

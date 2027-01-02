@@ -1,0 +1,17 @@
+# Settings of Sonar for this project. They are yours: "copier update" never changes this file.
+#
+# What belongs here: the directories of the code and those of the tests, separated by commas (add those of
+# a new module), and what Sonar should leave out, for example:
+#
+#   sonar.exclusions=app/src/main/kotlin/**/legacy/**
+#   sonar.coverage.exclusions=app/src/main/kotlin/**/ui/theme/**
+#
+# The CI sets the key of the project and the paths of the reports. It ignores sonar.modules, and what says
+# where the analysis goes, how the scanner connects or whether it waits for the quality gate. ${...} stays as
+# it is. The full list is in the README of sdlc-harness, under "Settings of a project".
+#
+# This file turns Sonar on. To turn it off, do not delete it: run "copier update --defaults --data sonar=none".
+
+sonar.sources=app/src/main
+sonar.tests=app/src/test
+sonar.sourceEncoding=UTF-8

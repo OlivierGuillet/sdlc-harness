@@ -5,6 +5,10 @@
 # CHECK_TEST_TIMEOUT is the time limit of the tests in seconds, 300 by default. CHECK_PUSHED_COMMITS holds the
 # commits that a push sends, separated by spaces: the pre-push hook gives them, and "fast" then refuses a
 # checkout that is not exactly these commits.
+#
+# When the project has sonar-project.properties, the tests of "fast" and "full" also measure the coverage.
+# .build/coverage.json then holds the lines of each Swift file, covered or not, and the tests. A measure that fails
+# gives a warning and changes no result.
 set -uo pipefail
 unset CDPATH # it makes cd print the directory
 
@@ -19,7 +23,10 @@ OUTPUT="$ROOT/.build/check-output.log" # what the last tool of Xcode printed
 
 INSTALL_XCODE='install Xcode 27.2 or later, then select it with "sudo xcode-select --switch /Applications/Xcode.app"'
 
+COVERAGE=.build/coverage.json # from ROOT, for scripts/store-coverage.sh
+
 FILES=() # the Swift files that the tools receive
+BLOBS="" # the git blob of each of FILES as it was before the build, one per line, when the coverage is measured
 
 XCODE=""     # version of the selected Xcode
 PROJECT=""   # the .xcodeproj, whose name is also the one of the scheme
@@ -27,7 +34,7 @@ IOS=""       # version of the newest iOS that is installed for the simulators
 LOCK=""      # the lock file. It holds a word while tests run, so a word that is still there tells that they were cut short.
 SIMULATOR="" # identifier of the simulator, known only while this script holds the lock
 CHILD=""     # process that the script waits for, set while it runs. It leads a process group with the same ID.
-TIMER=""     # the same for the time limit of the tests
+TIMER=""     # the same for the time limit of CHILD
 
 usage() {
   cat >&2 <<'USAGE'
@@ -292,6 +299,28 @@ finish() { # waits for CHILD and returns its status
 
 run() { start "$@"; finish; }
 
+# finish_within <seconds>: same as finish, but stops CHILD at the limit, and then returns 124 as timeout does
+finish_within() {
+  local status=0 limit="$1"
+  set -m
+  # The timer stops CHILD by itself, at the limit or as soon as this script was killed: tests that go on would disturb
+  # the next check. It then ends with status 0, and ignores the signal below, because it may still be stopping them.
+  (
+    SECONDS=0
+    while [ "$SECONDS" -le "$limit" ] && kill -0 "$$"; do sleep 1; done
+    trap '' TERM
+    stop_group "$CHILD"
+    exit 0
+  ) < /dev/null > /dev/null 2>&1 9>&- &
+  TIMER=$!
+  set +m
+  finish || status=$?
+  kill -TERM -- "-$TIMER" 2> /dev/null
+  ! wait "$TIMER" 2> /dev/null || status=124
+  TIMER=""
+  return "$status"
+}
+
 stop_group() { # stop_group <process group>: SIGTERM, then SIGKILL after 2 seconds
   local i=0
   kill -TERM -- "-$1" 2> /dev/null || return 0
@@ -429,38 +458,138 @@ uninstall_applications() {
   done
 }
 
-run_tests() { # run_tests <option> ...: only the tests have a time limit, because only they were seen to block
+run_tests() { # run_tests <option> ...: they have a time limit, because they were seen to block
   local status=0 limit="${CHECK_TEST_TIMEOUT:-300}"
   rm -rf .build/tests.xcresult || return
   echo testing >&9
   xcode test-without-building "$@" -parallel-testing-enabled NO -resultBundlePath .build/tests.xcresult
-  set -m
-  # The timer stops the tests by itself, at the limit or as soon as this script was killed: its tests would disturb
-  # the next check. It then ends with status 0, and ignores the signal below, because it may still be stopping them.
-  (
-    SECONDS=0
-    while [ "$SECONDS" -le "$limit" ] && kill -0 "$$"; do sleep 1; done
-    trap '' TERM
-    stop_group "$CHILD"
-    exit 0
-  ) < /dev/null > /dev/null 2>&1 9>&- &
-  TIMER=$!
-  set +m
-  finish || status=$?
-  kill -TERM -- "-$TIMER" 2> /dev/null
-  if wait "$TIMER" 2> /dev/null; then
-    TIMER=""
+  finish_within "$limit" || status=$?
+  if [ "$status" -eq 124 ]; then
     error "the tests were stopped because they did not end within $limit seconds. CHECK_TEST_TIMEOUT changes this limit. The simulator is shut down, and the next check starts it again."
     start_shutdown
     finish_shutdown
     return 1
   fi
-  TIMER=""
   : > "$LOCK"
   [ "$status" -ne 0 ] || return 0
   error "the tests failed:"
   show_failed_tests
   return 1
+}
+
+is_sonar_chosen() { [ -f "$ROOT/sonar-project.properties" ]; }
+
+# identities: for each path on its input, ended by NUL, prints "<device>:<inode> <path>". The stat of GNU can come
+# first on the PATH of a Mac too.
+identities() {
+  if stat -c %i . > /dev/null 2>&1; then xargs -0 stat -c '%d:%i %n'; else xargs -0 stat -f '%d:%i %N'; fi
+}
+
+# declarations: prints the lines of FILES that can declare a type or a function, as "<path>\001<line>", without what is
+# in their comments and strings, which can hold the same words. Of Swift, it does not know the regular expressions
+# between slashes: a quote or the start of a comment in one of them hides the rest of the line, or what follows.
+declarations() {
+  on_files env LC_ALL=C awk '
+    FNR == 1 { comments = 0; closing = "" } # how many comments are open, and the end of the string that is open
+    {
+      rest = $0; code = ""
+      gsub(/\\./, "", rest) # such as a quote inside a string
+      while (rest != "") {
+        if (comments) {
+          if (!match(rest, /\/\*|\*\//)) break
+          comments += substr(rest, RSTART, 2) == "/*" ? 1 : -1
+          rest = substr(rest, RSTART + 2)
+        } else if (closing != "") {
+          if (!(start = index(rest, closing))) break
+          rest = substr(rest, start + length(closing)); closing = ""
+        } else if (match(rest, /`[^`]*`|\/\/|\/\*|#*"""[[:space:]]*$|#*"/)) {
+          token = substr(rest, RSTART, RLENGTH)
+          code = code substr(rest, 1, RSTART - 1) (token ~ /^`/ ? token : " ")
+          rest = substr(rest, RSTART + RLENGTH)
+          if (token == "//") break
+          if (token == "/*") comments = 1
+          else if (token !~ /^`/) {
+            sub(/[[:space:]]+$/, "", token)
+            hashes = token; gsub(/"/, "", hashes)
+            closing = substr(token, length(hashes) + 1) hashes
+          }
+        } else { code = code rest; break }
+      }
+      if (closing !~ /^"""/) closing = "" # the other strings end with their line
+      if (code ~ /(struct|class|actor|enum|extension|func)[[:space:]]/) print FILENAME "\001" code
+    }'
+}
+
+# write_coverage: writes COVERAGE from the result of the tests
+write_coverage() (
+  if [ -z "$BLOBS" ]; then echo "git cannot give the blobs of the Swift files" >&2; exit 1; fi
+  work="$(mktemp -d .build/coverage.XXXXXX)" || exit
+  trap 'rm -rf "$work"' EXIT
+  xcrun xccov view --archive --json .build/tests.xcresult > "$work/lines.json" &&
+    xcrun xcresulttool get test-results tests --path .build/tests.xcresult > "$work/tests.json" &&
+    jq -j 'keys[] + "\u0000"' "$work/lines.json" > "$work/measured" || exit
+  printf '%s\0' "${FILES[@]}" > "$work/files"
+  printf '%s\n' "$BLOBS" > "$work/blobs"
+  # Xcode and git do not write the path of a file in the same way: the accents, /private and the letter case can
+  # differ. So the file itself is compared. Xcode can also name files that are gone, which stat reports.
+  cat "$work/files" "$work/measured" | identities > "$work/identities" 2> /dev/null
+  declarations > "$work/declarations" || exit
+
+  # Xcode gives the suites and the function of a test, such as "Outer/Inner/works(_:)", but not its file. It is the
+  # only one that declares this function in these types. When several do, none is chosen.
+  jq -nc --rawfile files "$work/files" --rawfile blobs "$work/blobs" --rawfile identities "$work/identities" \
+    --rawfile declarations "$work/declarations" --slurpfile lines "$work/lines.json" --slurpfile tests "$work/tests.json" '
+    def names($separators): [scan("(?:`[^`]*`|[^`" + $separators + "])+") | gsub("`"; "")]; # `a.b` is one name
+    def declared($kinds): scan("\\b(?:" + $kinds + ")\\s+((?:`[^`]*`|[^\\s`(<:{])+)")[0];
+    def shown: ltrimstr("./"); # list_files adds it
+
+    ($files | split("\u0000")[:-1]) as $paths
+    | ($blobs | split("\n")[:-1]) as $blobs
+    | if ($paths | length) != ($blobs | length) then error("git does not give a blob for each Swift file") else . end
+    | ([$paths, $blobs] | transpose | map({key: .[0], value: .[1]}) | from_entries) as $blob
+    | ([$identities | split("\n")[] | capture("^(?<value>[^ ]+) (?<key>.+)$")] | from_entries) as $identity
+    | ([$paths[] | {key: ($identity[.] // empty), value: .}] | from_entries) as $path
+
+    | ([$lines[0] | to_entries[] | $path[$identity[.key] // ""] as $file | select($file) | {
+        key: $file,
+        value: [.value[] | select(.isExecutable) | "\(.line):\(if .executionCount > 0 then 1 else 0 end)"] | join(",")
+      }] | from_entries) as $covered
+    | if $covered == {} then error("Xcode measured none of the Swift files of the project") else . end
+
+    # The types around a function are those of the lines above that are less indented: the lint checks the layout.
+    | [foreach ($declarations | split("\n")[] | select(. != "") | split("\u0001")) as [$file, $line] ([];
+        ($line | match("^\\s*").length) as $indent
+        | map(select(.file == $file and .indent < $indent))
+          + [$line | declared("struct|class(?!\\s+func\\b)|actor|enum|extension") | {$file, $indent, names: names(".")}];
+        {$file, test: ([.[].names[], ($line | declared("func") | gsub("`"; ""))] | join("/"))})] as $functions
+    | (reduce $functions[] as $function ({}; .[$function.test][$function.file] = true)) as $declared
+
+    | [$tests[0].testNodes[] | .. | objects | select(.nodeType? == "Test Case")
+        | ($declared[(.nodeIdentifier // "") | names("/(")[:-1] | join("/")] // {} | keys) as $found
+        | {file: (if ($found | length) == 1 then $found[0] else null end), name, result,
+           ms: ((.durationInSeconds // 0) * 1000 | round)}] as $cases
+    | {
+        version: 1,
+        # Xcode does not name a file without code that runs, such as a protocol: it has nothing to cover.
+        files: ([$paths[] | {key: shown, value: {blob: $blob[.], lines: ($covered[.] // "")}}] | from_entries),
+        tests: [$cases[] | select(.file) | {file: (.file | shown), blob: $blob[.file], name, result, ms}],
+        unplaced: ([$cases[] | select(.file == null)] | length)
+      }' > "$work/coverage.json" && mv -f "$work/coverage.json" "$COVERAGE"
+)
+
+measure_coverage() { # Sonar only informs: a failure changes no result
+  local status=0 reason limit="${CHECK_TEST_TIMEOUT:-300}"
+  [ "$limit" -le 60 ] || limit=60 # it takes a second, and the hook that waits for this script has a limit too
+  start write_coverage > "$OUTPUT" 2>&1
+  finish_within "$limit" || status=$?
+  [ "$status" -ne 0 ] || return 0
+  rm -rf .build/coverage.* # what was stopped cleans nothing
+  if [ "$status" -eq 124 ]; then
+    reason="Xcode did not give it within $limit seconds"
+  else # the first line with an error, because a warning can come before it, or else the last line
+    reason="$(LC_ALL=C awk 'tolower($0) ~ /error/ { last = $0; exit } NF { last = $0 } END { print substr(last, 1, 300) }' "$OUTPUT")"
+  fi
+  error "the coverage was not measured, so Sonar will not receive it: $reason. To try again, run \"scripts/check.sh fast\"."
 }
 
 build_and_test() {
@@ -472,6 +601,12 @@ build_and_test() {
     finish_shutdown
   fi
   options=(-destination "platform=iOS Simulator,id=$SIMULATOR" -derivedDataPath .build/DerivedData)
+  rm -rf .build/coverage.* # the one of an earlier run, and what an interrupted measure left
+  if is_sonar_chosen; then
+    options+=(-enableCodeCoverage YES)
+    # Before the build, because a file can change during the tests.
+    [ "${#FILES[@]}" -eq 0 ] || BLOBS="$(exec 9>&-; on_files git hash-object -- 2> /dev/null)"
+  fi
   build "the build" build-for-testing "${options[@]}" || return
   if ! run xcrun simctl bootstatus "$SIMULATOR" -b > "$OUTPUT" 2>&1; then
     error "the simulator \"$SIMULATOR_NAME\" cannot be started. If this happens again, delete it with 'xcrun simctl delete \"$SIMULATOR_NAME\"': the next check creates a new one."
@@ -479,7 +614,8 @@ build_and_test() {
     return 1
   fi
   uninstall_applications
-  run_tests "${options[@]}"
+  run_tests "${options[@]}" || return
+  ! is_sonar_chosen || measure_coverage # this script still holds the lock: another run would replace the result
 }
 
 fast() {

@@ -1,12 +1,13 @@
 # Questions and settings of the project template. The files are in project/<platform>/;
 # only those that end in .jinja are rendered, the others are copied as they are.
 
-_min_copier_version: "9.10.0"
+# The first version whose updates leave the files of _skip_if_exists alone.
+_min_copier_version: "9.12.0"
 _subdirectory: "project/{{ platform }}"
 
 # "copier update" leaves these files to the project, in their path once generated. The other ones are
 # tooling: the update merges their changes. A new template file goes here, or in the list of tooling
-# files of tests/template-update.test.sh.
+# files of tests/template-update.test.sh. _skip_if_exists is for a file that an answer adds later.
 _exclude:
   - "{% if _copier_operation == 'update' %}/App/{% endif %}"
   - "{% if _copier_operation == 'update' %}/AppTests/{% endif %}"
@@ -25,6 +26,10 @@ _exclude:
   - "{% if _copier_operation == 'update' %}/.mobsf{% endif %}"
   - "{% if _copier_operation == 'update' %}/.semgrep-exceptions{% endif %}"
   - "{% if _copier_operation == 'update' %}/osv-scanner.toml{% endif %}"
+
+# An update creates this file when the project chooses Sonar, and never changes it afterwards.
+_skip_if_exists:
+  - /sonar-project.properties
 
 platform:
   type: str
@@ -116,6 +121,17 @@ swiftdata:
   help: Include SwiftData, with a sample store?
   when: "{{ platform == 'ios' }}"
   default: false
+
+# The server analyses Kotlin but not Swift. Any answer but "none" adds sonar-project.properties, which tells the
+# scripts and the CI that Sonar is chosen.
+sonar:
+  type: str
+  help: >-
+    {% if platform == 'ios' %}Where to send the Sonar analysis, SonarQube Cloud or nowhere{% else %}Where to send the Sonar analysis, your SonarQube server or nowhere{% endif %}
+  choices: |
+    - {{ 'cloud' if platform == 'ios' else 'server' }}
+    - none
+  default: none
 
 # Computed, never asked. Empty for iOS.
 package_path:

@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Stores the coverage of the tests in the remote repository, from which the CI sends it to Sonar.
+# It runs with bash 3.2, the version of macOS.
+#
+#   scripts/store-coverage.sh           runs "scripts/check.sh fast", then stores its coverage in origin
+#   scripts/store-coverage.sh <remote>  stores the coverage of the last check in this remote, a name or an address
+#
+# The pre-push hook runs the second form after its check. The coverage is a commit of its own, outside the branches
+# and the tags: refs/harness/coverage/<UTC date and time>-<tree of the files>. Those of more than 90 days are deleted.
+# The status is 0 when the coverage is stored, and 1 otherwise, after a line that says why.
+#
+# STORE_COVERAGE_TIMEOUT is the time limit of the storage in seconds, 30 by default.
+set -uo pipefail
+unset CDPATH # it makes cd print the directory
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || exit 1
+
+COVERAGE=.build/coverage.json # from ROOT, written by scripts/check.sh
+REFERENCES=refs/harness/coverage
+
+WORK=""  # temporary directory
+CHILD="" # process that stores the coverage, set while it runs. It leads a process group with the same ID.
+
+say() { printf 'store-coverage.sh: %s\n' "$*" >&2; }
+fail() { say "$*"; exit 1; }
+
+clean_up() {
+  [ -z "$CHILD" ] || stop_group "$CHILD"
+  [ -z "$WORK" ] || rm -rf "${WORK:?}"
+}
+
+stop_group() { # stop_group <process group>: SIGTERM, then SIGKILL after 2 seconds
+  local i=0
+  kill -TERM -- "-$1" 2> /dev/null || return 0
+  while [ "$i" -lt 20 ] && kill -0 -- "-$1" 2> /dev/null; do sleep 0.1; i=$((i + 1)); done
+  kill -KILL -- "-$1" 2> /dev/null || true
+}
+
+# never_ask: git and ssh fail instead of asking a question. The ssh of the user is kept, with its options.
+never_ask() {
+  local ssh; ssh="${GIT_SSH_COMMAND:-$(git config core.sshCommand)}"
+  [ -n "$ssh" ] || ssh="${GIT_SSH:+\"\$GIT_SSH\"}" # git gives this text to a shell
+  export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="" GIT_SSH_COMMAND="${ssh:-ssh} -o BatchMode=yes"
+}
+
+# tree_of_files: prints the tree of the files on the disk, which are those that were measured: HEAD may not have them
+# yet. The index is a copy and the objects are temporary, so that the repository of the user does not get these files.
+tree_of_files() (
+  objects="$(git rev-parse --git-path objects)" && index="$(git rev-parse --git-path index)" &&
+    mkdir -p "$WORK/objects/info" && (cd "$objects" && pwd -P) > "$WORK/objects/info/alternates" || exit
+  # With its date, by which git knows that a file may have changed since.
+  [ ! -f "$index" ] || cp -p "$index" "$WORK/index" || exit
+  export GIT_INDEX_FILE="$WORK/index" GIT_OBJECT_DIRECTORY="$WORK/objects"
+  git -c core.splitIndex=false -c core.fsmonitor=false add -A && git write-tree --missing-ok
+)
+
+# coverage_commit <seconds since 1970>: prints a new commit without parent that holds the coverage and names nobody.
+# Its objects stay in the repository of the user: when the project fetches the coverages, the push also writes a local
+# reference to this commit. Otherwise git removes them by itself after some weeks.
+coverage_commit() {
+  local blob tree
+  blob="$(git hash-object -w --no-filters "$COVERAGE")" &&
+    tree="$(printf '100644 blob %s\tcoverage.json\n' "$blob" | git mktree)" &&
+    env GIT_AUTHOR_NAME=harness GIT_AUTHOR_EMAIL=harness@localhost GIT_AUTHOR_DATE="$1 +0000" \
+      GIT_COMMITTER_NAME=harness GIT_COMMITTER_EMAIL=harness@localhost GIT_COMMITTER_DATE="$1 +0000" \
+      git commit-tree --no-gpg-sign -m Coverage "$tree"
+}
+
+# old_references <remote>: prints the references of the remote whose date is more than 90 days old. The names with
+# another form are not ours.
+old_references() {
+  local address references limit sha name
+  local form="^$REFERENCES/([0-9]{4}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]Z)-[0-9a-f]+\$"
+  # git would list those of the address from which the project reads, which can be another one.
+  address="$(git remote get-url --push -- "$1" 2> /dev/null)" || address="$1"
+  references="$(git ls-remote -- "$address" "$REFERENCES/*")" || return
+  # The date of macOS, then the one of GNU.
+  limit="$(date -u -v-90d +%Y%m%dT%H%M%SZ 2> /dev/null || date -u -d '90 days ago' +%Y%m%dT%H%M%SZ)" || return
+  while read -r sha name; do
+    if [[ "$name" =~ $form ]] && [[ "${BASH_REMATCH[1]}" < "$limit" ]]; then printf '%s\n' "$name"; fi
+  done <<< "$references"
+}
+
+# result <flag> <change>: in the report of git push, prints what it says of the first change that matches both
+# patterns. The flag is "!" for a change that the remote refused. A change is "<commit>:<reference>", or
+# ":<reference>" for a deletion.
+result() { awk -F '\t' -v flag="$1" -v change="$2" '$1 ~ flag && $2 ~ change { print $3; exit }' "$WORK/pushed"; }
+
+# push_only <remote> <change> ...: pushes these changes and nothing else, whatever the settings of the user are. It
+# reports on its standard output. This push runs the pre-push hook again, which leaves at once: no branch is sent.
+push_only() {
+  # An empty value removes the options of the settings.
+  git -c push.pushOption= push --porcelain --no-signed --no-follow-tags --recurse-submodules=no -- "$@"
+}
+
+store() { # store <remote>: its errors, and those of git, go to the standard error
+  local date seconds tree commit old name reference changes
+  never_ask
+  read -r date seconds <<< "$(date -u '+%Y%m%dT%H%M%SZ %s')"
+  tree="$(tree_of_files)" && commit="$(coverage_commit "$seconds")" && old="$(old_references "$1")" || return
+  reference="$REFERENCES/$date-$tree"
+  changes=("$commit:$reference")
+  for name in $old; do changes+=(":$name"); done
+  push_only "$1" "${changes[@]}" > "$WORK/pushed" && return
+  # The remote can accept the coverage and refuse a deletion.
+  if [ -n "$(result '^[^!]$' '^[^:]+:')" ]; then result '^!$' '^:' > "$WORK/kept"; return 0; fi
+  result '^!$' '^[^:]+:' > "$WORK/refused"
+  return 1
+}
+
+# reason: prints the first line that says why the storage failed
+reason() {
+  cat "$WORK/refused" "$WORK/errors" 2> /dev/null |
+    awk 'NF && tolower($0) !~ /^(warning|hint):/ { print substr($0, 1, 300); exit }'
+}
+
+cd "$ROOT" || exit 1
+[ -f sonar-project.properties ] || fail "this project has no sonar-project.properties, so it sends nothing to Sonar."
+if [ "$#" -eq 0 ]; then
+  scripts/check.sh fast < /dev/null ||
+    fail 'the coverage was not stored, because "scripts/check.sh fast" failed. Fix it, then run this command again.'
+  set -- origin
+fi
+[ -s "$COVERAGE" ] || fail 'the coverage was not measured by the last check. "scripts/check.sh fast" says why.'
+
+export LC_ALL=C # git and the dates do not depend on the language of the user
+trap clean_up EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+WORK="$(mktemp -d)" || fail "no temporary directory can be created."
+
+# macOS has no command that limits the time of another one.
+set -m # a process group of its own, which includes what git starts
+store "$1" < /dev/null > /dev/null 2> "$WORK/errors" &
+CHILD=$!
+set +m
+SECONDS=0 limit="${STORE_COVERAGE_TIMEOUT:-30}"
+while kill -0 "$CHILD" 2> /dev/null; do
+  [ "$SECONDS" -lt "$limit" ] || fail "the storage of the coverage was stopped, because it did not end within $limit seconds."
+  sleep 0.1
+done
+status=0
+wait "$CHILD" 2> /dev/null || status=$?
+CHILD=""
+
+[ "$status" -eq 0 ] || fail "the coverage could not be stored: $(reason)"
+[ ! -s "$WORK/kept" ] ||
+  say "the coverage is stored, but those of more than 90 days could not be deleted: $(cat "$WORK/kept")"

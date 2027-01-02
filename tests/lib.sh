@@ -398,7 +398,8 @@ calls_of() { grep -c "^$1|" "$FAKE/log" || true; }
 call_of() { grep "^$1|" "$FAKE/log"; }
 assert_status() { [ "$STATUS" = "$1" ] || fail "${2:-}: status $STATUS instead of $1: $OUT"; }
 assert_shows() { # in the output and in the summary
-  printf '%s' "$OUT" | grep -qF -e "$1" || fail "no '$1' in the output: $OUT"
+  # Without a pipe: printf writes line by line, and would fail when grep leaves at the first match.
+  grep -qF -e "$1" <<< "$OUT" || fail "no '$1' in the output: $OUT"
   grep -qF -e "$1" "$SUMMARY" || fail "no '$1' in the summary: $(cat "$SUMMARY")"
 }
 assert_call() { # assert_call <tool> <text>: the call of the tool holds the text

@@ -217,11 +217,14 @@ run_mobsfscan() { # run_mobsfscan <type>: the type of project, as mobsfscan name
     --arg overridden "$(overridden_rules)" ||
     problem="its report is missing or not valid (exit status $status)"
   # It only warns about a file or a .mobsf that it cannot read. A .mobsf without any exception left gives
-  # the two warnings that are left out here.
+  # the two warnings that are left out here. The matches are counted: with -q, or with /dev/null for GNU, the
+  # second grep would leave at the first one, the first grep could then fail, and "pipefail" would hide the problem. With
+  # -a, a NUL byte does not hide the messages either.
   if [ -z "$problem" ] && other_errors; then
     problem="the scan is incomplete"
-  elif [ -z "$problem" ] && grep -vE 'Invalid YAML, ignoring|The value `None` for the config' "$errors" |
-    grep -qE 'Failed to |checks failed|Error parsing|Invalid severity|is invalid|not supported'; then
+  elif [ -z "$problem" ] &&
+    [ "$(grep -avE 'Invalid YAML, ignoring|The value `None` for the config' "$errors" |
+      grep -acE 'Failed to |checks failed|Error parsing|Invalid severity|is invalid|not supported')" != 0 ]; then
     problem="it could not read a file or its configuration"
   fi
   conclude "$tool" "$problem" "Rule | Severity | File | Line" \
