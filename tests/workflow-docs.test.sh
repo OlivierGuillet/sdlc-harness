@@ -135,38 +135,51 @@ rules_name_the_check_script_and_the_push_rule() { # rules_name_the_check_script_
 global_rules_name_the_check_script_and_the_push_rule() { rules_name_the_check_script_and_the_push_rule dotfiles/CLAUDE.md; }
 project_template_names_the_check_script_and_the_push_rule() { rules_name_the_check_script_and_the_push_rule templates/project.CLAUDE.md; }
 
-# The Android template and its release.
+# The Android template and its release. No pipe from readme_section to "grep -q", which leaves at the first match: awk would
+# fail when it still has something to write, and the pipe with it.
+README="$REPO/README.md" # a case gives another one
 readme_section() { # readme_section <title>: the lines under this heading, up to the next one of its level or above
   awk -v title="$1" '
     /^##+ / { level = index($0, " ") - 1
       if (inside && level <= inside) inside = 0
       if (substr($0, level + 2) == title) inside = level }
-    inside' "$REPO/README.md"
+    inside' "$README"
 }
 docs_describe_the_android_template() {
-  local title option options text
+  local title option options text section
   for title in 'Create an Android project' 'The shared Android workflow' 'Release'; do
     [ -n "$(readme_section "$title")" ] || fail "README has no section: $title"
   done
   options="$("$REPO/new-project.sh" --help | sed -n 's/^  \(--[a-z-]*\).*/\1/p')"
   printf '%s\n' "$options" | grep -qxF -e '--name' || fail "cannot read the options of new-project.sh: $options"
+  section="$(readme_section 'Create an Android project')"
   for option in $options; do
-    readme_section 'Create an Android project' | grep -qE -e "$option([^a-z-]|\$)" || fail "README does not name the option $option"
+    grep -qE -e "$option([^a-z-]|\$)" <<< "$section" || fail "README does not name the option $option"
   done
-  readme_section 'Create an Android project' | grep -qF 'copier update' || fail "README does not say how to update a project"
+  grep -qF 'copier update' <<< "$section" || fail "README does not say how to update a project"
+  section="$(readme_section 'Release')"
   for text in 'vX.Y.Z' 'git push origin main:v1' 'no other tag' 'Protect `main`' 'Protect `v1`' \
     'do not require a pull request' 'first release'; do
-    readme_section 'Release' | grep -qiF -e "$text" || fail "README, Release: does not say: $text"
+    grep -qiF -e "$text" <<< "$section" || fail "README, Release: does not say: $text"
   done
 }
 
 # The iOS template. The options and the scripts are read from the code, so that a new one must be documented.
 section_says() { # section_says <title> <text> ...: the section holds each text
-  local title="$1" text; shift
-  [ -n "$(readme_section "$title")" ] || fail "README has no section: $title"
+  local title="$1" text section; shift
+  section="$(readme_section "$title")"
+  [ -n "$section" ] || fail "README has no section: $title"
   for text in "$@"; do
-    readme_section "$title" | grep -qF -e "$text" || fail "README, $title: does not say: $text"
+    grep -qF -e "$text" <<< "$section" || fail "README, $title: does not say: $text"
   done
+}
+# In a section larger than the buffer of a pipe: a reader that leaves at the first match would stop awk, and "pipefail"
+# would then refuse a text that is there.
+finds_a_text_at_the_start_of_a_long_section() {
+  README="$TMP_ROOT/long.md"
+  { printf '## Long\n\nthe text\n'; seq 1 100000; printf '\n## Next\n\nanother text\n'; } > "$README"
+  section_says 'Long' 'the text' '100000'
+  if (section_says 'Long' 'another text') > /dev/null; then fail "found a text of another section"; fi
 }
 docs_describe_the_ios_template() {
   local option options file script
@@ -288,6 +301,7 @@ run_case plugin_version_is_0_6_1
 run_case readme_documents_the_check_script
 run_case global_rules_name_the_check_script_and_the_push_rule
 run_case project_template_names_the_check_script_and_the_push_rule
+run_case finds_a_text_at_the_start_of_a_long_section
 run_case docs_describe_the_android_template
 run_case docs_describe_the_ios_template
 run_case docs_describe_sonar
