@@ -155,14 +155,25 @@ REQ_sonar_5_6_leaves_out_the_files_without_coverage() {
   rm "$R/coverage.xml" "$R/tests.xml"; analyse; assert_result sent '1 application file has'
   assert_no_setting sonar.coverageReportPaths; assert_no_setting sonar.testExecutionReportPaths
 
-  # The step before was stopped: no file is known to have a coverage, whatever it left.
-  echo '<coverage' > "$R/coverage.xml"; rm "$R/missing.txt"; project_settings 'sonar.sources=App'
-  SONAR_PREPARED=failure; analyse; assert_result sent 'stored coverage could not be read'
-  assert_setting sonar.coverage.exclusions '**/*'
-  assert_no_setting sonar.coverageReportPaths
-
   setup ios; analyse
   ! grep -q 'application file' "$GITHUB_STEP_SUMMARY" || fail "$(cat "$GITHUB_STEP_SUMMARY")"
+}
+
+# The step before failed or was stopped: no file is known to have a coverage, whatever this step left.
+REQ_sonar_5_6_ignores_the_reports_of_a_failed_step() {
+  local case outcome files file
+  for case in "failure coverage.xml tests.xml missing.txt" "failure missing.txt" "cancelled coverage.xml missing.txt" \
+    "success coverage.xml tests.xml"; do
+    read -r outcome files <<< "$case"
+    setup ios; SONAR_PREPARED="$outcome"; R="$FAKE/other reports"; mkdir "$R"
+    for file in $files; do : > "$R/$file"; done
+    [ "$case" = "failure missing.txt" ] || echo '<coverage version="1"/>' > "$R/coverage.xml"
+    analyse; assert_result sent 'stored coverage could not be read'
+    assert_setting sonar.coverage.exclusions '**/*'
+    assert_no_setting sonar.coverageReportPaths; assert_no_setting sonar.testExecutionReportPaths
+  done
+  echo App/A.swift > "$R/missing.txt"; SONAR_PREPARED=failure; analyse
+  ! grep 'application file' "$GITHUB_STEP_SUMMARY" || fail "the number of files of a failed step"
 }
 
 # The scanner only fails on a gate that it waits for.
@@ -237,6 +248,7 @@ REQ_sonar_3_3_stops_the_scanner_when_it_is_stopped() {
   while [ ! -s "$FAKE/processes" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
   [ -s "$FAKE/processes" ] || fail "the scanner did not start: $(cat "$FAKE/log")"
   kill -TERM "$script"; wait "$script" || fail "status $?"
+  [ ! -e "$P/.scannerwork" ] || fail "the directory of the scanner is still in the project"
   for process in $(cat "$FAKE/processes"); do
     ! kill -0 "$process" 2> /dev/null || fail "still running: $(ps -o pid=,command= -p "$process")"
   done
@@ -288,7 +300,21 @@ before redirected to https://login.internal.example.net/start after
 before https%3A%2F%2Fsonar.example.com%3A9443%2Fquality after
 before the names of the certificate are *.example.com and example.com after
 before the token $TOKEN is wrong, at $ADDRESS?token=$TOKEN after
+before POST /quality/api/ce/submit after
+before sonar.example.com.:9443 after
 LINES
+
+  # White space that came with a value, and the final dot of a complete name, change nothing.
+  export SONAR_TOKEN=" $TOKEN"$'\r\n' SONAR_HOST_URL=$' https://sonar.example.com.:9443/quality/ \t\n'
+  scanner_says 1 "12:00:00.000 ERROR before $TOKEN at sonar.example.com, sonar.example.com.:9443 and /quality/api after"
+  analyse; assert_warning after; assert_hidden "$TOKEN" example 9443 quality
+  grep -qxF "SONAR_TOKEN=$TOKEN" "$FAKE/env" || fail "the token keeps its white space"
+  grep -qxF SONAR_HOST_URL=https://sonar.example.com.:9443/quality/ "$FAKE/env" || fail "$(grep SONAR_HOST "$FAKE/env")"
+  SONAR_TOKEN=$' \n'; analyse; assert_result skipped SONAR_TOKEN
+
+  # An address without a path hides no other path.
+  setup android; SONAR_HOST_URL=https://sonar.example.com/; scanner_says 1 '12:00:00.000 ERROR /tmp/quality/a.kt is unreadable'
+  analyse; assert_warning '/tmp/quality/a.kt is unreadable'
   # What is public stays readable.
   scanner_says 1 '12:00:00.000 ERROR sonar.host.url 26.1, see https://docs.sonarsource.com/scanner'
   analyse; assert_warning 'sonar.host.url 26.1, see https://docs.sonarsource.com/scanner'
@@ -301,12 +327,33 @@ LINES
   analyse; assert_hidden "$TOKEN"; assert_warning 'is unknown at https://sonarcloud.io/api'
 }
 
+# The filter is slow on a very long line. The cut must not leave a part of the address or of the token.
+REQ_sonar_7_2_cuts_the_long_lines() {
+  local long before; setup android
+  long="$(head -c 1960 /dev/zero | tr '\0' a)"
+  before="$SECONDS"
+  {
+    printf '12:00:00.000 WARN  short %s %s %s\n' "$long" "$TOKEN" "$TOKEN"
+    printf '12:00:00.000 WARN  short %s sonar.example.com sonar.example.com\n' "$long"
+    printf '12:00:00.000 WARN  short '; head -c 1000000 /dev/zero | tr '\0' a
+    printf '\n12:00:00.000 ERROR the end\n'
+  } > "$FAKE/output"
+  echo 1 > "$FAKE/status"; analyse; assert_warning 'the end'
+  [ "$((SECONDS - before))" -lt 20 ] || fail "$((SECONDS - before)) seconds"
+  assert_hidden sonar.e "$(printf '%s' "$TOKEN" | cut -c1-5)"
+  [ "$(printf '%s\n' "$OUT" | grep -c ' short ')" = 3 ] || fail "the start of the lines is not shown"
+  [ "$(printf '%s\n' "$OUT" | wc -c)" -lt 7000 ] || fail "the lines are not cut"
+}
+
 REQ_sonar_7_2_says_how_to_replace_a_refused_token() {
-  local line
+  local line i
   for line in "Failed to query JRE metadata: GET $ADDRESS/api/v2/analysis/jres failed with HTTP 401 Unauthorized." \
     "You're not authorized to analyze this project or the project doesn't exist"; do
     setup android; scanner_says 1 "12:00:00.000 ERROR $line"; analyse
     assert_warning connect-sonar.sh; assert_hidden example.com
+    # Whatever the scanner says afterwards.
+    for i in $(seq 1 3000); do echo "12:00:00.000 ERROR number $i, in an output longer than the pipe of a shell"; done >> "$FAKE/output"
+    analyse; assert_warning connect-sonar.sh
   done
   scanner_says 1 '12:00:00.000 WARN  401 files
 12:00:00.000 ERROR The disk is full'; analyse; assert_warning 'The disk is full'
@@ -363,6 +410,7 @@ sonar.scm.revision=other
 http.proxyHost=other
 sonar.token\ =other
 sonar.token\t=other
+sonar.modules=other
 sonar.coverage.exclusions=Ignored/**
 sonar.coverage.exclusions = App/A/**, \
   App/B \\ c.swift
@@ -381,6 +429,22 @@ SETTINGS
   done
   echo App/C.swift > "$R/missing.txt"; analyse
   assert_setting sonar.coverage.exclusions 'App/A/**, App/B \\ c.swift,App/C.swift'
+}
+
+# The scanner replaces ${name} in every value, by a setting or by a variable of the environment: a description, or the
+# name of a branch, could publish the token.
+REQ_sonar_7_2_lets_no_value_name_the_token() {
+  setup android
+  project_settings 'sonar.projectDescription=a ${env.SONAR_TOKEN} b $${sonar.token}' 'sonar.projectName=$5 {a}' \
+    'sonar.projectVersion=\u0024\u007benv.SONAR_TOKEN}' 'sonar.coverage.exclusions=${sonar.host.url}/**'
+  module '${sonar.token}' '/${env.SONAR_TOKEN}.jar'; analyse; assert_result sent
+  ! grep -F '${' "$FAKE/settings" || fail "the scanner would replace it"
+  assert_setting sonar.projectDescription 'a $ {env.SONAR_TOKEN} b $$ {sonar.token}'
+  assert_setting sonar.projectName '$5 {a}'
+  setup ios; pull_request; SONAR_PULL_REQUEST_BRANCH='${sonar.token}'; echo 'App/${sonar.token}.swift' > "$R/missing.txt"
+  analyse; assert_result sent
+  ! grep -F '${' "$FAKE/settings" || fail "the scanner would replace it"
+  assert_setting sonar.coverage.exclusions 'App/?{sonar.token}.swift' # still the pattern of this file
 }
 
 # fake_download <system> <machine>: sets D. The fake curl writes an archive whose scanner only says its name.
@@ -439,6 +503,7 @@ run_case REQ_sonar_4_5_sends_the_findings_of_detekt
 run_case REQ_sonar_4_4_sends_the_libraries
 run_case REQ_sonar_4_2_describes_the_pull_request
 run_case REQ_sonar_5_6_leaves_out_the_files_without_coverage
+run_case REQ_sonar_5_6_ignores_the_reports_of_a_failed_step
 run_case REQ_sonar_3_1_ignores_the_gate
 run_case REQ_sonar_3_5_never_waits_for_the_gate
 run_case REQ_sonar_3_2_a_failed_analysis_only_warns
@@ -448,6 +513,8 @@ run_case REQ_sonar_3_3_stops_the_scanner_when_it_is_stopped
 run_case REQ_sonar_3_4_skips_without_a_connection
 run_case REQ_sonar_2_5_says_where_the_analysis_is
 run_case REQ_sonar_7_2_never_shows_the_server_or_the_token
+run_case REQ_sonar_7_2_cuts_the_long_lines
+run_case REQ_sonar_7_2_lets_no_value_name_the_token
 run_case REQ_sonar_7_2_says_how_to_replace_a_refused_token
 run_case REQ_sonar_7_1_gives_the_token_through_the_environment
 run_case REQ_sonar_1_5_ignores_what_would_move_the_analysis

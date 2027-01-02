@@ -23,6 +23,7 @@ CLOUD=https://sonarcloud.io
 RESULT="" # what this script wrote in $GITHUB_OUTPUT
 WORK=""   # temporary directory
 CHILD=""  # the scanner while it runs. It leads a process group with the same ID.
+project=""
 
 summarize() { # summarize <line> ...: in the summary of the run
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"
@@ -45,6 +46,7 @@ clean_up() {
   trap - EXIT HUP INT TERM
   [ -z "$CHILD" ] || stop_group "$CHILD"
   [ -z "$WORK" ] || rm -rf "${WORK:?}"
+  [ -z "$project" ] || rm -rf "${project:?}/.scannerwork" # the scanner writes the address of the server there
   # After a signal, or an error of this script.
   [ -n "$RESULT" ] || (fail "ci/sonar.sh was stopped before its end.")
   exit 0
@@ -55,6 +57,17 @@ stop_group() { # stop_group <process group>: SIGTERM, then SIGKILL after 3 secon
   kill -TERM -- "-$1" 2> /dev/null || return 0
   while [ "$i" -lt 30 ] && kill -0 -- "-$1" 2> /dev/null; do sleep 0.1; i=$((i + 1)); done
   kill -KILL -- "-$1" 2> /dev/null || true
+}
+
+# trim_connection: removes the white space around the values, such as the line end of a secret that was pasted. With it,
+# the filter of the output would not recognize the token or the address.
+trim_connection() {
+  local name value
+  for name in SONAR_TOKEN SONAR_PROJECT_KEY SONAR_HOST_URL SONAR_ORGANIZATION SONAR_TEST_ADDRESS; do
+    value="${!name:-}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    export "$name=${value%"${value##*[![:space:]]}"}"
+  done
 }
 
 # require_connection: ends the script, without a warning, when a value is missing. Only its name is shown.
@@ -95,6 +108,8 @@ find_android_reports() {
 # wait for the gate, then those of the harness. Both are in the format of Java properties: when a name comes twice,
 # the last one wins. The result is plain ASCII, because the scanner and this script may not read a file in the same
 # encoding. sonar.coverage.exclusions holds what the project and the harness exclude.
+# The scanner replaces ${name} in every value by a setting or a variable of the environment, such as the token, which a
+# description or the name of a branch would then publish. It has no escape: a space after "$" keeps the text as it is.
 write_settings() {
   jq -nrj --rawfile project "$project/sonar-project.properties" --arg platform "$platform" \
     --arg key "$SONAR_PROJECT_KEY" --arg organization "${SONAR_ORGANIZATION:-}" \
@@ -129,17 +144,18 @@ write_settings() {
       | capture("^(?<name>([^\\\\ \t\f=:]|\\\\.)*)[ \t\f]*[=:]?[ \t\f]*(?<value>.*)$")
       | {name: (.name | read | write_name), value: (.value | read | write_value)}];
     # The address, the identity and the subject of the analysis, and how the scanner connects, which
-    # includes sonar.scanner.skip. Sonar ignores the white space around a name.
+    # includes sonar.scanner.skip. Sonar ignores the white space around a name. With sonar.modules, the scanner would
+    # read other files of settings, as they are: a module named "sonar" can set all of these.
     def moves_the_analysis: gsub("^(\\\\u00([01].|20))+|(\\\\u00([01].|20))+$"; "")
       | test("^(sonar\\.(host\\.url|token|login|password|organization|region|projectKey|projectBaseDir|scm\\.revision
-          |working\\.directory|(scanner|qualitygate|branch|pullrequest)\\..*)|https?\\..*)$"; "x");
+          |working\\.directory|modules|(scanner|qualitygate|branch|pullrequest)\\..*)|https?\\..*)$"; "x");
 
     def lines: split("\n") | map(select(. != ""));
     # Sonar reads a list as a line of CSV.
     def list: lines | map(if test("[,\"]|^\\s|\\s$") then "\"" + gsub("\""; "\"\"") + "\"" else . end)
       | join(",") | explode | write_value;
     # A pattern of Sonar has no escape. "?" is any character but "/".
-    def patterns: lines | map(if . == "**/*" then . else gsub("[*\\\\,\"]|^\\s|\\s$"; "?") end)
+    def patterns: lines | map(if . == "**/*" then . else gsub("[*\\\\,\"$]|^\\s|\\s$"; "?") end)
       | join(",") | explode | write_value;
     def setting($name; value): value | select(. != "") | {name: $name, value: .};
     def text: explode | write_value;
@@ -166,7 +182,7 @@ write_settings() {
           setting("sonar.scm.revision"; $revision | text)
         end
       end
-    | "\(.name)=\(.value)\n"'
+    | "\(.name)=\(.value | gsub("\\$\\{"; "$ {"))\n"'
 }
 
 # run_scanner: its output goes to $WORK/output. False when it fails, with its status in $status, and $timed_out is
@@ -190,13 +206,13 @@ run_scanner() {
   status=0
   wait "$CHILD" 2> /dev/null || status=$?
   CHILD=""
-  rm -rf "${project:?}/.scannerwork" # the scanner writes the address of the server there
   [ "$status" -eq 0 ]
 }
 
 # messages: prints the warnings and the errors of the scanner, without the token and without what tells where the
 # server is: its address, every other name of its domain, every IP address, and every other URL, since a proxy may
-# redirect to one. The address of Cloud is public.
+# redirect to one. The address of Cloud is public. A line stops after 2,000 characters, at the end of a word: the
+# filter is slow on a long line, and would not recognize a part of an address.
 messages() {
   local hidden="$address"
   grep -aE '^([0-9][0-9:.]* +)?(WARN|ERROR)([ :]|$)' "$WORK/output" > "$WORK/messages"
@@ -206,29 +222,33 @@ messages() {
     # What can follow the name of a host: a port and a path, which another URL may hold in its encoded form.
     def rest: "((:|%3A)[0-9]+)?((/|%2F)[^\\s\"\u0027<>()\\]]*)?";
     def hide_server($address):
-      ($address | sub("^[A-Za-z][A-Za-z0-9+.-]*://"; "") | sub("[/?#].*$"; "") | sub("^.*@"; "") | sub(":[0-9]*$"; "")) as $host
+      ($address | sub("^[A-Za-z][A-Za-z0-9+.-]*://"; "")) as $place
+      | ($place | sub("[/?#].*$"; "") | sub("^.*@"; "") | sub(":[0-9]*$"; "") | sub("\\.$"; "")) as $host
+      | ($place | sub("^[^/?#]*"; "") | sub("[?#].*$"; "") | sub("/+$"; "")) as $path
       | (if $host | test("^[0-9.]+$|^\\[") then $host else $host | split(".") | .[-2:] | join(".") end) as $domain
       | gsub("(?<url>[a-z][a-z0-9+.-]*://[^\\s\"\u0027<>()\\]]+)";
           if .url | test("^https://([a-z0-9-]+\\.)*(sonarsource\\.com|sonarcloud\\.io)(/|$)"; "i") then .url else "[server]" end; "i")
-      | gsub("[a-z0-9_.*%-]*" + ($domain | literally) + "(?![a-z0-9-])" + rest; "[server]"; "i")
+      | gsub("[a-z0-9_.*%-]*" + ($domain | literally) + "(?![a-z0-9-])(\\.(?=[:/]))?" + rest; "[server]"; "i")
+      | (if $path == "" then . else gsub("(?<![a-z0-9_.%-])" + ($path | literally) + "(?![a-z0-9_.%-])"; "[server]"; "i") end)
       | gsub("/?(?<![0-9.])([0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9]|\\.[0-9])" + rest; "[server]"; "i")
       | gsub("/?\\[?(?<![0-9a-z:])(([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(:[0-9]+)?|(?=[0-9a-f:]*::)[0-9a-f:]{3,39})(?![0-9a-z:])(%[a-z0-9]+)?\\]?"
           + rest; "[server]"; "i");
     split($ENV.SONAR_TOKEN) | join("[token]")
+    | if length > 2000 then .[:2000] | sub("[^\\s]*$"; "...") else . end
     | if $ENV.HIDDEN == "" then . else hide_server($ENV.HIDDEN) end' "$WORK/messages" 2> /dev/null ||
     echo "ERROR Its messages could not be shown."
 }
 
 # reason: prints the first error that says something, as code: Markdown would change the other forms
 reason() {
-  sed -nE 's/^([0-9][0-9:.]* +)?ERROR:? *//p' "$WORK/shown" |
-    awk 'NF && !/^Error during / && !/^Re-run / { gsub(/`/, "\047"); print "`" substr($0, 1, 300) "`"; exit }'
+  awk 'sub(/^([0-9][0-9:.]* +)?ERROR:? */, "") && NF && !/^Error during / && !/^Re-run / {
+    gsub(/`/, "\047"); print "`" substr($0, 1, 300) "`"; exit }' "$WORK/shown"
 }
 
 # uncovered: prints a sentence about the files of the iOS project without coverage, if there are some
 uncovered() {
   local count have="files have" them=them
-  if [ ! -f "$reports/missing.txt" ]; then
+  if [ "$stored" = false ]; then
     printf ' The stored coverage could not be read, so this analysis has none: see the step that prepares it.'
     return
   fi
@@ -247,6 +267,7 @@ trap 'exit 0' HUP INT TERM
 platform="$1"
 project="$(cd -- "$2" 2> /dev/null && pwd -P)" || fail "there is no project to analyse."
 reports="$(cd -- "$3" 2> /dev/null && pwd -P)" || reports=/nonexistent
+trim_connection
 case "$platform" in
   android) address="${SONAR_TEST_ADDRESS:-${SONAR_HOST_URL:-}}" ;;
   ios) address="${SONAR_TEST_ADDRESS:-$CLOUD}" ;;
@@ -261,16 +282,18 @@ done
 
 WORK="$(mktemp -d)" || fail "no temporary directory can be created."
 for list in coverage tests detekt libraries excluded; do : > "$WORK/$list"; done
+stored=false # true when the reports of iOS say which files have a coverage
 if [ "$platform" = android ]; then
   [ "${SONAR_PREPARED:-}" = success ] ||
     fail "the reports could not be written. See the step that prepares the analysis."
   find_android_reports
-elif [ -f "$reports/missing.txt" ]; then
+elif [ "${SONAR_PREPARED:-}" = success ] && [ -f "$reports/missing.txt" ]; then
+  stored=true
   cat "$reports/missing.txt" > "$WORK/excluded"
   [ ! -s "$reports/coverage.xml" ] || printf '%s\n' "$reports/coverage.xml" > "$WORK/coverage"
   [ ! -s "$reports/tests.xml" ] || printf '%s\n' "$reports/tests.xml" > "$WORK/tests"
 else
-  # The step before was stopped. Sonar would count as 0 % every file of which it has no coverage.
+  # The step before failed or was stopped. Sonar would count as 0 % every file of which it has no coverage.
   echo '**/*' > "$WORK/excluded"
 fi
 write_settings > "$WORK/settings.properties" 2> /dev/null || fail "sonar-project.properties could not be read."
@@ -283,7 +306,7 @@ cat "$WORK/shown"
 if [ "$timed_out" = true ]; then
   fail "it did not end within ${SONAR_TIMEOUT:-600} seconds, and was stopped."
 elif [ "$succeeded" = false ]; then
-  ! grep -E '^([0-9:.]* +)?ERROR' "$WORK/shown" | grep -qiE 'HTTP 40[13]|not authorized|unauthorized' ||
+  ! grep -qiE '^([0-9:.]* +)?ERROR.*(HTTP 40[13]|not authorized|unauthorized)' "$WORK/shown" ||
     fail "Sonar refused the token of this project ($(reason)). Replace it with" \
       '`connect-sonar.sh <directory of the project>`, in the sdlc-harness repository.'
   why="$(reason)"
