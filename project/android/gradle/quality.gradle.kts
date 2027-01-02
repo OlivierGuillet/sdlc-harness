@@ -106,9 +106,11 @@ fun Project.configureCoverage() {
             }
         }
     }
-    // Without the data of a test, the Android plugin fails, and a module without tests would hide the others.
+    // The Android plugin fails without coverage data, and a module without tests would hide the others. When tests
+    // ran, their results exist, and the plugin must still fail if the data is missing.
+    val testResults = layout.buildDirectory.dir("test-results/testDebugUnitTest")
     tasks.named { it == "createDebugUnitTestCoverageReport" }.configureEach {
-        onlyIf("the module has tests") { task -> task.inputs.files.any { it.extension == "exec" && it.exists() } }
+        onlyIf("the module has tests") { testResults.get().asFileTree.any() }
     }
 }
 

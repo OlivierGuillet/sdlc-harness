@@ -257,7 +257,7 @@ REQ_android_template_3_12_refuses_an_argument() {
   new_android_project; local command
   # Without tools too: the message is about the argument, not about what is missing.
   export CHECK_JAVA_CANDIDATES="" CHECK_SDK_CANDIDATES=""
-  for command in fast full env; do
+  for command in fast full coverage env; do
     check "$command" "app/a b.kt" --info
     [ "$STATUS" = 2 ] || fail "$command: status $STATUS: $OUT $ERR"
     assert_error "$command takes no argument: app/a b.kt --info"; assert_error "Usage: scripts/check.sh"
@@ -267,7 +267,7 @@ REQ_android_template_3_12_refuses_an_argument() {
     [ "$STATUS" = 2 ] || fail "$command with an empty argument: status $STATUS: $OUT $ERR"
   done
   export CHECK_JAVA_CANDIDATES="$JDK" CHECK_SDK_CANDIDATES="$SDK"
-  for command in fast full env; do
+  for command in fast full coverage env; do
     check "$command" app/a.kt
     [ "$STATUS" = 2 ] || fail "$command with the tools: status $STATUS: $OUT $ERR"
   done
