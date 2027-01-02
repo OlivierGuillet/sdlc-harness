@@ -7,6 +7,8 @@
 # - Then runs `scripts/check.sh fast` when the project has that script as an executable file, and
 #   refuses the push when it fails. The script receives the pushed commits, separated by spaces, in
 #   CHECK_PUSHED_COMMITS: the one of iOS projects refuses a checkout that differs from them.
+# - Then runs `scripts/store-coverage.sh <remote>` when the project has it and sends its analysis to Sonar. The push
+#   goes on when it fails.
 # Bypass once with: git push --no-verify
 #
 # The harness setup scripts install this file as .githooks/pre-push and set core.hooksPath.
@@ -132,6 +134,12 @@ if [ -n "$commits" ]; then
     if [ "$status" != 0 ]; then
       echo "pre-push: scripts/check.sh fast failed (exit $status). Fix it, or bypass once with: git push --no-verify" >&2
       exit 1
+    fi
+    store="$top/scripts/store-coverage.sh"
+    if [ -f "$top/sonar-project.properties" ] && [ -f "$store" ] && [ -x "$store" ]; then
+      # Unlike the check, it pushes: it keeps the git variables of this push, such as the sign-in given with "git -c".
+      (cd "$top" && "$store" "$remote" < /dev/null) ||
+        echo "pre-push: the coverage was not stored, the push goes on" >&2
     fi
   fi
 fi

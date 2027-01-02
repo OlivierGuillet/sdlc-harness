@@ -7,6 +7,7 @@ isolate_git
 
 ANSWERS=.copier-answers.yml
 ANSWERS_TEMPLATE='{{ _copier_conf.answers_file }}.jinja'
+WITH_SONAR="{% if sonar != 'none' %}" # before the name of a template file that only a project with Sonar has
 
 # The last commit whose template had no iOS project.
 BEFORE_IOS=302ac1c
@@ -25,6 +26,8 @@ SONAR=server
 # The files that differ on purpose from $BEFORE_SONAR in a project without Sonar, one per line, in alphabetical order.
 CHANGED_WITHOUT_SONAR="gradle/quality.gradle.kts
 scripts/check.sh"
+# The tooling files that only a project with Sonar has, one per line, after the others in alphabetical order.
+SONAR_TOOLING_FILES=""
 TOOLING_FILES="$ANSWERS
 .editorconfig
 .github/dependabot.yml
@@ -37,6 +40,7 @@ use_ios() {
   PLATFORM=ios
   SONAR=cloud
   CHANGED_WITHOUT_SONAR="scripts/check.sh"
+  SONAR_TOOLING_FILES="scripts/store-coverage.sh"
   TOOLING_FILES="$ANSWERS
 .github/dependabot.yml
 .github/workflows/ci.yml
@@ -86,6 +90,7 @@ update() { # update <project> [option ...]: to the latest version of its templat
 
 template_file() { # template_file <template> <tooling file>: its path in the template
   if [ "$2" = "$ANSWERS" ]; then set -- "$1" "$ANSWERS_TEMPLATE"; fi
+  if printf '%s\n' "$SONAR_TOOLING_FILES" | grep -qxF -e "$2"; then set -- "$1" "$(dirname "$2")/$WITH_SONAR$(basename "$2"){% endif %}"; fi
   set -- "$1/project/$PLATFORM/$2"
   if [ -e "$1.jinja" ]; then set -- "$1.jinja"; fi
   printf '%s' "$1"
@@ -95,7 +100,11 @@ edit_second_line() { # edit_second_line <file> <awk action>: keeps the mode of t
   awk "NR == 2 { $2 } { print }" "$1" > "$TMP_ROOT/edited" && cat "$TMP_ROOT/edited" > "$1"
 }
 
-is_tooling() { printf '%s\n' "$TOOLING_FILES" | grep -qxF -e "${1%.jinja}"; } # of a project or of the template
+is_tooling() { # is_tooling <file of a project or of the template>
+  local file="${1%.jinja}"
+  case "$file" in *"$WITH_SONAR"*) file="${file/"$WITH_SONAR"/}"; file="${file%"{% endif %}"}" ;; esac
+  printf '%s\n' "$TOOLING_FILES" "$SONAR_TOOLING_FILES" | grep -qxF -e "$file"
+}
 
 files() { # files <project>: its files, one per line
   (cd "$1" && find . -type f ! -path './.git/*' | sed 's|^\./||' | LC_ALL=C sort)
@@ -104,8 +113,8 @@ files() { # files <project>: its files, one per line
 applies_tooling_changes() {
   local template project file
   template="$(released_template)" || fail "no template"
-  project="$(generated_project "$template")" || fail "no project"
-  for file in $TOOLING_FILES; do
+  project="$(generated_project "$template" "sonar=$SONAR")" || fail "no project"
+  for file in $TOOLING_FILES $SONAR_TOOLING_FILES; do
     # Copier writes the answers itself. The project can change the other files.
     [ "$file" = "$ANSWERS" ] || echo "# project" >> "$project/$file"
     edit_second_line "$(template_file "$template" "$file")" 'print "# template"' || fail "the template has no $file"
@@ -113,7 +122,7 @@ applies_tooling_changes() {
   commit_all "$project" "Change the tooling"
   release "$template" v1.1.0
   update "$project"
-  for file in $TOOLING_FILES; do
+  for file in $TOOLING_FILES $SONAR_TOOLING_FILES; do
     [ "$(sed -n 2p "$project/$file")" = "# template" ] || fail "the change of the template is not in $file"
     [ "$file" = "$ANSWERS" ] || [ "$(tail -n 1 "$project/$file")" = "# project" ] \
       || fail "the change of the project is no longer in $file"
@@ -243,7 +252,8 @@ expect_tooling_files_only() { # expect_tooling_files_only <template>: v1.1.0 cre
   while IFS= read -r project; do
     update "$project"
     created="$(files "$project")"; expected="$TOOLING_FILES"
-    grep -qxF 'sonar: none' "$project/$ANSWERS" || expected="$expected
+    grep -qxF 'sonar: none' "$project/$ANSWERS" || expected="$expected${SONAR_TOOLING_FILES:+
+$SONAR_TOOLING_FILES}
 $SONAR_SETTINGS"
     [ "$created" = "$expected" ] || fail "neither a tooling file nor in _exclude (>), or in both (<):
 $(diff <(echo "$expected") <(echo "$created"))"
@@ -361,7 +371,7 @@ REQ_sonar_1_3_changes_nothing_without_sonar() { changes_nothing_without_sonar; }
 REQ_sonar_1_3_changes_nothing_without_sonar_for_ios() { use_ios; changes_nothing_without_sonar; }
 
 leaves_the_settings_to_the_project() {
-  local template project settings="{% if sonar != 'none' %}$SONAR_SETTINGS{% endif %}"
+  local template project settings="$WITH_SONAR$SONAR_SETTINGS{% endif %}"
   template="$(released_template)" || fail "no template"
   project="$(generated_project "$template" "sonar=$SONAR")" || fail "no project"
   edit "$project/$SONAR_SETTINGS" 's/^sonar\.sources=.*/&,other/'
@@ -390,6 +400,10 @@ expect_sonar() {
   fi
   file=.github/workflows/ci.yml
   cmp "$1/$file" "$fresh/$file" || fail "$2: not the CI of a new project"
+  for file in $SONAR_TOOLING_FILES; do
+    if [ "$2" = none ]; then [ ! -e "$1/$file" ] || fail "$2: unexpected $file"; continue; fi
+    cmp "$1/$file" "$fresh/$file" && [ -x "$1/$file" ] || fail "$2: not the $file of a new project"
+  done
 }
 
 an_update_keeps_sonar_off() {

@@ -169,6 +169,55 @@ REQ_ios_template_7_2_gives_the_pushed_commits() {
   (cd "$P" && ./scripts/check.sh fast); [ "$(tail -n 1 "$CHECK_LOG")" = "check absent" ] || fail "log: $(cat "$CHECK_LOG")"
 }
 
+GOES_ON='pre-push: the coverage was not stored, the push goes on'
+fake_store() { # fake_store <checkout>: a store script that logs its argument and a setting of git
+  cat > "$1/scripts/store-coverage.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "store|$*|$(git config harness.test)|$PWD" >> "$CHECK_LOG"
+exit "${STORE_EXIT:-0}"
+FAKE
+  chmod +x "$1/scripts/store-coverage.sh"
+}
+new_sonar_pair() { new_log; new_pair; fake_check "$P"; fake_store "$P"; touch "$P/sonar-project.properties"; }
+
+REQ_sonar_5_1_stores_after_the_check_with_the_git_environment() {
+  new_sonar_pair
+  STATUS=0; OUT="$(git -C "$P" -c harness.test=outer push origin main:feat/x 2>&1)" || STATUS=$?
+  [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
+  [ "$(cat "$CHECK_LOG")" = "fast||$(real "$P")
+store|origin|outer|$(real "$P")" ] || fail "log: $(cat "$CHECK_LOG")"
+  case "$OUT" in *"$GOES_ON"*) fail "a warning: $OUT" ;; esac
+  push "$R" main:feat/y
+  [ "$(tail -n 1 "$CHECK_LOG")" = "store|$R||$(real "$P")" ] || fail "an address: $(cat "$CHECK_LOG")"
+}
+
+REQ_sonar_5_2_a_failed_storage_lets_the_push_go_on() {
+  new_sonar_pair; export STORE_EXIT=3; push origin main:feat/x
+  [ "$STATUS" = 0 ] && [ -n "$(remote_sha feat/x)" ] || fail "status $STATUS: $OUT"
+  [ "$(printf '%s\n' "$OUT" | grep -cxF "$GOES_ON")" = 1 ] || fail "message: $OUT"
+}
+
+REQ_sonar_5_1_stores_nothing_when_the_check_fails() {
+  new_sonar_pair; export CHECK_EXIT=1; push origin main:feat/x
+  [ "$STATUS" != 0 ] && [ "$(calls)" = 1 ] || fail "status $STATUS, log: $(cat "$CHECK_LOG")"
+}
+
+REQ_sonar_5_1_stores_nothing_for_a_tag() {
+  new_sonar_pair; git -C "$P" tag v1; push origin v1
+  [ "$STATUS" = 0 ] && [ "$(calls)" = 0 ] || fail "status $STATUS, log: $(cat "$CHECK_LOG")"
+}
+
+REQ_sonar_1_3_stores_nothing_without_the_script() {
+  new_log; new_pair; fake_check "$P"; touch "$P/sonar-project.properties"; push origin main:feat/x
+  [ "$STATUS" = 0 ] && [ "$(calls)" = 1 ] || fail "status $STATUS, log: $(cat "$CHECK_LOG")"
+  case "$OUT" in *coverage*) fail "message: $OUT" ;; esac
+}
+
+REQ_sonar_1_3_stores_nothing_without_the_settings_of_sonar() {
+  new_log; new_pair; fake_check "$P"; fake_store "$P"; push origin main:feat/x
+  [ "$STATUS" = 0 ] && [ "$(calls)" = 1 ] || fail "status $STATUS, log: $(cat "$CHECK_LOG")"
+}
+
 run_case REQ_quality_hooks_4_2_allows_the_push_that_creates_main
 run_case REQ_quality_hooks_4_1_refuses_an_update_of_main
 run_case REQ_quality_hooks_4_1_refuses_an_update_of_master
@@ -185,4 +234,10 @@ run_case REQ_quality_hooks_4_3_runs_the_check_without_the_git_variables
 run_case REQ_quality_hooks_4_1_refuses_before_running_the_check
 run_case REQ_ios_template_7_1_scans_then_checks
 run_case REQ_ios_template_7_2_gives_the_pushed_commits
+run_case REQ_sonar_5_1_stores_after_the_check_with_the_git_environment
+run_case REQ_sonar_5_1_stores_nothing_when_the_check_fails
+run_case REQ_sonar_5_1_stores_nothing_for_a_tag
+run_case REQ_sonar_5_2_a_failed_storage_lets_the_push_go_on
+run_case REQ_sonar_1_3_stores_nothing_without_the_script
+run_case REQ_sonar_1_3_stores_nothing_without_the_settings_of_sonar
 finish
