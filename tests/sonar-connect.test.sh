@@ -52,17 +52,13 @@ keep-call gh "$@"
 case "$*" in
   "repo view --json nameWithOwner")
     [ "$(pwd -P)" = "$P" ] && [ -n "$REPOSITORY" ] || { echo "no git remotes found" >&2; exit 1; }
+    [ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}" ] || REPOSITORY=jane/another # as the real one, which asks git
     printf '{"nameWithOwner":"%s"}\n' "$REPOSITORY" ;;
   "secret set "*" --repo $REPOSITORY" | "variable set "*" --repo $REPOSITORY")
     echo "gh $1 set $3" >> "$CASE/requests"
     [ "${GH_FAILS:-}" != "$3" ] || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
     value="$(cat)"; [ -n "$value" ] || { echo "gh: no value for $3" >> "$CASE/refused"; exit 1; }
     printf '%s' "$value" > "$CASE/github/$1/$3"; echo "Set $3" ;;
-  "secret list --repo $REPOSITORY" | "variable list --repo $REPOSITORY")
-    [ "${GH_FAILS:-}" != list ] || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
-    for file in "$CASE/github/$1"/*; do
-      [ ! -f "$file" ] || printf '%s\t%s\n' "$(basename "$file")" "2027-01-01T00:00:00Z"
-    done ;;
   *) echo "gh: $*" >> "$CASE/refused"; exit 1 ;;
 esac
 GH
@@ -70,6 +66,9 @@ GH
 # Sonar, as curl shows it. It reads the configuration as curl does, and keeps each request in the form
 # "POST api/projects/create name=my-app project=jane_my-app", with the parameters in the order of their names.
 #   $CASE/sonar/projects, tokens    what Sonar holds, one key or name per line
+#   $CASE/sonar/analysed            the projects that were analysed, in the same way
+#   $CASE/sonar/main                the main branch of the project on Cloud, "master" in a new one
+#   $CASE/sonar/organization        the organization of the project on Cloud
 #   $CASE/answers/<path, with _>    the status and the body that a case gives to this path, instead of the normal ones
 #   $CASE/curl.status               the status of a curl that reaches nothing
 cat > "$BIN/curl" <<'CURL'
@@ -145,9 +144,17 @@ if ($is_server) {
     answer(200, '{"organizations":[]}') if $parameters{organizations} ne $ENV{FAKE_ORGANIZATION};
     answer(200, '{"organizations":[{"key":"x","actions":{"provision":true}}]}');
   }
-  if ("$method $path" eq "POST project_branches/rename") { answer($exists ? 204 : 404, $exists ? "" : $error) }
+  answer(404, $error) if $path =~ /^project_branches/ && !$exists;
+  answer(200, '{"branches":[{"name":"feature","isMain":false},{"name":"' . ((lines("main"))[0] // "master") . '","isMain":true}]}')
+    if "$method $path" eq "GET project_branches/list";
+  if ("$method $path" eq "POST project_branches/rename") { keep("main", $parameters{name}); answer(204, "") }
 }
-if ("$method $path" eq "GET components/show") { answer($exists ? 200 : 404, $exists ? '{"component":{"key":"x"}}' : $error) }
+if ("$method $path" eq "GET components/show") {
+  answer(404, $error) if !$exists;
+  my $organization = $is_server ? "" : ',"organization":"' . ((lines("organization"))[0] // $ENV{FAKE_ORGANIZATION}) . '"';
+  my $date = (grep { $_ eq $key } lines("analysed")) ? ',"analysisDate":"2027-01-01T10:00:00+0000"' : "";
+  answer(200, qq({"component":{"key":"$key"$organization$date}}));
+}
 if ("$method $path" eq "POST projects/create") { answer(400, $error) if $exists; add("sonar/projects", $key); answer(200, '{"project":{}}') }
 refuse("unknown request $method $path");
 CURL
@@ -237,10 +244,12 @@ CLOUD_CHECK="GET api/authentication/validate
 GET api/organizations/search organizations=$ORGANIZATION"
 SHOW="GET api/components/show component=$KEY"
 GENERATE="POST api/user_tokens/generate name=harness-$KEY-<date> projectKey=$KEY type=PROJECT_ANALYSIS_TOKEN"
-CREATE_ON_SERVER="POST api/projects/create mainBranch=main name=my-app project=$KEY visibility=private
-POST api/new_code_periods/set branch=main project=$KEY type=NUMBER_OF_DAYS value=30
+CREATE_ON_SERVER="POST api/projects/create mainBranch=main name=my-app project=$KEY visibility=private"
+SET_ON_SERVER="POST api/new_code_periods/set branch=main project=$KEY type=NUMBER_OF_DAYS value=30
 POST api/qualityprofiles/add_project language=kotlin project=$KEY qualityProfile=Sonar way comprehensive"
-CREATE_ON_CLOUD="POST api/projects/create name=my-app newCodeDefinitionType=days newCodeDefinitionValue=30 organization=$ORGANIZATION project=$KEY visibility=private
+CREATE_ON_CLOUD="POST api/projects/create name=my-app newCodeDefinitionType=days newCodeDefinitionValue=30 organization=$ORGANIZATION project=$KEY visibility=private"
+BRANCHES="GET api/project_branches/list project=$KEY"
+SET_ON_CLOUD="$BRANCHES
 POST api/project_branches/rename name=main project=$KEY"
 WRITE_SERVER="gh secret set SONAR_HOST_URL
 gh variable set SONAR_PROJECT_KEY
@@ -251,70 +260,95 @@ gh secret set SONAR_TOKEN"
 
 REQ_sonar_6_2_creates_the_project_and_its_connection() {
   setup android; connect; assert_success
-  # The key comes first in GitHub, so that another run can finish this one: see the case on interrupted runs.
-  assert_requests "$SERVER_CHECK" "$SHOW" "gh variable set SONAR_PROJECT_KEY" "$CREATE_ON_SERVER" "$GENERATE" "$WRITE_SERVER" \
-    "GET api/user_tokens/search"
+  assert_requests "$SERVER_CHECK" "$SHOW" "$CREATE_ON_SERVER" "$SET_ON_SERVER" "$GENERATE" "$WRITE_SERVER" "GET api/user_tokens/search"
   assert_names secret SONAR_HOST_URL SONAR_TOKEN; assert_names variable SONAR_PROJECT_KEY
   assert_github secret SONAR_TOKEN "$PROJECT_TOKEN"; assert_github secret SONAR_HOST_URL "$SERVER"
   assert_github variable SONAR_PROJECT_KEY "$KEY"
-  assert_output "$KEY"; assert_output jane/my-app
+  assert_line "Created in Sonar: $KEY"; assert_output jane/my-app
 
   setup ios; connect; assert_success
-  assert_requests "$CLOUD_CHECK" "$SHOW" "gh variable set SONAR_PROJECT_KEY" "$CREATE_ON_CLOUD" "$WRITE_CLOUD"
+  assert_requests "$CLOUD_CHECK" "$SHOW" "$CREATE_ON_CLOUD" "$SET_ON_CLOUD" "$WRITE_CLOUD"
   assert_names secret SONAR_TOKEN; assert_names variable SONAR_ORGANIZATION SONAR_PROJECT_KEY
   assert_github secret SONAR_TOKEN "$CLOUD_TOKEN"; assert_github variable SONAR_ORGANIZATION "$ORGANIZATION"
   assert_github variable SONAR_PROJECT_KEY "$KEY"
   ! printf '%s\n' "$OUT" | grep -i warning || fail "a warning for a project that is up to date"
 }
 
-# connected: what an earlier run left
-connected() {
-  echo "$KEY" >> "$CASE/sonar/projects"; echo "harness-$KEY-20260102T030405Z" >> "$CASE/sonar/tokens"
+in_sonar() { echo "$KEY" >> "$CASE/sonar/projects"; } # the project exists, and was never analysed
+analysed() { in_sonar; echo "$KEY" >> "$CASE/sonar/analysed"; }
+connected() { # what an earlier run and an analysis left
+  analysed; echo "harness-$KEY-20260102T030405Z" >> "$CASE/sonar/tokens"
   echo old > "$CASE/github/secret/SONAR_TOKEN"; echo old > "$CASE/github/variable/SONAR_PROJECT_KEY"
+}
+assert_settings_kept() { # the script changed no setting of the project, and says nothing else
+  ! grep -e '^POST .*\(create\|set\|add_project\|rename\) ' "$CASE/requests" || fail "a setting was changed"
+  assert_line "Found in Sonar: $KEY, with its settings unchanged"
+  ! printf '%s\n' "$OUT" | grep -i created || fail "nothing was created"
 }
 
 REQ_sonar_6_2_replaces_an_existing_connection() {
   setup android; connected; echo old > "$CASE/github/secret/SONAR_HOST_URL"
-  connect; assert_success
-  # The settings of the project belong to the owner.
+  connect; assert_success; assert_settings_kept
   assert_requests "$SERVER_CHECK" "$SHOW" "$GENERATE" "$WRITE_SERVER" "GET api/user_tokens/search" \
     "POST api/user_tokens/revoke name=harness-$KEY-<date>"
   grep -qxF "POST api/user_tokens/revoke name=harness-$KEY-20260102T030405Z" "$CASE/requests" || fail "another token: $(cat "$CASE/requests")"
   assert_github secret SONAR_TOKEN "$PROJECT_TOKEN"; assert_github secret SONAR_HOST_URL "$SERVER"
 
   setup ios; connected; echo old > "$CASE/github/variable/SONAR_ORGANIZATION"
-  connect; assert_success
+  connect; assert_success; assert_settings_kept
   assert_requests "$CLOUD_CHECK" "$SHOW" "$WRITE_CLOUD"
   assert_github secret SONAR_TOKEN "$CLOUD_TOKEN"; assert_github variable SONAR_ORGANIZATION "$ORGANIZATION"
 }
 
-# The owner created it in Sonar: no run of this script did, since GitHub does not hold the key.
-REQ_sonar_6_2_leaves_the_settings_of_a_project_made_by_hand() {
+# An analysed project belongs to its owner, whoever created it and whatever GitHub holds.
+REQ_sonar_6_2_leaves_the_settings_of_an_analysed_project() {
   local platform
   for platform in android ios; do
-    setup "$platform"; echo "$KEY" >> "$CASE/sonar/projects"; connect; assert_success
-    ! grep -e '^POST .*\(create\|set\|add_project\|rename\) ' "$CASE/requests" || fail "$platform: a setting was changed"
+    # Made by hand, and a first run that GitHub stopped.
+    setup "$platform"; analysed; GH_FAILS=SONAR_TOKEN connect
+    [ "$STATUS" != 0 ] || fail "$platform: status 0: $OUT"
+    assert_settings_kept; connect; assert_success; assert_settings_kept
+    # Connected long ago, and disconnected in GitHub.
+    setup "$platform"; connected; rm "$CASE/github/secret/SONAR_TOKEN"; connect; assert_success; assert_settings_kept
   done
 }
 
+# Until the first analysis, each run applies the settings: one that was stopped is finished by the next one.
 REQ_sonar_6_2_finishes_an_interrupted_run() {
-  local platform path
-  for path in android:new_code_periods/set android:qualityprofiles/add_project ios:project_branches/rename; do
-    platform="${path%%:*}"; path="${path#*:}"
-    setup "$platform"; answers "$path" 503; connect
-    [ "$STATUS" != 0 ] || fail "$path: status 0: $OUT"
-    assert_output "HTTP 503"; assert_output "$(AGAIN)"
-    [ ! -e "$CASE/github/secret/SONAR_TOKEN" ] || fail "$path: the connection was written"
-    rm "$CASE/answers/"*; (eval "$(AGAIN)") > /dev/null 2>&1 || fail "$path: the printed command failed"
-    grep -q "^POST api/$path " "$CASE/requests" || fail "$path: the setting is still missing"
-    [ -e "$CASE/github/secret/SONAR_TOKEN" ] || fail "$path: no connection"
+  local platform path step token
+  for step in android:projects/create android:new_code_periods/set android:qualityprofiles/add_project android:user_tokens/generate \
+    ios:projects/create ios:project_branches/list ios:project_branches/rename; do
+    for token in "" old; do # GitHub can hold a connection whose project is not in Sonar any more
+      platform="${step%%:*}"; path="${step#*:}"
+      setup "$platform"; [ -z "$token" ] || echo "$token" > "$CASE/github/secret/SONAR_TOKEN"
+      answers "$path" 503; connect
+      [ "$STATUS" != 0 ] || fail "$path: status 0: $OUT"
+      assert_output "HTTP 503"; assert_output "$(AGAIN)"
+      ! grep '^gh' "$CASE/requests" || fail "$path: GitHub was changed before the project was ready"
+      rm "$CASE/answers/"*; : > "$CASE/requests"
+      OUT="$(eval "$(AGAIN)" 2>&1)" || fail "$path: the printed command failed: $OUT"
+      grep -q " api/$path " "$CASE/requests" || fail "$path: still missing"
+      [ "$platform" = android ] || [ "$(cat "$CASE/sonar/main")" = main ] || fail "$path: the main branch is not main"
+      [ "$path" = projects/create ] || assert_line "Found in Sonar: $KEY, never analysed: its settings were applied"
+      [ "$(cat "$CASE/github/secret/SONAR_TOKEN")" != "$token" ] || fail "$path: no connection"
+    done
   done
-  setup android; answers projects/create 400; connect
-  [ "$STATUS" != 0 ] || fail "status 0: $OUT"
-  assert_output "HTTP 400"; assert_output "$(AGAIN)"
-  setup android; echo "$KEY" >> "$CASE/sonar/projects"; GH_FAILS=list connect # it cannot know whether a run was stopped
-  [ "$STATUS" != 0 ] || fail "status 0: $OUT"
-  assert_output "$(AGAIN)"
+  setup ios; in_sonar; echo main > "$CASE/sonar/main"; connect; assert_success
+  assert_requests "$CLOUD_CHECK" "$SHOW" "$BRANCHES" "$WRITE_CLOUD"
+  setup ios; answers project_branches/list 200 '{"branches":[]}'; connect
+  [ "$STATUS" != 0 ] || fail "status 0 without a main branch: $OUT"
+  assert_output "not the one of Sonar"
+}
+
+REQ_sonar_6_5_refuses_the_project_of_another_organization() {
+  setup ios; analysed; echo another-private-one > "$CASE/sonar/organization"
+  HIDDEN=another-private-one; refuses "another organization"; assert_store_command harness-sonar-cloud-organization
+}
+
+# In a git hook, these variables lead gh to the repository of the hook.
+REQ_sonar_6_2_ignores_the_repository_of_a_hook() {
+  setup ios; export GIT_DIR="$CASE/other/.git" GIT_WORK_TREE="$CASE/other"; connect; assert_success
+  assert_github variable SONAR_PROJECT_KEY "$KEY"
 }
 
 REQ_sonar_6_2_takes_the_key_from_github() {
@@ -393,6 +427,7 @@ REQ_sonar_6_5_stops_when_sonar_refuses() {
   setup android; answers users/current 200 '<html>Sign in</html>'; refuses "not the one of Sonar"
   setup ios; answers authentication/validate 503; refuses "HTTP 503"
   setup ios; answers organizations/search 200 '<html>'; refuses "not the one of Sonar"
+  setup android; answers components/show 200 '<html>'; refuses "not the one of Sonar"
   setup android; answers components/show 403; refuses "HTTP 403"
 
   for address in http://quality.private.example http://localhost.private.example:9000 http://localhost@quality.private.example \
@@ -501,8 +536,8 @@ REQ_sonar_6_2_refuses_wrong_arguments() {
 
 REQ_sonar_6_4_says_which_tool_is_missing() {
   local tool directory; setup android
-  for tool in gh curl jq security; do
-    directory="$BIN"; [ "$tool" != jq ] || directory="$SYSTEM_BIN"
+  for tool in gh curl jq git security; do
+    directory="$BIN"; case "$tool" in jq | git) directory="$SYSTEM_BIN" ;; esac
     mv "$directory/$tool" "$CASE/away"; connect; mv "$CASE/away" "$directory/$tool"
     assert_nothing_created; assert_output "$tool"
   done
@@ -510,14 +545,16 @@ REQ_sonar_6_4_says_which_tool_is_missing() {
 
 run_case REQ_sonar_6_2_creates_the_project_and_its_connection
 run_case REQ_sonar_6_2_replaces_an_existing_connection
-run_case REQ_sonar_6_2_leaves_the_settings_of_a_project_made_by_hand
+run_case REQ_sonar_6_2_leaves_the_settings_of_an_analysed_project
 run_case REQ_sonar_6_2_finishes_an_interrupted_run
 run_case REQ_sonar_6_2_takes_the_key_from_github
+run_case REQ_sonar_6_2_ignores_the_repository_of_a_hook
 run_case REQ_sonar_6_3_reads_the_keychain
 run_case REQ_sonar_6_4_says_how_to_store_a_missing_value
 run_case REQ_sonar_6_4_says_which_tool_is_missing
 run_case REQ_sonar_6_5_stops_when_sonar_refuses
 run_case REQ_sonar_6_5_checks_the_access_only
+run_case REQ_sonar_6_5_refuses_the_project_of_another_organization
 run_case REQ_sonar_6_6_never_shows_a_value
 run_case REQ_sonar_6_2_revokes_the_previous_token_last
 run_case REQ_sonar_6_2_refuses_a_project_without_sonar

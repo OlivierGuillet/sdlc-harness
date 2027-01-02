@@ -231,42 +231,54 @@ write() { # write <secret|variable> <name> <value>
     stop "the $1 $2 could not be written in $repository, for the reason above"
 }
 
-# was_interrupted: was a run stopped after it began to create the project? It writes SONAR_PROJECT_KEY just before,
-# and SONAR_TOKEN at the very end.
-was_interrupted() {
-  local variables secrets
-  variables="$(github variable list --repo "$repository")" && secrets="$(github secret list --repo "$repository")" ||
-    stop "the secrets and the variables of $repository could not be listed, for the reason above"
-  has_name "$variables" SONAR_PROJECT_KEY && ! has_name "$secrets" SONAR_TOKEN
-}
-has_name() { printf '%s\n' "$1" | cut -f 1 | grep -x -e "$2" >/dev/null; } # has_name <list of gh> <name>
-
 # The project in Sonar
 
-# create_project: creates it when Sonar does not have it. Only then does it get its settings: afterwards, they belong
-# to the owner.
-create_project() {
-  if call GET components/show "component=$key"; then
-    was_interrupted || { echo "Found in Sonar: $key"; return; }
-  else
+# prepare_project: creates it when Sonar does not have it, and applies its settings until its first analysis. A run that
+# was stopped is thus finished by the next one, and a project that was analysed belongs to its owner.
+prepare_project() {
+  local organization
+  if ! call GET components/show "component=$key"; then
     [ "$CURL_STATUS$HTTP" = 0404 ] || fail "$SONAR did not say whether it has the project $key: $(reason)"
-    write variable SONAR_PROJECT_KEY "$key"
-    if [ "$platform" = android ]; then
-      call POST projects/create "project=$key" "name=${repository#*/}" visibility=private mainBranch=main
-    else
-      call POST projects/create "organization=$ORGANIZATION" "project=$key" "name=${repository#*/}" visibility=private \
-        newCodeDefinitionType=days newCodeDefinitionValue=30
-    fi || stop "$SONAR could not create the project $key: $(reason)"
+    create_project
+    apply_settings
+    echo "Created in Sonar: $key"
+    return
   fi
+  json -e .component.key >/dev/null || fail "$SONAR did not say whether it has the project $key: $(reason)"
+  if [ "$platform" = ios ]; then
+    organization="$(json '.component.organization // empty')"
+    [ "$organization" = "$ORGANIZATION" ] ||
+      fail "the project $key is in another organization of SonarQube Cloud than the one of the keychain. Store the key of its organization with: $(store_command "$CLOUD_ORGANIZATION")"
+  fi
+  if json -e .component.analysisDate >/dev/null; then
+    echo "Found in Sonar: $key, with its settings unchanged"
+  else
+    apply_settings
+    echo "Found in Sonar: $key, never analysed: its settings were applied"
+  fi
+}
+
+create_project() {
+  if [ "$platform" = android ]; then
+    call POST projects/create "project=$key" "name=${repository#*/}" visibility=private mainBranch=main
+  else
+    call POST projects/create "organization=$ORGANIZATION" "project=$key" "name=${repository#*/}" visibility=private \
+      newCodeDefinitionType=days newCodeDefinitionValue=30
+  fi || stop "$SONAR could not create the project $key: $(reason)"
+}
+
+apply_settings() {
+  local branch
   if [ "$platform" = android ]; then
     call POST new_code_periods/set "project=$key" branch=main type=NUMBER_OF_DAYS value=30 ||
       stop "the last 30 days could not be set as the new code of $key: $(reason)"
     give_profile
-  else # its main branch is "master"
-    call POST project_branches/rename "project=$key" name=main ||
+  else # the main branch of a new project is "master"
+    call GET project_branches/list "project=$key" && branch="$(json -e '.branches[] | select(.isMain) | .name')" ||
+      stop "the branches of $key could not be read in Sonar: $(reason)"
+    [ "$branch" = main ] || call POST project_branches/rename "project=$key" name=main ||
       stop "the main branch of $key could not be named \"main\" in Sonar: $(reason)"
   fi
-  echo "Created in Sonar: $key"
 }
 
 give_profile() {
@@ -319,7 +331,7 @@ esac
 # 1. Checks, which create nothing
 
 missing=""
-for tool in jq curl ${directory:+gh}; do
+for tool in jq curl ${directory:+gh git}; do
   command -v "$tool" >/dev/null 2>&1 && continue
   printf 'error: %s is not installed. Install it, for example with: brew install %s\n' "$tool" "$tool" >&2
   missing=1
@@ -327,14 +339,19 @@ done
 [ -z "$missing" ] || exit 1
 command -v security >/dev/null 2>&1 || fail "the command security is missing. This script reads the keychain of macOS: run it on your Mac"
 
-[ -z "$directory" ] || read_project
+if [ -n "$directory" ]; then
+  # In a git hook, these variables would lead gh to the repository of the hook, which would receive the token.
+  # shellcheck disable=SC2046
+  unset $(git rev-parse --local-env-vars)
+  read_project
+fi
 check_access
 if [ -z "$directory" ]; then echo "Checked: $SONAR accepts the token of the keychain"; exit 0; fi
 read_repository
 
-# 2. The project in Sonar, then its connection in GitHub. SONAR_TOKEN comes last: it tells that all the rest is done.
+# 2. The project in Sonar, then its connection in GitHub, which changes only when all the rest is ready
 
-create_project
+prepare_project
 if [ "$platform" = android ]; then
   create_token
   write secret SONAR_HOST_URL "$ADDRESS"
