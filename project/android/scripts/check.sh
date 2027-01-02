@@ -17,6 +17,7 @@ Usage: scripts/check.sh <command>
   format [file ...]  formats the given Kotlin files, or all of them
   fast               checks the formatting, runs Android Lint and the unit tests
   full               the same, then detekt, which only warns, then the release build
+  coverage           writes what Sonar needs: the coverage of each module and its libraries
   env                prints the JDK and the Android SDK that the other commands use
 USAGE
 }
@@ -121,23 +122,31 @@ format_files() { # format_files <file> ...
   printf '%s\n' "$output"
 }
 
-fast() { gradle spotlessCheck lintDebug testDebugUnitTest --continue; }
+MEASURE=-PharnessCoverage # read by gradle/quality.gradle.kts
+
+fast() { gradle spotlessCheck lintDebug testDebugUnitTest --continue "$@"; } # fast [option of Gradle]
 
 full() {
   local prefix="warning: "
-  fast || return
-  if ! gradle detekt --continue; then
+  set --
+  # Only when Sonar is chosen.
+  [ ! -f "$ROOT/sonar-project.properties" ] || set -- "$MEASURE"
+  fast "$@" || return
+  if ! gradle detekt --continue "$@"; then
     [ "${GITHUB_ACTIONS:-}" != true ] || prefix="::warning::"
     printf '%s\n' "${prefix}detekt reported problems or could not run, see its output above. The check goes on."
   fi
-  gradle assembleRelease
+  gradle assembleRelease "$@"
 }
+
+# Does not run the tests again after "full".
+coverage() { gradle createDebugUnitTestCoverageReport sonarLibraries "$MEASURE"; }
 
 command="${1:-}"
 [ "$#" -eq 0 ] || shift
 
 case "$command" in
-  fast | full | env)
+  fast | full | coverage | env)
     if [ "$#" -gt 0 ]; then
       error "$command takes no argument: $*"
       usage
@@ -157,6 +166,7 @@ case "$command" in
     ;;
   fast) require_tools; fast ;;
   full) require_tools; full ;;
+  coverage) require_tools; coverage ;;
   env)
     require_tools
     printf 'JAVA_HOME=%s\nANDROID_HOME=%s\n' "$JAVA_HOME" "$ANDROID_HOME"

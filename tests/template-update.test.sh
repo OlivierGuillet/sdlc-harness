@@ -11,7 +11,8 @@ ANSWERS_TEMPLATE='{{ _copier_conf.answers_file }}.jinja'
 # The last commit whose template had no iOS project.
 BEFORE_IOS=302ac1c
 
-# The last version without Sonar.
+# The last version without Sonar. Once a version with Sonar is released, remove REQ_sonar_1_3 from this file, with
+# CHANGED_WITHOUT_SONAR: every later change of the template would otherwise have to join that list.
 BEFORE_SONAR=v1.1.1
 
 # An update creates this file when the project chooses Sonar, then leaves it alone: _skip_if_exists of copier.yml.
@@ -22,7 +23,8 @@ SONAR_SETTINGS=sonar-project.properties
 PLATFORM=android
 SONAR=server
 # The files that differ on purpose from $BEFORE_SONAR in a project without Sonar, one per line, in alphabetical order.
-CHANGED_WITHOUT_SONAR=""
+CHANGED_WITHOUT_SONAR="gradle/quality.gradle.kts
+scripts/check.sh"
 TOOLING_FILES="$ANSWERS
 .editorconfig
 .github/dependabot.yml
