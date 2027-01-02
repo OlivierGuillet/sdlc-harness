@@ -210,14 +210,21 @@ REQ_sonar_5_4_sends_nothing_else() {
   [ "$(cat "$OPTIONS")" = 0 ] || fail "the options of the pushes of the user are sent"
 }
 
-# The last setting would give the project a reference to a commit that it does not have.
-REQ_sonar_5_4_leaves_the_repository_of_the_user_as_it_was() {
-  new_pair; git -C "$P" config --add remote.origin.fetch '+refs/harness/*:refs/harness/*'
-  local before; before="$(cd "$P/.git" && find objects refs -type f | sort)"
-  store; [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
-  assert_stored_once
-  [ "$(cd "$P/.git" && find objects refs -type f | sort)" = "$before" ] || fail "added: $(git -C "$P" for-each-ref; git -C "$P" count-objects)"
-  git -C "$P" fetch -q origin && git -C "$P" fsck --strict > /dev/null 2>&1 || fail "the repository is damaged"
+# When the project fetches the coverages, git also writes the one that it pushes, under the name that the project gives
+# to them: its objects have to stay.
+REQ_sonar_5_4_damages_no_repository_that_fetches_the_coverages() {
+  local names kept problems log
+  for names in 'refs/harness/*:refs/remotes/origin/harness/*' 'refs/*:refs/remotes/origin/*' \
+    'refs/harness/coverage/*:refs/cov/*' 'refs/harness/*:refs/harness/*'; do
+    new_pair; git -C "$P" config --add remote.origin.fetch "+$names"
+    store; [ "$STATUS" = 0 ] || fail "$names: status $STATUS: $OUT"
+    assert_stored_once
+    kept="$(git -C "$P" for-each-ref --format='%(refname)' | grep -v '^refs/heads/')"
+    [ -n "$kept" ] || fail "$names: no reference in the project, so this proves nothing"
+    problems="$(git -C "$P" fsck --no-dangling --no-progress 2>&1)" && [ -z "$problems" ] || fail "$names: fsck: $problems"
+    log="$(git -C "$P" log --all --format=%s 2>&1)" || fail "$names: log: $log"
+    case "$log" in *Coverage*) ;; *) fail "$names: log: $log" ;; esac
+  done
 }
 
 # The name holds the tree of the files that were measured, which HEAD does not have yet.
@@ -307,7 +314,7 @@ run_case REQ_sonar_5_2_two_pushes_at_the_same_time_go_on
 run_case REQ_sonar_5_3_names_no_person
 run_case REQ_sonar_5_4_creates_no_branch_and_no_tag
 run_case REQ_sonar_5_4_sends_nothing_else
-run_case REQ_sonar_5_4_leaves_the_repository_of_the_user_as_it_was
+run_case REQ_sonar_5_4_damages_no_repository_that_fetches_the_coverages
 run_case REQ_sonar_5_5_names_the_files_on_the_disk
 run_case REQ_sonar_5_6_stores_by_hand
 run_case REQ_sonar_5_6_stores_nothing_by_hand_when_the_check_fails
