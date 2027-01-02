@@ -52,8 +52,8 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-24.04
-    # The last three steps, those of Sonar, have 19 minutes of their own.
-    timeout-minutes: 50
+    # With Sonar, 20 minutes more: its three steps, the last ones, can take 19.
+    timeout-minutes: ${{ (inputs.sonar-project-key || inputs.sonar-address) && 50 || 30 }}
     outputs:
       sonar: ${{ steps.sonar.outputs.result }}
     steps:

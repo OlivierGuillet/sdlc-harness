@@ -133,7 +133,7 @@ expect_linux_runners() { # expect_linux_runners <workflow> ...
 
 REQ_android_template_5_2_runs_the_full_check_on_linux() {
   local workspace; workspace="$(new_project)"
-  expect_yaml "$SHARED" '[.jobs[] | [.["runs-on"], .["timeout-minutes"]]]' '[["ubuntu-24.04",50]]'
+  expect_yaml "$SHARED" '[.jobs[]["runs-on"]]' '["ubuntu-24.04"]'
   fake_check "$workspace/project"
   export CHECK_LOG="$workspace/check.log"
   run_steps 'running("scripts/check.sh full")' "$workspace" || fail "the check failed"
@@ -295,7 +295,7 @@ REQ_android_template_5_12_uses_linux_runners_only() { # needs Copier
 
 REQ_ios_template_5_2_runs_the_lint_on_linux() {
   local WORKFLOW="$IOS" workspace; workspace="$(new_project)"
-  expect_yaml "$IOS" '.jobs | map_values([.name, .["runs-on"], .["timeout-minutes"]])' '{"check":["Check","ubuntu-24.04",35]}'
+  expect_yaml "$IOS" '.jobs | map_values([.name, .["runs-on"]])' '{"check":["Check","ubuntu-24.04"]}'
   fake_check "$workspace/project"
   export CHECK_LOG="$workspace/check.log"
   run_steps 'steps | map(select(.name == "Check the lint"))' "$workspace" || fail "the check failed"
@@ -387,9 +387,9 @@ REQ_ios_template_5_14_says_what_was_not_checked() {
 
 # The analysis of Sonar, in the last steps of both shared workflows.
 
-SONAR_STEPS='["Prepare the analysis","Install the Sonar scanner","Send the analysis"]'
+ANALYSIS_STEPS='["Prepare the analysis","Install the Sonar scanner","Send the analysis"]'
 KEY=jane_my-app
-SONAR_SECRET="$(printf '%s%s' sq p_0f1e2d3c4b5a6978)" # fake, assembled here like SECRET
+FAKE_TOKEN="$(printf '%s%s' sq p_0f1e2d3c4b5a6978)" # fake, assembled here like SECRET
 
 # setup_analysis <android|ios>: sets WORKFLOW and W, a workspace whose project chose Sonar. Each script that the steps
 # call is a stand-in that writes its name and its arguments in $CALLS, and what it receives in $CALLS.<name>. The one
@@ -398,7 +398,7 @@ setup_analysis() {
   local script
   PLATFORM="$1"; WORKFLOW="$SHARED"; [ "$1" = android ] || WORKFLOW="$IOS"
   W="$(new_project)"
-  unset GH_TOKEN SONAR_TOKEN SONAR_HOST_URL # those of the person who runs the tests
+  unset GH_TOKEN ${!SONAR_@} # those of the person who runs the tests
   export CALLS="$W/calls" RUNNER_TEMP="$W/runner temp" GITHUB_STEP_SUMMARY="$W/summary" FAILING=""
   mkdir -p "$RUNNER_TEMP" "$W/project/scripts" "$W/harness/ci"
   echo sonar.sources=app > "$W/project/sonar-project.properties"
@@ -417,7 +417,8 @@ FAKE
 
 # run_analysis [<name>=<value> ...]: runs the steps of Sonar as GitHub does, with their conditions, their values and
 # continue-on-error. Unless a value of an expression says otherwise, the job works on a push to main, its other steps
-# have passed, and the caller gives nothing. $W/outcomes gets the outcome of each step, then the one of the job.
+# have passed, and the caller gives nothing. $W/outcomes gets the time limit of the job, the outcome of each step, then
+# the one of the job.
 run_analysis() {
   rm -f "$CALLS" "$CALLS".*; : > "$CALLS"
   (cd "$W" && ruby -ryaml - "$WORKFLOW" "$@" > outcomes) <<'RUNNER' || fail "the steps cannot be run"
@@ -443,7 +444,9 @@ run_analysis() {
       eval(code.gsub(names) { |name| values[name].empty? ? "nil" : values[name].inspect })
     end
 
-    steps = YAML.load_file(ARGV[0])["jobs"]["check"]["steps"].select { |step| step["name"] =~ /Sonar|analysis/ }
+    check = YAML.load_file(ARGV[0])["jobs"]["check"]
+    puts "limit: #{evaluate.call(check["timeout-minutes"])}"
+    steps = check["steps"].select { |step| step["name"] =~ /Sonar|analysis/ }
     abort "no step" if steps.empty?
     job = "success"
     steps.each do |step|
@@ -483,7 +486,7 @@ expect_given() { # expect_given <script> [<name>=<value> ...]: what it received,
   [ "$#" -eq 0 ] || expected="$(printf '%s\n' "$@")"
   [ "$(cat "$CALLS.$script")" = "$expected" ] || fail "$PLATFORM: $script received $(cat "$CALLS.$script")"
 }
-expect_outcome() { # expect_outcome <step or "job"> <outcome>
+expect_outcome() { # expect_outcome <step, "job" or "limit"> <outcome>
   grep -qxF -e "$1: $2" "$W/outcomes" || fail "$PLATFORM: not \"$1: $2\": $(cat "$W/outcomes")"
 }
 PULL_REQUEST=(github.event_name=pull_request github.ref=refs/pull/12/merge github.event.pull_request.number=12
@@ -500,10 +503,13 @@ REQ_sonar_2_1_analyses_main_after_the_checks() {
   local platform
   for platform in android ios; do
     setup_analysis "$platform"
-    expect_steps 'steps[-3:] | map(.name)' "$SONAR_STEPS"
+    expect_steps 'steps[-3:] | map(.name)' "$ANALYSIS_STEPS"
     run_analysis; expect_analysis; expect_outcome job success
     # The scanner is then on the path.
     [ "$(cat "$W/added")" = "$RUNNER_TEMP/sonar-scanner/bin" ] || fail "path: $(cat "$W/added")"
+    # Sonar would take any other branch for main.
+    run_analysis github.ref=refs/heads/feat/new; expect_calls; expect_outcome job success
+    run_analysis github.event_name=schedule; expect_calls
   done
 }
 
@@ -519,9 +525,6 @@ REQ_sonar_2_2_analyses_the_pull_requests_of_ios() {
 REQ_sonar_2_3_analyses_no_pull_request_of_android() {
   setup_analysis android
   run_analysis "${PULL_REQUEST[@]}"; expect_calls; expect_outcome job success
-  # SonarQube Community would take any other branch for main.
-  run_analysis github.ref=refs/heads/feat/new; expect_calls
-  run_analysis github.event_name=schedule; expect_calls
 }
 
 REQ_sonar_2_4_analyses_nothing_after_a_failed_check() {
@@ -538,19 +541,21 @@ REQ_sonar_1_3_does_nothing_without_sonar() {
   for platform in android ios; do
     setup_analysis "$platform"; rm "$W/project/sonar-project.properties"
     run_analysis; expect_calls; expect_outcome job success
+    expect_outcome limit "$([ "$platform" = android ] && echo 30 || echo 15)"
     run_analysis inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1; expect_calls
   done
 }
 
 REQ_sonar_3_2_cannot_fail_the_job() {
-  local platform prepare
+  local platform prepare limit
   for platform in android ios; do
     setup_analysis "$platform"
     prepare=check.sh; [ "$platform" = android ] || prepare=stored-coverage.sh
     expect_steps 'steps[-3:] | map([.["continue-on-error"], .["timeout-minutes"]])' '[[true,5],[true,3],[true,11]]'
-    # The job gained 20 minutes: what was there before keeps its own.
-    expect_steps '.jobs.check["timeout-minutes"] - (steps[-3:] | map(.["timeout-minutes"]) | add)' \
-      "$([ "$platform" = android ] && echo 31 || echo 16)"
+    # With Sonar, the job has 20 minutes more than without, and these steps take 19: the checks keep their own.
+    limit="$([ "$platform" = android ] && echo 50 || echo 35)"
+    run_analysis inputs.sonar-project-key=$KEY; expect_outcome limit "$limit"
+    run_analysis inputs.artifact=project inputs.sonar-address=http://127.0.0.1:1; expect_outcome limit "$limit"
 
     # ci/sonar.sh says what is missing: it runs whatever happened to the two others.
     FAILING="$prepare"; run_analysis
@@ -566,16 +571,16 @@ REQ_sonar_3_2_cannot_fail_the_job() {
 
 REQ_sonar_7_1_gives_the_token_to_one_step() {
   setup_analysis android
-  run_analysis secrets.SONAR_TOKEN="$SONAR_SECRET" secrets.SONAR_HOST_URL=https://sonar.example.com \
+  run_analysis secrets.SONAR_TOKEN="$FAKE_TOKEN" secrets.SONAR_HOST_URL=https://sonar.example.com \
     inputs.sonar-project-key=$KEY
   expect_given check.sh; expect_given install-sonar-scanner.sh
   expect_given sonar.sh SONAR_HOST_URL=https://sonar.example.com SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY \
-    SONAR_TOKEN="$SONAR_SECRET"
+    SONAR_TOKEN="$FAKE_TOKEN"
   setup_analysis ios
-  run_analysis secrets.SONAR_TOKEN="$SONAR_SECRET" inputs.sonar-project-key=$KEY inputs.sonar-organization=jane-org
+  run_analysis secrets.SONAR_TOKEN="$FAKE_TOKEN" inputs.sonar-project-key=$KEY inputs.sonar-organization=jane-org
   expect_given stored-coverage.sh GH_TOKEN=job-token; expect_given install-sonar-scanner.sh
   expect_given sonar.sh SONAR_ORGANIZATION=jane-org SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY \
-    SONAR_TOKEN="$SONAR_SECRET"
+    SONAR_TOKEN="$FAKE_TOKEN"
 }
 
 # No new artifact, and no cache of what the scanner keeps.
@@ -629,7 +634,7 @@ REQ_sonar_8_3_refuses_the_test_address_without_an_artifact() {
   for platform in android ios; do
     setup_analysis "$platform"
     expect_steps 'steps[0].name' "\"$refusal\""
-    run_analysis inputs.sonar-address=http://127.0.0.1:1 secrets.SONAR_TOKEN="$SONAR_SECRET"
+    run_analysis inputs.sonar-address=http://127.0.0.1:1 secrets.SONAR_TOKEN="$FAKE_TOKEN"
     expect_calls; expect_outcome "$refusal" failure; expect_outcome job failure
     grep -q '^::error::.*sonar-address.*artifact' "$W/log" || fail "no reason: $(cat "$W/log")"
     run_analysis inputs.sonar-address=http://127.0.0.1:1 inputs.artifact=project
@@ -644,7 +649,7 @@ REQ_sonar_8_3_forces_the_analysis_with_the_test_address() {
   run_analysis "${PULL_REQUEST[@]}" "${given[@]}"; expect_analysis
   expect_given sonar.sh SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY SONAR_TEST_ADDRESS=http://127.0.0.1:1 SONAR_TOKEN=none
   setup_analysis ios
-  run_analysis "${given[@]}"; expect_analysis
+  run_analysis github.ref=refs/heads/feat/new "${given[@]}"; expect_analysis
   expect_given sonar.sh SONAR_ORGANIZATION=none SONAR_PREPARED=success SONAR_PROJECT_KEY=$KEY \
     SONAR_TEST_ADDRESS=http://127.0.0.1:1 SONAR_TOKEN=none
 }

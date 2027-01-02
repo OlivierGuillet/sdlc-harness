@@ -30,8 +30,7 @@ exit "$(cat "$FAKE/status" 2> /dev/null || echo 0)"
 SCANNER
   chmod +x "$FAKE/bin/sonar-scanner"; PATH="$FAKE/bin:$PATH"
   export GITHUB_STEP_SUMMARY="$FAKE/summary.md" GITHUB_OUTPUT="$FAKE/outputs" GITHUB_ACTIONS=true
-  unset SONAR_TEST_ADDRESS SONAR_PULL_REQUEST SONAR_PULL_REQUEST_BRANCH SONAR_PULL_REQUEST_BASE SONAR_REVISION
-  unset SONAR_HOST_URL SONAR_ORGANIZATION SONAR_TIMEOUT
+  unset ${!SONAR_@} # those of the case before, and of the person who runs the tests
   export SONAR_TOKEN="$TOKEN" SONAR_PROJECT_KEY=jane_my-app SONAR_PREPARED=success
   P="$(new_project)"; R="$FAKE/the reports"; mkdir "$R"
   if [ "$PLATFORM" = android ]; then

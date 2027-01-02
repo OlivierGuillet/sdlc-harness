@@ -48,8 +48,8 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-24.04
-    # The last three steps, those of Sonar, have 19 minutes of their own.
-    timeout-minutes: 35
+    # With Sonar, 20 minutes more: its three steps, the last ones, can take 19.
+    timeout-minutes: ${{ (inputs.sonar-project-key || inputs.sonar-address) && 35 || 15 }}
     outputs:
       sonar: ${{ steps.sonar.outputs.result }}
     steps:
@@ -128,10 +128,13 @@ jobs:
       # success() is therefore still true, and only looks at the checks above.
       #
       # This one reads the coverages that the pre-push hook stored in the repository. An artifact has none there: GitHub knows
-      # the calling repository only.
+      # the calling repository only. Sonar would take a push to another branch for main.
       - name: Prepare the analysis
         id: prepare
-        if: ${{ success() && hashFiles('project/sonar-project.properties') }}
+        if: >-
+          ${{ success() && hashFiles('project/sonar-project.properties')
+          && (inputs.sonar-address || github.event_name == 'pull_request'
+          || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         continue-on-error: true
         timeout-minutes: 5
         env:
