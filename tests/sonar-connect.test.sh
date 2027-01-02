@@ -67,7 +67,7 @@ GH
 # "POST api/projects/create name=my-app project=jane_my-app", with the parameters in the order of their names.
 #   $CASE/sonar/projects, tokens    what Sonar holds, one key or name per line
 #   $CASE/sonar/analysed            the projects that were analysed, in the same way
-#   $CASE/sonar/main                the main branch of the project on Cloud, "master" in a new one
+#   $CASE/sonar/main                the main branch of the project, "master" in a new one unless the creation says it
 #   $CASE/sonar/organization        the organization of the project on Cloud
 #   $CASE/answers/<path, with _>    the status and the body that a case gives to this path, instead of the normal ones
 #   $CASE/curl.status               the status of a curl that reaches nothing
@@ -126,9 +126,17 @@ answer(401, "") if !$good;
 
 my $key = $parameters{project} // $parameters{component} // $parameters{projectKey} // "";
 my $exists = grep { $_ eq $key } lines("projects");
+my $main = (lines("main"))[0] // "master";
+answer(404, $error) if $path =~ /^project_branches/ && !$exists;
+answer(200, '{"branches":[{"name":"feature","isMain":false},{"name":"' . $main . '","isMain":true}]}')
+  if "$method $path" eq "GET project_branches/list";
+if ("$method $path" eq "POST project_branches/rename") { keep("main", $parameters{name}); answer(204, "") }
 if ($is_server) {
   answer(200, '{"login":"jane","permissions":{"global":["scan","admin"]}}') if "$method $path" eq "GET users/current";
-  if ("$method $path" eq "POST new_code_periods/set") { answer($exists ? 204 : 404, $exists ? "" : $error) }
+  if ("$method $path" eq "POST new_code_periods/set") {
+    my $known = $exists && $parameters{branch} eq $main;
+    answer($known ? 204 : 404, $known ? "" : $error);
+  }
   if ("$method $path" eq "POST qualityprofiles/add_project") { answer($exists ? 204 : 404, $exists ? "" : $error) }
   if ("$method $path" eq "POST user_tokens/generate") {
     answer(400, $error) if !$exists || grep { $_ eq $parameters{name} } lines("tokens");
@@ -144,18 +152,14 @@ if ($is_server) {
     answer(200, '{"organizations":[]}') if $parameters{organizations} ne $ENV{FAKE_ORGANIZATION};
     answer(200, '{"organizations":[{"key":"x","actions":{"provision":true}}]}');
   }
-  answer(404, $error) if $path =~ /^project_branches/ && !$exists;
-  answer(200, '{"branches":[{"name":"feature","isMain":false},{"name":"' . ((lines("main"))[0] // "master") . '","isMain":true}]}')
-    if "$method $path" eq "GET project_branches/list";
-  if ("$method $path" eq "POST project_branches/rename") { keep("main", $parameters{name}); answer(204, "") }
 }
 if ("$method $path" eq "GET components/show") {
   answer(404, $error) if !$exists;
-  my $organization = $is_server ? "" : ',"organization":"' . ((lines("organization"))[0] // $ENV{FAKE_ORGANIZATION}) . '"';
+  my $organization = $is_server || -f "$case/sonar/no-organization" ? "" : ',"organization":"' . ((lines("organization"))[0] // $ENV{FAKE_ORGANIZATION}) . '"';
   my $date = (grep { $_ eq $key } lines("analysed")) ? ',"analysisDate":"2027-01-01T10:00:00+0000"' : "";
   answer(200, qq({"component":{"key":"$key"$organization$date}}));
 }
-if ("$method $path" eq "POST projects/create") { answer(400, $error) if $exists; add("sonar/projects", $key); answer(200, '{"project":{}}') }
+if ("$method $path" eq "POST projects/create") { answer(400, $error) if $exists; add("sonar/projects", $key); keep("main", $parameters{mainBranch} // "master"); answer(200, '{"project":{}}') }
 refuse("unknown request $method $path");
 CURL
 # The name of a token holds the time. Here, each run has its own second, as in real life.
@@ -245,12 +249,13 @@ GET api/organizations/search organizations=$ORGANIZATION"
 SHOW="GET api/components/show component=$KEY"
 GENERATE="POST api/user_tokens/generate name=harness-$KEY-<date> projectKey=$KEY type=PROJECT_ANALYSIS_TOKEN"
 CREATE_ON_SERVER="POST api/projects/create mainBranch=main name=my-app project=$KEY visibility=private"
+BRANCHES="GET api/project_branches/list project=$KEY"
+RENAME="POST api/project_branches/rename name=main project=$KEY"
 SET_ON_SERVER="POST api/new_code_periods/set branch=main project=$KEY type=NUMBER_OF_DAYS value=30
 POST api/qualityprofiles/add_project language=kotlin project=$KEY qualityProfile=Sonar way comprehensive"
 CREATE_ON_CLOUD="POST api/projects/create name=my-app newCodeDefinitionType=days newCodeDefinitionValue=30 organization=$ORGANIZATION project=$KEY visibility=private"
-BRANCHES="GET api/project_branches/list project=$KEY"
 SET_ON_CLOUD="$BRANCHES
-POST api/project_branches/rename name=main project=$KEY"
+$RENAME"
 WRITE_SERVER="gh secret set SONAR_HOST_URL
 gh variable set SONAR_PROJECT_KEY
 gh secret set SONAR_TOKEN"
@@ -260,7 +265,7 @@ gh secret set SONAR_TOKEN"
 
 REQ_sonar_6_2_creates_the_project_and_its_connection() {
   setup android; connect; assert_success
-  assert_requests "$SERVER_CHECK" "$SHOW" "$CREATE_ON_SERVER" "$SET_ON_SERVER" "$GENERATE" "$WRITE_SERVER" "GET api/user_tokens/search"
+  assert_requests "$SERVER_CHECK" "$SHOW" "$CREATE_ON_SERVER" "$BRANCHES" "$SET_ON_SERVER" "$GENERATE" "$WRITE_SERVER" "GET api/user_tokens/search"
   assert_names secret SONAR_HOST_URL SONAR_TOKEN; assert_names variable SONAR_PROJECT_KEY
   assert_github secret SONAR_TOKEN "$PROJECT_TOKEN"; assert_github secret SONAR_HOST_URL "$SERVER"
   assert_github variable SONAR_PROJECT_KEY "$KEY"
@@ -316,7 +321,7 @@ REQ_sonar_6_2_leaves_the_settings_of_an_analysed_project() {
 # Until the first analysis, each run applies the settings: one that was stopped is finished by the next one.
 REQ_sonar_6_2_finishes_an_interrupted_run() {
   local platform path step token
-  for step in android:projects/create android:new_code_periods/set android:qualityprofiles/add_project android:user_tokens/generate \
+  for step in android:projects/create android:project_branches/list android:new_code_periods/set android:qualityprofiles/add_project android:user_tokens/generate \
     ios:projects/create ios:project_branches/list ios:project_branches/rename; do
     for token in "" old; do # GitHub can hold a connection whose project is not in Sonar any more
       platform="${step%%:*}"; path="${step#*:}"
@@ -328,21 +333,36 @@ REQ_sonar_6_2_finishes_an_interrupted_run() {
       rm "$CASE/answers/"*; : > "$CASE/requests"
       OUT="$(eval "$(AGAIN)" 2>&1)" || fail "$path: the printed command failed: $OUT"
       grep -q " api/$path " "$CASE/requests" || fail "$path: still missing"
-      [ "$platform" = android ] || [ "$(cat "$CASE/sonar/main")" = main ] || fail "$path: the main branch is not main"
-      [ "$path" = projects/create ] || assert_line "Found in Sonar: $KEY, never analysed: its settings were applied"
+      [ "$(cat "$CASE/sonar/main")" = main ] || fail "$path: the main branch is not main"
+      [ "$path" = projects/create ] || assert_output "Found in Sonar: $KEY, never analysed. Set now: "
       [ "$(cat "$CASE/github/secret/SONAR_TOKEN")" != "$token" ] || fail "$path: no connection"
     done
   done
   setup ios; in_sonar; echo main > "$CASE/sonar/main"; connect; assert_success
-  assert_requests "$CLOUD_CHECK" "$SHOW" "$BRANCHES" "$WRITE_CLOUD"
+  assert_requests "$CLOUD_CHECK" "$SHOW" "$BRANCHES" "$WRITE_CLOUD"; assert_settings_kept
   setup ios; answers project_branches/list 200 '{"branches":[]}'; connect
   [ "$STATUS" != 0 ] || fail "status 0 without a main branch: $OUT"
   assert_output "not the one of Sonar"
 }
 
+# Made by hand and never analysed: the output names what was set, and nothing else.
+REQ_sonar_6_2_says_which_settings_it_applied() {
+  local found="Found in Sonar: $KEY, never analysed. Set now: " days="the last 30 days as new code"
+  setup ios; in_sonar; connect; assert_success
+  assert_requests "$CLOUD_CHECK" "$SHOW" "$SET_ON_CLOUD" "$WRITE_CLOUD"; assert_line "${found}main as the main branch"
+
+  setup android; in_sonar; connect; assert_success # the server knows no branch "main" before the change of name
+  assert_requests "$SERVER_CHECK" "$SHOW" "$BRANCHES" "$RENAME" "$SET_ON_SERVER" "$GENERATE" "$WRITE_SERVER" "GET api/user_tokens/search"
+  assert_line "${found}main as the main branch, $days, the Kotlin profile \"Sonar way comprehensive\""
+  setup android; in_sonar; echo main > "$CASE/sonar/main"; answers qualityprofiles/add_project 404; connect; assert_success
+  assert_line "$found$days"
+}
+
 REQ_sonar_6_5_refuses_the_project_of_another_organization() {
   setup ios; analysed; echo another-private-one > "$CASE/sonar/organization"
   HIDDEN=another-private-one; refuses "another organization"; assert_store_command harness-sonar-cloud-organization
+  rm "$CASE/sonar/organization"; touch "$CASE/sonar/no-organization"; refuses "did not say in which organization"
+  ! printf '%s\n' "$OUT" | grep "another organization" || fail "not the cause"
 }
 
 # In a git hook, these variables lead gh to the repository of the hook.
@@ -459,7 +479,7 @@ REQ_sonar_6_6_never_shows_a_value() {
     run_script bash -xv "$SCRIPT" "$P"; assert_success
     run_script env SHELLOPTS=xtrace "$SCRIPT" "$P"; assert_success
     # Every process of the user can read the environment of another one. A name that is already exported stays so.
-    export TOKEN=x ADDRESS=x VALUE=x BODY=x NEW_TOKEN=x token=x value=x answer=x
+    export TOKEN=x ADDRESS=x VALUE=x BODY=x NEW_TOKEN=x token=x value=x answer=x organization=x parameter=x
     run_script bash -a "$SCRIPT" "$P"; assert_success
   done
   # The configuration of the user could send the token elsewhere, or write the exchange in a file.
@@ -547,6 +567,7 @@ run_case REQ_sonar_6_2_creates_the_project_and_its_connection
 run_case REQ_sonar_6_2_replaces_an_existing_connection
 run_case REQ_sonar_6_2_leaves_the_settings_of_an_analysed_project
 run_case REQ_sonar_6_2_finishes_an_interrupted_run
+run_case REQ_sonar_6_2_says_which_settings_it_applied
 run_case REQ_sonar_6_2_takes_the_key_from_github
 run_case REQ_sonar_6_2_ignores_the_repository_of_a_hook
 run_case REQ_sonar_6_3_reads_the_keychain

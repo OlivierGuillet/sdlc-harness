@@ -11,7 +11,8 @@
 set +xva # a trace would show the values, and "a" exports them
 set -euo pipefail
 unset CDPATH # it makes cd print the directory
-unset ADDRESS TOKEN NEW_TOKEN VALUE BODY ORGANIZATION # a name that is already exported would stay so
+# A name that is already exported would stay so, and "local" keeps that. These are all the names that hold a value.
+unset ADDRESS TOKEN NEW_TOKEN VALUE BODY ORGANIZATION answer value parameter organization host
 exec </dev/null # for every command below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -246,7 +247,8 @@ prepare_project() {
   fi
   json -e .component.key >/dev/null || fail "$SONAR did not say whether it has the project $key: $(reason)"
   if [ "$platform" = ios ]; then
-    organization="$(json '.component.organization // empty')"
+    organization="$(json -e .component.organization)" ||
+      fail "$SONAR did not say in which organization the project $key is: $(reason)"
     [ "$organization" = "$ORGANIZATION" ] ||
       fail "the project $key is in another organization of SonarQube Cloud than the one of the keychain. Store the key of its organization with: $(store_command "$CLOUD_ORGANIZATION")"
   fi
@@ -254,7 +256,7 @@ prepare_project() {
     echo "Found in Sonar: $key, with its settings unchanged"
   else
     apply_settings
-    echo "Found in Sonar: $key, never analysed: its settings were applied"
+    echo "Found in Sonar: $key, ${applied:+never analysed. Set now: }${applied:-with its settings unchanged}"
   fi
 }
 
@@ -267,24 +269,28 @@ create_project() {
   fi || stop "$SONAR could not create the project $key: $(reason)"
 }
 
+# apply_settings: sets applied, the list of what it changed. On Cloud, the new code period comes with the creation.
 apply_settings() {
   local branch
-  if [ "$platform" = android ]; then
-    call POST new_code_periods/set "project=$key" branch=main type=NUMBER_OF_DAYS value=30 ||
-      stop "the last 30 days could not be set as the new code of $key: $(reason)"
-    give_profile
-  else # the main branch of a new project is "master"
-    call GET project_branches/list "project=$key" && branch="$(json -e '.branches[] | select(.isMain) | .name')" ||
-      stop "the branches of $key could not be read in Sonar: $(reason)"
-    [ "$branch" = main ] || call POST project_branches/rename "project=$key" name=main ||
+  applied=""
+  call GET project_branches/list "project=$key" && branch="$(json -e '.branches[] | select(.isMain) | .name')" ||
+    stop "the branches of $key could not be read in Sonar: $(reason)"
+  if [ "$branch" != main ]; then # "master", in a new project of Cloud
+    call POST project_branches/rename "project=$key" name=main ||
       stop "the main branch of $key could not be named \"main\" in Sonar: $(reason)"
+    applied="main as the main branch"
   fi
-}
-
-give_profile() {
-  call POST qualityprofiles/add_project language=kotlin "project=$key" "qualityProfile=$PROFILE" && return
-  [ "$CURL_STATUS$HTTP" = 0404 ] || stop "the profile \"$PROFILE\" could not be given to $key: $(reason)"
-  echo "Your server has no Kotlin profile \"$PROFILE\": choose it for $key in Sonar after an update of the server."
+  [ "$platform" = android ] || return 0
+  call POST new_code_periods/set "project=$key" branch=main type=NUMBER_OF_DAYS value=30 ||
+    stop "the last 30 days could not be set as the new code of $key: $(reason)"
+  applied="$applied${applied:+, }the last 30 days as new code"
+  if call POST qualityprofiles/add_project language=kotlin "project=$key" "qualityProfile=$PROFILE"; then
+    applied="$applied, the Kotlin profile \"$PROFILE\""
+  elif [ "$CURL_STATUS$HTTP" = 0404 ]; then
+    echo "Your server has no Kotlin profile \"$PROFILE\": choose it for $key in Sonar after an update of the server."
+  else
+    stop "the profile \"$PROFILE\" could not be given to $key: $(reason)"
+  fi
 }
 
 # create_token: sets NEW_TOKEN, which can only analyse this project, and new_name
