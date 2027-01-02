@@ -759,11 +759,15 @@ REQ_android_template_9_1_installs_the_tools_of_the_tests() {
   export CALLS="$workspace/calls" RUNNER_TEMP="$TMP_ROOT/runner temp" GITHUB_PATH="$workspace/github path"
   export COPIER_VERSION=9.19.3
   fake_script "$workspace/ci/install-security-tools.sh" 0
+  fake_script "$workspace/ci/install-sonar-scanner.sh" 0
+  fake_script "$RUNNER_TEMP/sonar-scanner/bin/sonar-scanner" 0
   fake_script "$workspace/bin/pipx" 0
   PATH="$workspace/bin:$PATH" run_steps '.jobs.tests.steps[:-1] | map(select(.run))' "$workspace" || fail "a step failed"
   # The first one brings gitleaks, with the version and the checksum of the shared workflow.
   [ "$(LC_ALL=C sort "$CALLS")" = "install-security-tools.sh|$RUNNER_TEMP/security-tools
-pipx|install|copier==9.19.3" ] || fail "calls: $(cat "$CALLS")"
+install-sonar-scanner.sh|$RUNNER_TEMP/sonar-scanner
+pipx|install|copier==9.19.3
+sonar-scanner|--version" ] || fail "calls: $(cat "$CALLS")"
   [ "$(cat "$GITHUB_PATH")" = "$RUNNER_TEMP/security-tools/bin" ] || fail "path: $(cat "$GITHUB_PATH")"
 }
 
@@ -1364,15 +1368,47 @@ REQ_ios_template_9_4_gives_a_single_result_for_both_platforms() {
 
 # Sonar in the CI of this repository.
 
+# fake_combination <workspace> <platform>: a script that writes the combination and $SONAR in $CALLS
+fake_combination() {
+  mkdir -p "$1/tests/$2"
+  printf '#!/usr/bin/env bash\necho "$1|${SONAR:-}" >> "$CALLS"\n' > "$1/tests/$2/combination.sh"
+  chmod +x "$1/tests/$2/combination.sh"
+}
+
+# In a project, a scanner that cannot be installed only gives a warning. The analysis then ends with "failed", which is
+# what the job "Result" waits for: it could not tell.
+REQ_sonar_7_3_installs_and_starts_the_real_scanner() {
+  local WORKFLOW="$OWN" workspace scanner step='.jobs.tests.steps | map(select(.name == "Install the Sonar scanner"))'
+  workspace="$(new_project)"
+  export CALLS="$workspace/calls" RUNNER_TEMP="$workspace/runner temp"
+  scanner="$RUNNER_TEMP/sonar-scanner/bin/sonar-scanner"
+  expect_yaml "$OWN" "$step | map(.[\"continue-on-error\"])" '[null]'
+  fake_script "$workspace/ci/install-sonar-scanner.sh" 0; fake_script "$scanner" 0
+  run_steps "$step" "$workspace" || fail "the step failed"
+  [ "$(cat "$CALLS")" = "install-sonar-scanner.sh|$RUNNER_TEMP/sonar-scanner
+sonar-scanner|--version" ] || fail "calls: $(cat "$CALLS")"
+  fake_script "$scanner" 1
+  if run_steps "$step" "$workspace"; then fail "accepted a scanner that does not start"; fi
+  fake_script "$workspace/ci/install-sonar-scanner.sh" 1; fake_script "$scanner" 0
+  if run_steps "$step" "$workspace"; then fail "accepted a scanner that was not installed"; fi
+}
+
+# The coverage needs libraries that a build without Sonar does not download.
+REQ_android_template_9_2_downloads_what_the_coverage_needs() {
+  local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
+  export CALLS="$workspace/calls"
+  fake_combination "$workspace" android
+  run_steps '.jobs.dependencies.steps | map(select(.name == "Download them with a build"))' "$workspace" || fail "the step failed"
+  [ "$(cat "$CALLS")" = "navigation-hilt-room|server" ] || fail "calls: $(cat "$CALLS")"
+}
+
 REQ_sonar_8_2_builds_projects_with_sonar() {
   local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
   expect_yaml "$OWN" '.jobs.combinations.strategy.matrix.include | map(select(.sonar) | [.combination, .sonar])' \
     '[["navigation-room","server"]]'
   # The step of Android gives $SONAR to the script: see REQ_android_template_9_2_builds_the_eight_combinations.
   export CALLS="$workspace/calls"
-  mkdir -p "$workspace/tests/ios"
-  printf '#!/usr/bin/env bash\necho "$1|${SONAR:-}" >> "$CALLS"\n' > "$workspace/tests/ios/combination.sh"
-  chmod +x "$workspace/tests/ios/combination.sh"
+  fake_combination "$workspace" ios
   run_steps '.jobs["ios-combinations"].steps | map(select(.run // "" | contains("combination.sh")))' "$workspace" ||
     fail "the step failed"
   [ "$(cat "$CALLS")" = "base|
@@ -1488,6 +1524,8 @@ run_case REQ_ios_template_9_3_plants_the_defects
 run_case REQ_ios_template_9_4_builds_only_the_platform_that_changes
 run_case REQ_ios_template_9_4_builds_when_the_changes_are_unknown
 run_case REQ_ios_template_9_4_gives_a_single_result_for_both_platforms
+run_case REQ_sonar_7_3_installs_and_starts_the_real_scanner
+run_case REQ_android_template_9_2_downloads_what_the_coverage_needs
 run_case REQ_sonar_8_2_builds_projects_with_sonar
 run_case REQ_sonar_8_3_checks_a_sonar_that_does_not_answer
 need_copier

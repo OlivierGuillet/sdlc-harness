@@ -66,6 +66,13 @@ jobs:
           ci/install-security-tools.sh "$RUNNER_TEMP/security-tools"
           echo "$RUNNER_TEMP/security-tools/bin" >> "$GITHUB_PATH"
 
+      # The tests use a stand-in. In a project, a scanner that cannot be installed only gives a warning, and the
+      # analysis ends with "failed", which is what "Result" expects: nothing else here would show it.
+      - name: Install the Sonar scanner
+        run: |
+          ci/install-sonar-scanner.sh "$RUNNER_TEMP/sonar-scanner"
+          "$RUNNER_TEMP/sonar-scanner/bin/sonar-scanner" --version
+
       - name: Install Copier
         run: pipx install "copier==$COPIER_VERSION"
 
@@ -145,10 +152,10 @@ jobs:
           mkdir -p ~/.gradle/init.d
           cp ci/robolectric-mirror.init.gradle.kts ~/.gradle/init.d/
 
-      # It stops Gradle at the end, so that no file is being written.
+      # It stops Gradle at the end, so that no file is being written. With Sonar, for the libraries of the coverage.
       - name: Download them with a build
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        run: tests/android/combination.sh navigation-hilt-room
+        run: SONAR=server tests/android/combination.sh navigation-hilt-room
 
       # Not after a failed build, which may not have downloaded everything.
       - name: Save them
