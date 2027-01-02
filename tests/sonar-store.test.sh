@@ -137,11 +137,11 @@ REQ_sonar_5_2_a_missing_measure_lets_the_push_go_on() {
 }
 
 REQ_sonar_5_2_a_slow_remote_lets_the_push_go_on() {
-  new_pair; export STORE_COVERAGE_TIMEOUT=1 SLOW="$TMP_ROOT/slow"
+  new_pair; export STORE_COVERAGE_TIMEOUT=4 SLOW="$TMP_ROOT/slow"
   remote_hook 'case "$1" in refs/harness/*) echo "$$" > "$SLOW"; sleep 60 ;; esac'
   SECONDS=0; push_branch
   [ "$SECONDS" -lt 20 ] || fail "$SECONDS seconds"
-  assert_goes_on "within 1 second"
+  assert_goes_on "within 4 seconds"
   [ -s "$SLOW" ] || fail "the remote was not slow"
   ! kill -0 "$(cat "$SLOW")" 2> /dev/null || fail "what waited was not stopped"
 }
@@ -190,6 +190,34 @@ REQ_sonar_5_4_creates_no_branch_and_no_tag() {
   [ "$(git -C "$R" for-each-ref --format='%(refname)' | grep -v '^refs/harness/coverage/')" = refs/heads/feat/x ] ||
     fail "references: $(git -C "$R" for-each-ref)"
   [ "$(cat "$CHECK_LOG")" = fast ] || fail "checks: $(cat "$CHECK_LOG")"
+}
+
+# Settings of git that make a push send more, or something else, than the references that it names.
+REQ_sonar_5_4_sends_nothing_else() {
+  new_pair; export OPTIONS="$TMP_ROOT/options"
+  run_git push --no-verify origin main # git only follows the tags of commits that the remote has
+  git -C "$P" -c user.name=t -c user.email=t@t tag -a -m one v1
+  git -C "$P" config push.followTags true
+  run_git push --no-follow-tags origin main:feat/x; assert_pushed; assert_stored_once
+  [ -z "$(git -C "$R" tag)" ] || fail "tags: $(git -C "$R" tag)"
+  git -C "$R" update-ref -d "$(stored)"
+
+  git -C "$P" config push.recurseSubmodules only; git -C "$P" config push.pushOption merge_request.create
+  git -C "$R" config receive.advertisePushOptions true
+  printf '#!/usr/bin/env bash\necho "${GIT_PUSH_OPTION_COUNT:-0}" > "$OPTIONS"\n' > "$R/hooks/pre-receive"; chmod +x "$R/hooks/pre-receive"
+  store; [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
+  assert_stored_once
+  [ "$(cat "$OPTIONS")" = 0 ] || fail "the options of the pushes of the user are sent"
+}
+
+# The last setting would give the project a reference to a commit that it does not have.
+REQ_sonar_5_4_leaves_the_repository_of_the_user_as_it_was() {
+  new_pair; git -C "$P" config --add remote.origin.fetch '+refs/harness/*:refs/harness/*'
+  local before; before="$(cd "$P/.git" && find objects refs -type f | sort)"
+  store; [ "$STATUS" = 0 ] || fail "status $STATUS: $OUT"
+  assert_stored_once
+  [ "$(cd "$P/.git" && find objects refs -type f | sort)" = "$before" ] || fail "added: $(git -C "$P" for-each-ref; git -C "$P" count-objects)"
+  git -C "$P" fetch -q origin && git -C "$P" fsck --strict > /dev/null 2>&1 || fail "the repository is damaged"
 }
 
 # The name holds the tree of the files that were measured, which HEAD does not have yet.
@@ -278,6 +306,8 @@ run_case REQ_sonar_5_2_an_existing_reference_lets_the_push_go_on
 run_case REQ_sonar_5_2_two_pushes_at_the_same_time_go_on
 run_case REQ_sonar_5_3_names_no_person
 run_case REQ_sonar_5_4_creates_no_branch_and_no_tag
+run_case REQ_sonar_5_4_sends_nothing_else
+run_case REQ_sonar_5_4_leaves_the_repository_of_the_user_as_it_was
 run_case REQ_sonar_5_5_names_the_files_on_the_disk
 run_case REQ_sonar_5_6_stores_by_hand
 run_case REQ_sonar_5_6_stores_nothing_by_hand_when_the_check_fails

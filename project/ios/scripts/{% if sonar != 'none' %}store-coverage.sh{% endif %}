@@ -43,19 +43,25 @@ never_ask() {
   export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="" GIT_SSH_COMMAND="${ssh:-ssh} -o BatchMode=yes"
 }
 
+# use_temporary_objects: from now on, git writes its new objects outside the repository of the user, and still reads
+# those of this repository
+use_temporary_objects() {
+  local objects
+  objects="$(git rev-parse --git-path objects)" && mkdir -p "$WORK/objects/info" &&
+    (cd "$objects" && pwd -P) > "$WORK/objects/info/alternates" && export GIT_OBJECT_DIRECTORY="$WORK/objects"
+}
+
 # tree_of_files: prints the tree of the files on the disk, which are those that were measured: HEAD may not have them
-# yet. The index is a copy and the objects are temporary, so that the repository of the user does not get these files.
+# yet. The index is a copy.
 tree_of_files() (
-  objects="$(git rev-parse --git-path objects)" && index="$(git rev-parse --git-path index)" &&
-    mkdir -p "$WORK/objects/info" && (cd "$objects" && pwd -P) > "$WORK/objects/info/alternates" || exit
+  index="$(git rev-parse --git-path index)" || exit
   # With its date, by which git knows that a file may have changed since.
   [ ! -f "$index" ] || cp -p "$index" "$WORK/index" || exit
-  export GIT_INDEX_FILE="$WORK/index" GIT_OBJECT_DIRECTORY="$WORK/objects"
+  export GIT_INDEX_FILE="$WORK/index"
   git -c core.splitIndex=false -c core.fsmonitor=false add -A && git write-tree --missing-ok
 )
 
-# coverage_commit <seconds since 1970>: prints a new commit without parent that holds the coverage and names nobody.
-# Nothing refers to it in this repository, from which git removes it after some weeks.
+# coverage_commit <seconds since 1970>: prints a new commit without parent that holds the coverage and names nobody
 coverage_commit() {
   local blob tree
   blob="$(git hash-object -w --no-filters "$COVERAGE")" &&
@@ -85,16 +91,24 @@ old_references() {
 # ":<reference>" for a deletion.
 result() { awk -F '\t' -v flag="$1" -v change="$2" '$1 ~ flag && $2 ~ change { print $3; exit }' "$WORK/pushed"; }
 
+# push_only <remote> <change> ...: pushes these changes and nothing else, whatever the settings of the user are. It
+# reports on its standard output. This push runs the pre-push hook again, which leaves at once: no branch is sent.
+push_only() {
+  local settings=(-c push.pushOption=) # an empty value removes the other ones
+  # git would also write the references that it fetches from this remote, for a commit that is only in temporary objects.
+  if git remote get-url -- "$1" > /dev/null 2>&1; then settings+=(-c "remote.$1.fetch=^$REFERENCES/*"); fi
+  git "${settings[@]}" push --porcelain --no-signed --no-follow-tags --recurse-submodules=no -- "$@"
+}
+
 store() { # store <remote>: its errors, and those of git, go to the standard error
   local date seconds tree commit old name reference changes
   never_ask
   read -r date seconds <<< "$(date -u '+%Y%m%dT%H%M%SZ %s')"
-  tree="$(tree_of_files)" && commit="$(coverage_commit "$seconds")" && old="$(old_references "$1")" || return
+  use_temporary_objects && tree="$(tree_of_files)" && commit="$(coverage_commit "$seconds")" && old="$(old_references "$1")" || return
   reference="$REFERENCES/$date-$tree"
   changes=("$commit:$reference")
   for name in $old; do changes+=(":$name"); done
-  # This push runs the pre-push hook again, which leaves at once because no branch is sent.
-  git push --porcelain --no-signed -- "$1" "${changes[@]}" > "$WORK/pushed" && return
+  push_only "$1" "${changes[@]}" > "$WORK/pushed" && return
   # The remote can accept the coverage and refuse a deletion.
   if [ -n "$(result '^[^!]$' '^[^:]+:')" ]; then result '^!$' '^:' > "$WORK/kept"; return 0; fi
   result '^!$' '^[^:]+:' > "$WORK/refused"

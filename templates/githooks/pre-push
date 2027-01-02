@@ -8,7 +8,7 @@
 #   refuses the push when it fails. The script receives the pushed commits, separated by spaces, in
 #   CHECK_PUSHED_COMMITS: the one of iOS projects refuses a checkout that differs from them.
 # - Then runs `scripts/store-coverage.sh <remote>` when the project has it and sends its analysis to Sonar. The push
-#   goes on when it fails.
+#   goes on when it fails. "git push --dry-run" stores a coverage for real, because git does not tell this hook.
 # Bypass once with: git push --no-verify
 #
 # The harness setup scripts install this file as .githooks/pre-push and set core.hooksPath.
