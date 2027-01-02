@@ -17,6 +17,29 @@ on:
           calling repository. It holds project.tar, made at the root of a project, with its .git directory.
         type: string
         required: false
+      sonar-project-key:
+        description: The key of the project in Sonar.
+        type: string
+        required: false
+      sonar-organization:
+        description: The organization of the project in SonarQube Cloud.
+        type: string
+        required: false
+      sonar-address:
+        description: >-
+          Reserved to the CI of this repository, with "artifact": an address that replaces the one of Sonar
+          and needs no connection.
+        type: string
+        required: false
+    # All optional: without them, the analysis is skipped.
+    secrets:
+      SONAR_TOKEN:
+        description: The token that sends the analysis to Sonar.
+        required: false
+    outputs:
+      sonar:
+        description: What became of the analysis, "sent", "skipped" or "failed". Empty when none was due.
+        value: ${{ jobs.check.outputs.sonar }}
 
 permissions:
   contents: read
@@ -25,9 +48,20 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The last three steps, those of Sonar, have 19 minutes of their own.
+    timeout-minutes: 35
+    outputs:
+      sonar: ${{ steps.sonar.outputs.result }}
     steps:
-      # The security checks read the full history.
+      # The address would receive the token of the project.
+      - name: Refuse the test address of Sonar
+        if: ${{ inputs.sonar-address && !inputs.artifact }}
+        run: |
+          echo "::error::The input sonar-address is reserved to the CI of sdlc-harness, with the input artifact. Remove it."
+          exit 1
+
+      # The security checks read the full history. Sonar reads in it the date of each line, and what a pull
+      # request changes.
       - name: Check out the project
         if: ${{ !inputs.artifact }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,3 +123,45 @@ jobs:
           The hook has not seen a pull request of Dependabot, a change made on GitHub or a push with
           `--no-verify`: check out the branch on a Mac and run `scripts/check.sh fast` before you merge.
           SUMMARY
+
+      # Sonar informs and never blocks: none of these three steps can fail the job. After a failure of one of them,
+      # success() is therefore still true, and only looks at the checks above.
+      #
+      # This one reads the coverages that the pre-push hook stored in the repository. An artifact has none there: GitHub knows
+      # the calling repository only.
+      - name: Prepare the analysis
+        id: prepare
+        if: ${{ success() && hashFiles('project/sonar-project.properties') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ !inputs.artifact && github.token || '' }}
+        run: harness/ci/stored-coverage.sh project "$RUNNER_TEMP/sonar-reports"
+
+      - name: Install the Sonar scanner
+        if: ${{ success() && steps.prepare.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          harness/ci/install-sonar-scanner.sh "$RUNNER_TEMP/sonar-scanner"
+          echo "$RUNNER_TEMP/sonar-scanner/bin" >> "$GITHUB_PATH"
+
+      # Also after a failure of the two others: the script says it in the summary. The only step that receives the
+      # token. With a test address, "none" replaces what is not given, or the script would skip the analysis.
+      # The commit of a pull request is the one of its branch: the checkout is on a merge commit, which GitHub makes.
+      - name: Send the analysis
+        id: sonar
+        if: ${{ success() && steps.prepare.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 11
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || (inputs.sonar-address && 'none') }}
+          SONAR_ORGANIZATION: ${{ inputs.sonar-organization || (inputs.sonar-address && 'none') }}
+          SONAR_PROJECT_KEY: ${{ inputs.sonar-project-key }}
+          SONAR_TEST_ADDRESS: ${{ inputs.sonar-address }}
+          SONAR_PREPARED: ${{ steps.prepare.outcome }}
+          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          SONAR_PULL_REQUEST_BRANCH: ${{ github.event.pull_request.head.ref }}
+          SONAR_PULL_REQUEST_BASE: ${{ github.event.pull_request.base.ref }}
+          SONAR_REVISION: ${{ github.event.pull_request.head.sha }}
+        run: harness/ci/sonar.sh ios project "$RUNNER_TEMP/sonar-reports"
