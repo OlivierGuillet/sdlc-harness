@@ -151,7 +151,7 @@ docs_describe_the_android_template() {
     [ -n "$(readme_section "$title")" ] || fail "README has no section: $title"
   done
   options="$("$REPO/new-project.sh" --help | sed -n 's/^  \(--[a-z-]*\).*/\1/p')"
-  printf '%s\n' "$options" | grep -qxF -e '--name' || fail "cannot read the options of new-project.sh: $options"
+  grep -qxF -e '--name' <<< "$options" || fail "cannot read the options of new-project.sh: $options"
   section="$(readme_section 'Create an Android project')"
   for option in $options; do
     grep -qE -e "$option([^a-z-]|\$)" <<< "$section" || fail "README does not name the option $option"
@@ -184,7 +184,7 @@ finds_a_text_at_the_start_of_a_long_section() {
 docs_describe_the_ios_template() {
   local option options file script
   options="$("$REPO/new-project.sh" --help | sed -n 's/^  \(--[a-z-]*\).*/\1/p')"
-  printf '%s\n' "$options" | grep -qxF -e '--min-ios' || fail "cannot read the options of new-project.sh: $options"
+  grep -qxF -e '--min-ios' <<< "$options" || fail "cannot read the options of new-project.sh: $options"
   for option in $options; do
     case "$option" in --min-sdk | --template | --template-ref | --help) continue ;; esac # not of iOS, or for tests
     section_says 'Create an iOS project' "\`$option"
@@ -229,7 +229,7 @@ docs_describe_sonar() {
   section_says 'Settings of a project' sonar-project.properties sonar.exclusions sonar.coverage.exclusions '`${…}`'
   names="$(sed -n '/def moves_the_analysis:/,/;$/p' "$REPO/ci/sonar.sh" |
     sed -n -e 's/.*sonar\\\\\.(//' -e '/host/,$p' | tr '|()' '\n' | tr -d ' \\' | grep -E '^[a-z][A-Za-z.]*$')"
-  printf '%s\n' "$names" | grep -qxF qualitygate && printf '%s\n' "$names" | grep -qxF host.url ||
+  grep -qxF qualitygate <<< "$names" && grep -qxF host.url <<< "$names" ||
     fail "cannot read the settings that ci/sonar.sh ignores: $names"
   for name in $names; do section_says 'Settings of a project' "\`sonar.$name"; done
   section_says 'Settings of a project' '`http.*`' '`https.*`'
