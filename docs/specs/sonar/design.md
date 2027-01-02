@@ -311,11 +311,14 @@ The server has to be reachable from the machines of GitHub, with a certificate t
 1. checks that the project has `sonar-project.properties` and a GitHub repository, that
    Sonar accepts the token, that this token has the rights that the next steps need, and that the
    address starts with `https://`;
-2. creates the project if it does not exist: private, `main` as its main branch, and the last 30
-   days as the definition of new code;
-3. on the server, gives it the Kotlin profile "Sonar way comprehensive". A server that does not
-   have it, as in version 26.1, keeps its default one, and the script says to choose this
-   profile after an update of the server;
+2. creates the project if it does not exist: private, and the last 30 days as the definition of
+   new code;
+3. as long as Sonar has never analysed the project, gives it `main` as its main branch, and on
+   the server the definition of new code and the Kotlin profile "Sonar way comprehensive". A
+   server that does not have it, as in version 26.1, keeps its default one, and the script says
+   to choose this profile after an update of the server. The first analysis ends this: a run that
+   was interrupted is finished by the next one, and the settings of a project in use belong to
+   the owner;
 4. on the server, creates the token of the project, under a new name;
 5. writes the secrets and the variables with `gh`, the secrets through its standard input;
 6. on the server, revokes the previous token that this command created, only now, so that a
