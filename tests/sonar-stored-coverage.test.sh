@@ -68,6 +68,7 @@ assert_tests() { # assert_tests <JSON>
   jq -e --argjson expected "$1" '.[1] == $expected' "$TMP_ROOT/reports.json" > /dev/null ||
     fail "tests: $(jq -c '.[1]' "$TMP_ROOT/reports.json"), log: $OUT"
 }
+assert_log() { printf '%s\n' "$OUT" | grep -qxF "stored-coverage.sh: $1" || fail "no \"$1\" in the log: $OUT"; }
 assert_missing() { # assert_missing [path]...
   [ "$(cat "$R/missing.txt")" = "$(printf '%s\n' "$@")" ] || fail "missing: $(cat "$R/missing.txt"), log: $OUT"
 }
@@ -107,10 +108,12 @@ REQ_sonar_5_5_follows_a_file_that_moved_only_with_its_path() {
   assert_coverage "App/É t.swift" 3:1,5:0; assert_missing App/Moved.swift
 }
 
-# Without an element, Sonar would count 0 % for the lines that it believes executable.
-REQ_sonar_5_5_keeps_a_file_with_nothing_to_cover() {
+# Either the file has nothing to run, or it is in no tested target. Sonar decides: without an element, and not excluded,
+# it counts at 0 % the lines that it finds executable.
+REQ_sonar_5_5_leaves_to_sonar_a_file_without_measured_lines() {
   setup; measure "$JANUARY" '.files["App/B.swift"].lines = ""'; convert
-  assert_coverage "App/É t.swift" 3:1,5:0 App/B.swift ""; assert_missing
+  assert_coverage "App/É t.swift" 3:1,5:0; assert_missing
+  assert_log "0 application files without coverage, 1 with one, 1 in which Xcode measured nothing."
 }
 
 # Sonar stops at a line that the file does not have. The coverage of another day can still be right.
@@ -149,7 +152,8 @@ REQ_sonar_5_5_reads_the_settings_as_sonar_does() {
 REQ_sonar_5_6_lists_the_files_without_coverage() {
   setup; convert
   assert_coverage; assert_tests '{}'; assert_missing App/B.swift "App/É t.swift"
-  case "$OUT" in *"2 application files without coverage"*) ;; *) fail "log: $OUT" ;; esac
+  assert_log "2 application files without coverage, 0 with one, 0 in which Xcode measured nothing."
+  assert_log "0 stored coverages were found."
   rm -r "$P/App" "$P/AppTests"; convert; assert_coverage; assert_missing
 }
 
@@ -206,6 +210,8 @@ REQ_sonar_5_5_survives_an_unreadable_coverage() {
   # A name that the Mac does not give.
   measure later; measure 20271301T080000Z
   convert; assert_coverage "App/É t.swift" 3:0 App/B.swift 3:0; assert_missing
+  # The two that are read: the first one, and the one in which only the value of a file is wrong.
+  assert_log "14 stored coverages were found. 12 were left out: 0 too big, 0 beyond the total size, 12 unreadable."
 
   # On several lines, as an editor would leave it.
   measure "$FEBRUARY"; jq . "$TMP_ROOT/measure" > "$TMP_ROOT/content"
@@ -218,6 +224,19 @@ REQ_sonar_5_5_ignores_a_huge_coverage() {
   setup; measure "$JANUARY" '.files[].lines = "3:0"'
   measure "$FEBRUARY" '.more = ("0123456789" * 1000000)'; convert
   assert_coverage "App/É t.swift" 3:0 App/B.swift 3:0
+  assert_log "2 stored coverages were found. 1 were left out: 1 too big, 0 beyond the total size, 0 unreadable."
+}
+
+# The newest ones are read, and the one that is too big does not count.
+REQ_sonar_5_5_reads_no_more_than_the_total_size() {
+  setup; swift App/B.swift 2; measure "$JANUARY"; measure "$FEBRUARY"; swift App/B.swift 1; measure "$MARCH"
+  measure 20270401T080000Z '.more = ("0123456789" * 1000000)'
+  local size; size="$(wc -c < "$TMP_ROOT/measure")"; size=$((size - 10000000))
+  export STORED_COVERAGE_TOTAL_LIMIT=$((size + size / 2)); swift App/B.swift 2; convert
+  assert_coverage "App/É t.swift" 3:1,5:0; assert_missing App/B.swift
+  assert_log "4 stored coverages were found. 3 were left out: 1 too big, 2 beyond the total size, 0 unreadable."
+  export STORED_COVERAGE_TOTAL_LIMIT=$((size * 2 + size / 2)); convert
+  assert_coverage "App/É t.swift" 3:1,5:0 App/B.swift 3:1,5:0
 }
 
 # github: the references of the project go to GITHUB, a bare repository that answers for fake://github.example. The
@@ -285,12 +304,13 @@ run_case REQ_sonar_5_5_ignores_a_changed_file
 run_case REQ_sonar_5_5_prefers_the_same_commit
 run_case REQ_sonar_5_5_completes_with_another_one
 run_case REQ_sonar_5_5_follows_a_file_that_moved_only_with_its_path
-run_case REQ_sonar_5_5_keeps_a_file_with_nothing_to_cover
+run_case REQ_sonar_5_5_leaves_to_sonar_a_file_without_measured_lines
 run_case REQ_sonar_5_5_ignores_lines_that_are_not_in_the_file
 run_case REQ_sonar_5_5_names_only_the_application_files
 run_case REQ_sonar_5_5_reads_the_settings_as_sonar_does
 run_case REQ_sonar_5_5_survives_an_unreadable_coverage
 run_case REQ_sonar_5_5_ignores_a_huge_coverage
+run_case REQ_sonar_5_5_reads_no_more_than_the_total_size
 run_case REQ_sonar_5_6_lists_the_files_without_coverage
 run_case REQ_sonar_5_6_leaves_out_what_the_project_excludes
 run_case REQ_sonar_5_6_says_when_the_coverage_cannot_be_fetched

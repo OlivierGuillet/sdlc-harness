@@ -6,14 +6,17 @@
 #
 # The project is a checkout that has sonar-project.properties. The coverages are the references
 # refs/harness/coverage/<UTC date and time>-<tree> that scripts/store-coverage.sh writes. In <reports>:
-#   coverage.xml  the lines of each application file whose content was measured
+#   coverage.xml  the lines of each application file whose content was measured. It does not name a file in which Xcode
+#                 measured no line: either it has nothing to run, or it is in no tested target. Since it is not in
+#                 missing.txt either, Sonar counts at 0 % the lines that it finds executable there.
 #   tests.xml     the tests of the coverage that is the closest to the checkout
 #   missing.txt   the application files without coverage, one per line. It is written last, so that the three reports
 #                 are complete when it exists.
 #
 # Environment: GH_TOKEN and GITHUB_REPOSITORY, to fetch the references from GitHub. Without GH_TOKEN, those that the
 # checkout has are used. The status is 1 when they cannot be fetched, even though the reports are written, and when
-# there is no report. It is 0 otherwise, even without any coverage.
+# there is no report. It is 0 otherwise, even without any coverage. For the tests, STORED_COVERAGE_TOTAL_LIMIT is the
+# size in bytes of the coverages that are read, 200 MB by default.
 set -uo pipefail
 unset CDPATH
 
@@ -23,11 +26,12 @@ REFERENCES=refs/harness/coverage
 # In bytes, for one coverage and for all of them. 50,000 lines of Swift take less than 1 MB. Beyond the second limit,
 # the oldest ones are not read.
 COVERAGE_LIMIT=5000000
-TOTAL_LIMIT=200000000
+TOTAL_LIMIT="${STORED_COVERAGE_TOTAL_LIMIT:-200000000}"
 
 WORK="" # temporary directory
 
-fail() { printf 'stored-coverage.sh: %s\n' "$*" >&2; exit 1; }
+say() { printf 'stored-coverage.sh: %s\n' "$*"; }
+fail() { say "$*" >&2; exit 1; }
 
 # fetch: gets the references from GitHub. git asks the function for the password of this server only, so the token is
 # neither an argument nor in the configuration of the repository.
@@ -35,14 +39,14 @@ fetch() {
   local server="${GITHUB_SERVER_URL:-https://github.com}"
   local address="$server/${GITHUB_REPOSITORY:-}"
   if [ -z "${GITHUB_REPOSITORY:-}" ]; then
-    echo "stored-coverage.sh: the stored coverages could not be fetched, because GITHUB_REPOSITORY is missing." >&2
+    say "the stored coverages could not be fetched, because GITHUB_REPOSITORY is missing." >&2
     return 1
   fi
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="" git -c credential.helper= \
     -c "credential.$server.helper=!f() { printf 'username=x-access-token\npassword=%s\n' \"\$GH_TOKEN\"; }; f" \
     fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules -- "$address" "+$REFERENCES/*:$REFERENCES/*" \
     < /dev/null && return
-  echo "stored-coverage.sh: the stored coverages could not be fetched from $address. The reason is above." >&2
+  say "the stored coverages could not be fetched from $address. The reason is above." >&2
   return 1
 }
 
@@ -62,17 +66,22 @@ describe_files() {
 
 # read_coverages: prints the coverages, the newest first, each on one line. The lines between them are empty. A line
 # end has no meaning in JSON outside a string, and cannot be in a string. The option -Z needs git 2.42.
+# In $WORK/found: how many references there are, how many coverages are too big, and how many are beyond the total size.
 read_coverages() {
   local date="[0-9]{4}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]Z"
   git for-each-ref --sort=-refname --format='%(refname)' "$REFERENCES" |
     { grep -E "^$REFERENCES/$date-[0-9a-f]+\$" || true; } | sed 's/$/:coverage.json/' | # there may be none
     git cat-file --batch-check='%(objectname) %(objecttype) %(objectsize)' |
-    awk -v one="$COVERAGE_LIMIT" -v all="$TOTAL_LIMIT" \
-      '$2 == "blob" && $3 <= one { total += $3; if (total <= all) print $1 }' | tr '\n' '\0' |
+    awk -v one="$COVERAGE_LIMIT" -v all="$TOTAL_LIMIT" -v found="$WORK/found" '
+      $2 != "blob" { next } # such as "<name> missing"
+      $3 > one { big++; next }
+      { total += $3; if (total <= all) print $1; else beyond++ }
+      END { print NR, big + 0, beyond + 0 > found }' | tr '\n' '\0' |
     git cat-file -Z --batch='' | tr '\n\0' ' \n'
 }
 
-# convert: prints {coverage, tests, missing, message}, the text of each report and what to say in the log.
+# convert: prints {coverage, tests, missing, message, read}: the text of each report, what to say in the log, and the
+# number of coverages that could be read.
 # What the coverages hold is data: a path is only used when the checkout has it, and a number is written again.
 convert() {
   jq -L "$HARNESS" -Rn --rawfile files "$WORK/files" --rawfile blobs "$WORK/blobs" --rawfile counts "$WORK/counts" \
@@ -125,9 +134,9 @@ convert() {
     | ([$files[] | select(.is_test and (.path | has_control | not)) | {key: .path, value: .blob}]
       | from_entries) as $test_blobs
     | {
-        coverage: (["<coverage version=\"1\">", ($application[] | select(.lines)
+        coverage: (["<coverage version=\"1\">", ($application[] | select(.lines != null and .lines != [])
           | "<file path=\"\(.path | attribute)\">",
-            (.lines[] | "<lineToCover lineNumber=\"\(.[0])\" covered=\"\(.[1])\"/>"), # an empty list: nothing to cover
+            (.lines[] | "<lineToCover lineNumber=\"\(.[0])\" covered=\"\(.[1])\"/>"),
             "</file>"), "</coverage>"] | join("\n")),
         tests: (["<testExecutions version=\"1\">",
           ([$coverages[0].tests | arrays[] | objects
@@ -141,8 +150,10 @@ convert() {
                 + "</testCase>"), "</file>"), "</testExecutions>"] | join("\n")),
         # In a pattern of Sonar, "?" is any character.
         missing: ($missing | map(gsub("[\r\n]"; "?") + "\n") | join("")),
-        message: ("\($missing | length) application files without coverage, \([$application[] | select(.lines)] | length)"
-          + " with one, from \($coverages | length) stored coverages.")
+        message: ("\($missing | length) application files without coverage, "
+          + "\([$application[].lines | select(. != null and . != [])] | length) with one, "
+          + "\([$application[].lines | select(. == [])] | length) in which Xcode measured nothing."),
+        read: ($coverages | length)
       }'
 }
 
@@ -168,5 +179,13 @@ for report in coverage.xml tests.xml missing.txt; do
   jq -j --arg name "${report%.*}" '.[$name]' "$WORK/reports.json" > "$WORK/$report" &&
     mv -f "$WORK/$report" "$reports/$report" || fail "$report could not be written."
 done
-printf 'stored-coverage.sh: %s\n' "$(jq -r .message "$WORK/reports.json")"
+
+say "$(jq -r .message "$WORK/reports.json")"
+read -r found big beyond < "$WORK/found"
+left=$((found - $(jq .read "$WORK/reports.json")))
+if [ "$left" -eq 0 ]; then say "$found stored coverages were found."
+else
+  say "$found stored coverages were found. $left were left out: $big too big, $beyond beyond the total size," \
+    "$((left - big - beyond)) unreadable."
+fi
 exit "$status"
