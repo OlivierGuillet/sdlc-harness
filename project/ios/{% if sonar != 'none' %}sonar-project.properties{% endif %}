@@ -6,9 +6,10 @@
 #   sonar.exclusions=App/Legacy/**
 #   sonar.coverage.exclusions=App/**/*View.swift
 #
-# The CI sets the key of the project and the paths of the reports, and also leaves out of the coverage the
-# files that no Mac has measured.
-# It ignores what names a server, an organization or a token, and sonar.qualitygate.wait.
+# The CI sets the key of the project and the paths of the reports. It ignores sonar.modules, and what says
+# where the analysis goes, how the scanner connects or whether it waits for the quality gate. ${...} stays as
+# it is. The full list is in the README of sdlc-harness, under "Settings of a project".
+# The CI also leaves out of the coverage the files that no Mac has measured.
 #
 # This file turns Sonar on. To turn it off, do not delete it: run "copier update --defaults --data sonar=none".
 

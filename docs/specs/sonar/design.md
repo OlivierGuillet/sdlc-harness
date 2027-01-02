@@ -259,7 +259,9 @@ copier.yml                                    gains the question sonar
 new-project.sh                                gains --sonar
 connect-sonar.sh                              connects a project to Sonar
 ci/install-sonar-scanner.sh                   installs the scanner, for Linux x64 and macOS arm64
+ci/stored-coverage.sh                         turns the stored coverages of iOS into the reports that Sonar reads
 ci/sonar.sh                                   sends the analysis, for both platforms
+ci/sonar-settings.jq                          reads sonar-project.properties, for these two scripts
 .github/workflows/android-ci.yml, ios-quality.yml   gain the steps of the analysis
 templates/githooks/pre-push                   calls scripts/store-coverage.sh when it exists
 project/<platform>/sonar-project.properties   settings of Sonar, only when it is chosen

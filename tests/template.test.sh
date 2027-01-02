@@ -654,10 +654,10 @@ REQ_ios_template_6_1_updates_the_actions_weekly_and_packages_when_enabled() {
     "$dependabot" > "$TMP_ROOT/enabled.yml"
   expect_yaml "$TMP_ROOT/enabled.yml" . '{"version":2,"updates":[{"package-ecosystem":"swift","directory":"/",'\
 '"schedule":{"interval":"weekly"},"open-pull-requests-limit":5},'"$actions]}"
-  ios_readme_says "$p" 'Swift packages' 'first' '.github/dependabot.yml' '`# `'
+  readme_says "$p" 'Swift packages' 'first' '.github/dependabot.yml' '`# `'
 }
 
-ios_readme_says() { # ios_readme_says <project> <title> <text> ...: this section of its README holds each text
+readme_says() { # readme_says <project> <title> <text> ...: this section of its README holds each text
   local p="$1" title="$2" section text; shift 2
   section="$(awk -v title="## $title" '/^## / { inside = ($0 == title) } inside' "$p/README.md")"
   [ -n "$section" ] || fail "the README has no section: $title"
@@ -670,7 +670,7 @@ ios_readme_says() { # ios_readme_says <project> <title> <text> ...: this section
 REQ_ios_template_2_6_explains_how_to_change_the_stored_data() {
   local p; p="$(new_project)"
   render_ios "$p" swiftdata=true || fail "copier exited $?"
-  ios_readme_says "$p" 'Changing the stored data' 'default value' VersionedSchema SchemaMigrationPlan originalName \
+  readme_says "$p" 'Changing the stored data' 'default value' VersionedSchema SchemaMigrationPlan originalName \
     'stops at its start' 'scripts/check.sh' App/MainApp.swift 'published version'
 }
 
@@ -732,6 +732,29 @@ REQ_sonar_1_5_documents_the_settings() {
       printf '%s' "$comment" | grep -qF -e "$text" || fail "$platform: the comment does not name: $text"
     done
     grep -qxF 'sonar.sourceEncoding=UTF-8' "$p/sonar-project.properties" || fail "$platform: no encoding"
+  done
+}
+
+# tests/template-update.test.sh checks that the README of a project without Sonar does not change.
+REQ_sonar_1_5_explains_sonar_in_the_readme() {
+  local p
+  p="$(render_with_sonar android)" || fail "android: no project with Sonar"
+  readme_says "$p" Sonar 'SonarQube server' 'commit on `main`' 'pull request' 'never blocks' sonar-project.properties \
+    sonar.exclusions sonar.coverage.exclusions detekt 'scripts/check.sh coverage'
+  p="$(render_with_sonar ios)" || fail "ios: no project with Sonar"
+  readme_says "$p" Sonar 'SonarQube Cloud' 'commit on `main`' 'pull request' 'never blocks' sonar-project.properties \
+    sonar.exclusions sonar.coverage.exclusions scripts/store-coverage.sh 'no Mac'
+}
+
+# The list is in the README of this repository.
+REQ_sonar_1_5_says_what_the_ci_ignores() {
+  local platform p text comment
+  for platform in android ios; do
+    p="$(render_with_sonar "$platform")" || fail "$platform: no project with Sonar"
+    comment="$(grep '^#' "$p/sonar-project.properties")"
+    for text in 'where the analysis goes' sonar.modules '${' 'README of sdlc-harness'; do
+      printf '%s' "$comment" | grep -qF -e "$text" || fail "$platform: the comment does not say: $text"
+    done
   done
 }
 
@@ -825,6 +848,8 @@ run_case REQ_sonar_1_1_offers_the_destination_of_the_platform
 run_case REQ_sonar_1_2_keeps_sonar_off_by_default
 run_case REQ_sonar_1_4_names_no_server_and_no_organization
 run_case REQ_sonar_1_5_documents_the_settings
+run_case REQ_sonar_1_5_explains_sonar_in_the_readme
+run_case REQ_sonar_1_5_says_what_the_ci_ignores
 run_case REQ_sonar_2_1_hands_the_connection_to_the_shared_workflow
 run_case REQ_sonar_4_6_separates_tests_from_sources
 finish

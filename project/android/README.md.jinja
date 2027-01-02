@@ -30,6 +30,30 @@ project, add an exception, with its reason, to the file of the tool:
 | Semgrep | insecure code | `.semgrep-exceptions` |
 | OSV-Scanner | known vulnerabilities in the dependencies | `osv-scanner.toml` |
 
+{% if sonar != 'none' -%}
+## Sonar
+
+After each commit on `main` whose checks pass, the CI sends an analysis to your SonarQube server, which then shows
+the coverage, the unit tests, the issues, the duplication, the complexity and the findings of detekt. The summary of the
+run on GitHub says whether the analysis was sent, without the address of the server. A pull request is not analysed.
+
+Sonar informs and never blocks: whatever it says, the result of the CI is the same.
+
+`sonar-project.properties` turns Sonar on and holds its settings. It is yours, and `copier update` does not change it:
+
+| Setting | Effect |
+|---|---|
+| `sonar.sources`, `sonar.tests` | the directories of the code and those of the tests. Add those of a new module |
+| `sonar.exclusions` | files that Sonar ignores: no issue and no measure |
+| `sonar.coverage.exclusions` | files that do not count in the coverage. Sonar still looks for issues there |
+
+When the summary says that a report is missing, run `scripts/check.sh full`, then `scripts/check.sh coverage`, which
+writes the reports that the CI sends.
+
+The README of [sdlc-harness](https://github.com/OlivierGuillet/sdlc-harness#sonar) says how to replace the token and how to
+turn Sonar off.
+
+{% endif -%}
 ## Template updates
 
 This project was generated with [Copier](https://copier.readthedocs.io). To get the latest version of

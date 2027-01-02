@@ -9,7 +9,7 @@ Personal SDLC harness for Claude Code, shipped as a plugin marketplace plus dotf
 To [add it to a project](#add-the-harness-to-a-project), you need nothing else. For Android and iOS, this repository also offers two optional parts:
 
 - **A project template**: one command creates an [Android](#create-an-android-project) or an [iOS](#create-an-ios-project) project with its checks, its CI and the harness in place.
-- **Shared CI workflows**, which the created projects call from GitHub Actions: one for [Android](#the-shared-android-workflow), one for [iOS](#the-shared-ios-workflow).
+- **Shared CI workflows**, which the created projects call from GitHub Actions: one for [Android](#the-shared-android-workflow), one for [iOS](#the-shared-ios-workflow). They can also send the coverage and the quality measures of a project to [Sonar](#sonar).
 
 ```
 .claude-plugin/marketplace.json     marketplace "harness" -> ./plugins/harness-sdlc
@@ -25,12 +25,13 @@ templates/                          per-project settings (iOS, Android, web), se
   templates/ios-setup.sh, templates/android-setup.sh, templates/web-setup.sh
   templates/githooks/pre-push       git hook that the setup scripts install in projects
 new-project.sh                      creates an Android or iOS project from the template
+connect-sonar.sh                    connects one of these projects to Sonar
 copier.yml                          the questions of the template
 project/android/, project/ios/      the files of the template, for each platform
 .github/workflows/android-ci.yml    the CI workflow that the Android projects share
 .github/workflows/ios-quality.yml   the one that the iOS projects share
 .github/workflows/ci.yml            the CI of this repository
-ci/                                 the security checks that the shared workflows run
+ci/                                 the security checks and the Sonar analysis that the shared workflows run
 tests/                              bash tests; those in tests/android/ and tests/ios/ build generated projects
 ```
 
@@ -142,6 +143,7 @@ The setup scripts install `templates/githooks/pre-push` in the project as `.gith
   - Declare a false positive in `.gitleaks.toml`, at the root of the repository. Keep `useDefault = true` under `[extend]` there: without it, the default rules do not run.
   - gitleaks does not see a change made only in a merge of three or more branches or, with a git older than 2.35, in any merge commit. When a merge had a conflict in the file, the path it gives starts with `b/`.
 - Then it runs `scripts/check.sh fast` when the repository has that script as an executable file, and refuses the push when it fails. The check sees the files of the working tree, not the pushed commits. The script receives these commits, separated by spaces, in the variable `CHECK_PUSHED_COMMITS`, and may ignore it. The one of the iOS template refuses the push when the checkout is [not exactly the pushed commit](#what-runs-where).
+- Last, in an iOS project that sends its analyses to [Sonar](#the-coverage-of-an-ios-project), it runs `scripts/store-coverage.sh`, which stores the coverage that the check measured. When this fails, a line says why and the push goes on.
 - `git push --no-verify` bypasses the whole hook once. Claude uses it only when you ask for that bypass explicitly.
 
 Git runs the hook only when `core.hooksPath` is `.githooks`, a setting that is not cloned with the repository. The setup script sets it in the clone where you run it. On every fresh clone, run:
@@ -307,7 +309,7 @@ cd ~/sdlc-harness
 | `--min-sdk <number>` | minimum SDK, from 24 to 37. 24 by default |
 | `--min-ios <version>` | for an iOS project only |
 | `--repo <name>` | name of the GitHub repository, `name` or `owner/name`. By default, the name of the directory |
-| `--sonar` | sends the analyses of the project to your SonarQube server. `./connect-sonar.sh --help` says what to prepare once. Not with `--local` |
+| `--sonar` | sends the analyses of the project to your SonarQube server. [Prepare Sonar once](#prepare-sonar-once) before. Not with `--local` |
 | `--local` | creates no GitHub repository. `gh` is not needed. The script does not look for the JDK and the SDK either: you need them when you build |
 | `--help` | prints the options |
 
@@ -329,6 +331,7 @@ copier update --defaults       # --defaults keeps your answers and asks nothing
 ```
 
 - Only the tooling files change: `scripts/check.sh`, `gradle/quality.gradle.kts`, `config/detekt.yml`, `lint.xml`, `.editorconfig`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`. The application code, the library versions and every other file stay as they are.
+- In a project that sends its analyses to [Sonar](#settings-of-a-project), `sonar-project.properties` is yours: the update does not change it, but brings it back if you deleted it.
 - Your own changes to the tooling files are kept. Where you and the template changed the same lines, Copier leaves conflict markers (`<<<<<<<`), as git does. Solve them before you commit.
 - Do not edit `.copier-answers.yml`: Copier records there the version of the template and your answers.
 - The files of the harness (`CLAUDE.md`, `.claude/settings.json`, the pre-push hook) do not come from the template. To update them, run `templates/android-setup.sh` again.
@@ -364,7 +367,7 @@ cd ~/sdlc-harness
 | `--with <features>` | features to include, separated by commas: `navigation` (three tabs), `swiftdata` (a sample store). None by default |
 | `--min-ios <version>` | minimum iOS version: `18.x`, `26.x` or `27.x`. 18.0 by default |
 | `--repo <name>` | as for Android |
-| `--sonar` | sends the analyses of the project to SonarQube Cloud. `./connect-sonar.sh --help` says what to prepare once. Not with `--local` |
+| `--sonar` | sends the analyses of the project to SonarQube Cloud. [Prepare Sonar once](#prepare-sonar-once) before. Not with `--local` |
 | `--local` | creates no GitHub repository. `gh` is not needed. The script does not look for Xcode and an iOS version either: you need them when you build |
 
 The script works [as for Android](#create-an-android-project): it takes the latest released version of the template, asks no question, needs a directory that is empty or does not exist yet, and keeps the project when the push fails.
@@ -386,6 +389,7 @@ GitHub does not build iOS projects and does not run their tests. An iOS applicat
 - **Nobody builds** a pull request of Dependabot, a change made on GitHub or a push with `--no-verify`, and a green run on GitHub does not say that they build. Check the branch out on a Mac and run `scripts/check.sh fast` before the merge.
 - **On every fresh clone**, run `git config core.hooksPath .githooks`. Without it, nothing is built before a push.
 - **A push is refused when the checkout is not exactly the pushed commit**: another commit is checked out, or a file that git does not ignore is changed or new. Xcode compiles every file of a folder, so the check would pass with a file that the push does not send. Commit your work or set it aside, then push again.
+- **When the project sends its analyses to Sonar**, the tests on your Mac also measure the coverage, and the push stores it for the CI: see [The coverage of an iOS project](#the-coverage-of-an-ios-project).
 - **The tests run on a simulator named `Harness tests`**, with the newest iOS version installed. The script creates it, shares it between projects and leaves it running. It touches no other simulator. One check uses it at a time: a second one waits.
 - **The tests are stopped after 300 seconds.** `CHECK_TEST_TIMEOUT` sets another limit in seconds. At the end of a turn, [the limit of the harness](#the-check-script), 540 seconds, covers everything, the wait for the simulator and the build included.
 
@@ -397,7 +401,7 @@ It works [as for Android](#update-a-project), with the same command, on a new br
 copier update --defaults
 ```
 
-- Only the tooling files change: `scripts/check.sh`, `.swift-format`, `.swiftlint.yml`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`. The application code, the Xcode project and every other file stay as they are.
+- Only the tooling files change: `scripts/check.sh`, `.swift-format`, `.swiftlint.yml`, `.github/workflows/ci.yml`, `.github/dependabot.yml` and `.copier-answers.yml`, and `scripts/store-coverage.sh` in a project that sends its analyses to [Sonar](#sonar). The application code, the Xcode project and every other file stay as they are.
 - From a version before v1.1.1, the update turns the Swift entry of `.github/dependabot.yml` into comments, without a conflict. If the project has a Swift package, enable the entry again before you commit: remove `# ` from each line of the block.
 - The files of the harness, among them the pre-push hook, do not come from the template. To update them, run `templates/ios-setup.sh` again.
 
@@ -417,7 +421,7 @@ In one job on Linux, the workflow runs `scripts/check.sh full`, then four securi
 - Any finding fails the run. Fix it, or add an exception with its reason to the file of the tool. The mobsfscan rules that only report a missing hardening measure, such as certificate pinning, are accepted by default.
 - The findings are in the summary of the run, which never shows the value of a secret.
 - When a run fails, its lint and test reports are kept for 7 days.
-- The workflow needs no secret and only reads the repository.
+- The workflow only reads the repository. It needs no secret: those of [Sonar](#sonar) are optional, and only the step that sends the analysis receives them.
 - The Semgrep rules and the list of vulnerabilities are downloaded at each run, so a run can fail without a change in the project.
 - On GitHub Free, a failed run does not prevent the merge of a pull request in a private repository. Look at the result before you merge.
 
@@ -429,6 +433,190 @@ The `.github/workflows/ci.yml` of an iOS project calls `.github/workflows/ios-qu
 - mobsfscan and Semgrep use their rules for iOS and for Swift.
 - OSV-Scanner reads each `Package.resolved` of the commit. A project without a Swift package passes. The run fails when the project names a remote package that no committed `Package.resolved` holds. A package that OSV-Scanner cannot look up, for example one fetched by SSH, only gets a note in the summary.
 - It keeps no report: the findings are in the output and in the summary of the run.
+
+## Sonar
+
+A project made from the template can send its coverage and its quality measures to Sonar. This is optional, and off by default. An Android project goes to your own SonarQube Community server, an iOS project to the Free plan of SonarQube Cloud: the server does not analyse Swift ([ADR 0012](docs/adr/0012-sonar-informs-and-each-platform-has-its-own.md)).
+
+Sonar informs and never blocks. An issue, a red quality gate, a server that is stopped or an expired token changes neither the result of the CI nor that of a push. Nobody makes you look at the results, so open them from time to time.
+
+To start: [prepare Sonar once](#prepare-sonar-once), then [connect each project](#connect-a-project).
+
+### What each platform shows
+
+| | Android | iOS |
+|---|---|---|
+| Where | your SonarQube server | SonarQube Cloud, which receives the source code |
+| After each commit on `main` | an analysis, when the checks of the CI pass | the same |
+| For each pull request to `main` | Not analysed: SonarQube Community only knows `main`. A problem shows after the merge | an analysis of what it changes, when the checks of the CI pass: new issues and coverage of the changed lines |
+| Who measures the coverage | the CI | your Mac, before a push, which stores it in the GitHub repository under `refs/harness/coverage/` |
+| Shown for `main` | line coverage by the unit tests; number of tests, failures and duration; issues, duplication, complexity and size; findings of detekt | the same, without detekt |
+
+### Prepare Sonar once
+
+Everything is stored in the keychain of your Mac. Each command below asks for the value twice and shows nothing. To replace a value, run its command again. Only `new-project.sh` and `connect-sonar.sh` read these values: a Mac that only pushes does not need them.
+
+**For Android projects**, you need a SonarQube Community server that the machines of GitHub can reach on the internet, at an address in `https://` with a certificate that they trust. A server that only answers on your network or through a VPN does not work, nor does a certificate that you signed yourself.
+
+1. Sign in to the server as an administrator. In "My account" > "Security", generate a token of the type "User". It must be a user token of an administrator, because the scripts create projects with it. The CI never receives it.
+2. Store the address, for example `https://sonar.example.com`, then the token:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s harness-sonar-server-url -w
+   security add-generic-password -U -a "$USER" -s harness-sonar-server-token -w
+   ```
+
+3. Check them from the clone of the harness. This shows that your Mac reaches the server, not that GitHub does:
+
+   ```bash
+   cd ~/sdlc-harness
+   ./connect-sonar.sh --check android
+   ```
+
+**For iOS projects**, you need an account on [SonarQube Cloud](https://sonarcloud.io) and an organization on its Free plan, in which this account can create projects.
+
+1. In "My account" > "Access Tokens" > "Personal Tokens", generate a token. It lasts one year at most. Without an end date, it is deleted after 60 days without use.
+2. Store the key of your organization, which can differ from its name, then the token:
+
+   ```bash
+   security add-generic-password -U -a "$USER" -s harness-sonar-cloud-organization -w
+   security add-generic-password -U -a "$USER" -s harness-sonar-cloud-token -w
+   ```
+
+3. In the page of your organization, open "Policies" > "Quality profiles" and make "Sonar way comprehensive" the default profile for Swift, in the tab "Language-specific". It has 65 rules, and the profile that Cloud gives by default has 28. The scripts do not do it, because it concerns all the projects of the organization. If Cloud refuses this change, everything else works.
+4. Check the two values, from the clone of the harness:
+
+   ```bash
+   ./connect-sonar.sh --check ios
+   ```
+
+Know these limits of the Free plan:
+
+- **The token opens the whole organization.** Cloud has no token for a single project on this plan, so the GitHub repository of each iOS project holds this one, with your rights. Note its end date: you have to [replace it](#replace-a-token) before.
+- **50,000 lines** for all your private projects together. Beyond, Cloud refuses the analysis, and the run only shows a warning.
+- **The quality gate cannot be changed.** It asks for 80 % of coverage on the new code, so it can be red while the run on GitHub is green. It blocks nothing.
+
+### Connect a project
+
+**A new project**: add `--sonar` to the command that creates it, for [Android](#create-an-android-project) or [iOS](#create-an-ios-project). The script first checks the values of the keychain, then connects the project before it pushes `main`. For example:
+
+```bash
+cd ~/sdlc-harness
+./new-project.sh --platform ios --name "My App" --id com.example.myapp --sonar ~/projects/my-app
+```
+
+**A project that exists**, made from the template. You need Copier 9.12 or later (`brew upgrade copier`). Sonar comes with v1.2.0 of the template, which the update below brings. Commit your work first, then, in the project:
+
+```bash
+git -C ~/sdlc-harness pull
+git switch -c choose-sonar
+copier update --defaults --data sonar=server      # for iOS: sonar=cloud
+~/sdlc-harness/templates/ios-setup.sh .           # for iOS only: the pre-push hook that stores the coverage
+~/sdlc-harness/connect-sonar.sh .
+```
+
+Review the result and solve the conflicts if there are any, as for [any update](#update-a-project). Then commit, push the branch and merge its pull request. The first analysis of `main` comes after the merge. The update does not change the `README.md` of the project, so what you read here is not in it.
+
+What `connect-sonar.sh` does, also when `new-project.sh` runs it:
+
+- It creates the project in Sonar, as private, under the key `<owner>_<repository>`. Do not create it by hand.
+- It gives `main` as the main branch and the last 30 days as the new code. On the server, it also gives the Kotlin profile "Sonar way comprehensive". A server that does not have this profile, such as version 26.1, keeps its own, and the script says so: choose the profile in Sonar after an update of the server.
+- It applies these settings until the first analysis of `main`. After that, they are yours: change them in Sonar, no script will touch them.
+- It writes in the GitHub repository the secret `SONAR_TOKEN` and the variable `SONAR_PROJECT_KEY`, with the secret `SONAR_HOST_URL` for Android or the variable `SONAR_ORGANIZATION` for iOS. For Android, the token is a new one that can only analyse this project.
+- It never shows the token and the address of the server. You can run it again at any time, for example after an error.
+
+### Read the result of a run
+
+The summary of the run on GitHub, under "Sonar", says what happened:
+
+| The summary says | What to do |
+|---|---|
+| The analysis was sent, with a link | iOS: open the link |
+| The analysis was sent to your SonarQube server | Android: open your server. The summary does not show its address |
+| A number of application files have no usable stored coverage | iOS: run `scripts/store-coverage.sh` on your Mac, as said [below](#the-coverage-of-an-ios-project) |
+| The analysis was skipped, because the connection to Sonar is missing | nothing for a pull request of Dependabot, to which GitHub gives no secret. Otherwise, run `connect-sonar.sh` on the project |
+| The analysis failed: Sonar refused the token of this project | [replace the token](#replace-a-token) |
+| The analysis failed, with another reason | read the reason: a server that does not answer, or an analysis stopped after 10 minutes, for example. Then run the workflow again |
+
+- When a check of the CI fails, no analysis is sent and the summary does not speak of Sonar. The same goes for an Android pull request.
+- The CI does not wait for the quality gate: its result is only in Sonar.
+- On Android, nothing is sent when a report is missing, because Sonar would show a false progress.
+
+### The coverage of an iOS project
+
+GitHub does not run the tests of an iOS project, so the coverage comes from your Mac ([ADR 0013](docs/adr/0013-ios-coverage-stored-in-git-references.md)). You have nothing to start: the pre-push hook runs the tests, which measure it, then `scripts/store-coverage.sh`, which stores it before the branch is sent. The storage stops after 30 seconds if GitHub does not answer. When it fails, the push goes on.
+
+- **What is stored**: the paths of the Swift files, the numbers of their lines, and the names, results and durations of the tests. No source code, and no name of a person or of a computer.
+- **Where**: in the GitHub repository, outside the branches and the tags. GitHub does not show it on its site. To list it: `git ls-remote origin 'refs/harness/coverage/*'`. Each new storage deletes what is more than 90 days old.
+- **When it is used**: the CI takes the coverage of a file only if it was measured on the same content of this file. It therefore still serves after a merge.
+- **A file that no Mac measured** in its present content, for example after a change made on GitHub or a push with `--no-verify`, is left out of the coverage. The percentage stays true for the other files, and the summary of the run counts those that are missing.
+- **A file in which Xcode measured nothing** while the tests ran, because it is in no tested target, counts as 0 %.
+- **`git push --dry-run` stores the coverage for real**: git does not tell the hook that the push is a trial.
+
+To measure a commit that no Mac has tested, check it out on your Mac, then run this at the root of the project, and run the workflow again on GitHub:
+
+```bash
+scripts/store-coverage.sh      # runs scripts/check.sh fast, then stores the coverage in origin
+```
+
+### Settings of a project
+
+The file `sonar-project.properties`, at the root of the project, turns Sonar on and holds its settings. It is yours: `copier update` does not change it. What is useful there:
+
+| Setting | Effect |
+|---|---|
+| `sonar.sources`, `sonar.tests` | the directories of the code and those of the tests, separated by commas. Add those of a new module or of a local package |
+| `sonar.exclusions` | files that Sonar ignores: no issue and no measure |
+| `sonar.coverage.exclusions` | files that do not count in the coverage. Sonar still looks for issues there |
+
+The CI ignores the settings that say where the analysis goes, what it is about, how the scanner connects or whether it waits for the quality gate:
+
+- `sonar.host.url`, `sonar.region`, `sonar.organization`, `sonar.projectKey`;
+- `sonar.token`, `sonar.login`, `sonar.password`;
+- `sonar.projectBaseDir`, `sonar.working.directory`, `sonar.scm.revision`, `sonar.modules`. For several modules, list their directories in `sonar.sources` and `sonar.tests`;
+- all those that start with `sonar.scanner.`, `sonar.qualitygate.`, `sonar.branch.` or `sonar.pullrequest.`;
+- `http.*` and `https.*`, such as a proxy.
+
+It also gives the paths of the reports itself: of the coverage, the tests, detekt and the libraries. `${…}` is not replaced by a variable, as it would be with the scanner alone: otherwise, a value that refers to the token could publish it.
+
+### Replace a token
+
+**The token of SonarQube Cloud**, before its end date, or when a run says that Sonar refused it:
+
+1. Generate a new one and store it with the same command, for `harness-sonar-cloud-token`: see [Prepare Sonar once](#prepare-sonar-once).
+2. Give it to each iOS project, from the clone of the harness:
+
+   ```bash
+   ./connect-sonar.sh ~/projects/my-app
+   ```
+
+3. When all the projects have the new one, revoke the old one in SonarQube Cloud.
+
+**The token of an Android project**: run `./connect-sonar.sh` on the project. It creates a new token, then revokes the previous one.
+
+**The administrator token of the server**: generate a new one and store it. The projects do not use it, so there is nothing else to do.
+
+**The address of the server** has changed: store the new one, then run `./connect-sonar.sh` on each Android project.
+
+### Turn Sonar off
+
+Do not only delete `sonar-project.properties`: the next update would bring it back. Commit your work, then, on a new branch of the project:
+
+```bash
+copier update --defaults --data sonar=none
+```
+
+This removes the settings, the script that stores the coverage and the lines of Sonar in `ci.yml`. Commit, push and merge. Then, if you do not plan to come back, delete what remains on GitHub. In the project:
+
+```bash
+gh secret delete SONAR_TOKEN
+gh variable delete SONAR_PROJECT_KEY
+gh secret delete SONAR_HOST_URL              # Android
+gh variable delete SONAR_ORGANIZATION        # iOS
+```
+
+- Delete the project in Sonar by hand, in its administration.
+- For Android, also revoke the token of the project on the server. Its name starts with `harness-<owner>_<repository>-`.
 
 ## Daily workflow
 
@@ -532,6 +720,7 @@ tools="$(mktemp -d)"                       # the installer needs Python 3.10 to 
 ci/install-security-tools.sh "$tools" && PATH="$tools/bin:$PATH" tests/ios/defects.sh
 ```
 
+- With `SONAR=server` for Android or `SONAR=cloud` for iOS in front of the command, `combination.sh` generates a project that has chosen [Sonar](#sonar), and also checks its coverage. It contacts no Sonar.
 - `combination.sh` and `defects.sh` leave the simulator `Harness tests` running, as the check script does.
 - `install-ios.sh` is for the CI. **It downloads several gigabytes** when the iOS version of the selected Xcode is missing, and does nothing when it is there.
 
@@ -582,6 +771,21 @@ The check script of the iOS projects, `project/ios/scripts/check.sh`, downloads 
 3. Run `tests/ios/combination.sh navigation-swiftdata` and `tests/ios/defects.sh`, which use the real one. On a Mac they try the file for macOS only: the job `iOS shared workflow` of the pull request tries the one for Linux.
 
 The projects get the new version with `copier update`, after a new tag: see [Release](#release). It can bring new rules, which their code then has to follow.
+
+### Raise the version of the Sonar scanner
+
+`ci/install-sonar-scanner.sh` installs one exact version of the scanner, and refuses a file whose SHA-256 sum is not the expected one. Nothing updates it by itself.
+
+1. In this script, change `SONAR_SCANNER` and the two sums: `linux-x64` for GitHub, `macosx-aarch64` for a Mac. Sonar publishes each sum next to its archive, at the same address followed by `.sha256`.
+2. Replace the old version and the old sums in `tests/sonar-analysis.test.sh`, then run it. It downloads nothing.
+3. Try the real one on your Mac. The job `Tests` of the pull request tries the one for Linux:
+
+   ```bash
+   scanner="$(mktemp -d)"
+   ci/install-sonar-scanner.sh "$scanner" && "$scanner/bin/sonar-scanner" --version
+   ```
+
+The projects get it when `v1` moves: see [Release](#release). Look then at the summary of a run of each platform: only a real Sonar shows that an analysis still works, and a failure leaves the run green.
 
 ### Raise the version of Xcode in the CI
 
@@ -647,7 +851,7 @@ git push origin main:v1
 
 - **Create no other tag in this repository**, for the plugin or for anything else. Copier reads the tags as versions of the template and takes the latest one.
 - Moving `v1` acts on all the projects at once. A change that existing projects could not follow goes to a new branch `v2` instead.
-- When a template version needs a change of a workflow, release the workflows first. This was the case of `v1.1.0`, the first version that offers iOS: its projects call `ios-quality.yml`, which `v1` had to hold.
+- When a template version needs a change of a workflow, release the workflows first. This was the case of `v1.1.0`, the first version that offers iOS: its projects call `ios-quality.yml`, which `v1` had to hold. It is also the case of `v1.2.0`, whose projects can give their connection to Sonar to the workflow: GitHub refuses a workflow call that names an input or a secret that `v1` does not know.
 - `new-project.sh` and the CI of the projects need a first release: a tag `vX.Y.Z` and the branch `v1`.
 
 Every project runs the code of `v1`, so protect both branches in the settings of the repository on GitHub:

@@ -169,9 +169,11 @@ pilot project. The old generator can then be retired.
 ## Non-goals
 
 - No support for existing projects: the template only creates new ones.
-- No iOS (step 3), and no question about Sonar (step 4).
-- No secret is created: nothing needs one before step 4. `new-project.sh` gets
-  `gh secret set` then.
+- No iOS (step 3), and no question about Sonar (step 4, since added by
+  `docs/specs/sonar/design.md`).
+- No secret is created: nothing in this step needs one. Since step 4,
+  `new-project.sh --sonar` and `connect-sonar.sh` create those of Sonar. They are
+  optional: without them, the shared workflow passes as described here (REQ-android-template-5.10).
 - No signing, no publication to Google Play, no signed release build.
 - No test on a device or an emulator, locally or in CI.
 - No security scan in `scripts/check.sh`: only the shared workflow and, for
@@ -604,7 +606,8 @@ message says that a secret already pushed elsewhere must be revoked, and names
 
 `--repo` defaults to the name of the directory. Every command runs without standard
 input, and git without its prompts, so that none can wait for an answer. Options documented as "for tests"
-replace the source and version of the template. No secret is handled in this step.
+replace the source and version of the template. No secret is handled in this step. With `--sonar`,
+which step 4 adds, `connect-sonar.sh` writes those of Sonar in the GitHub repository (`docs/specs/sonar/design.md`).
 
 ### CI of this repository
 

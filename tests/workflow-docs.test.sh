@@ -195,6 +195,37 @@ docs_describe_the_ios_template() {
   section_says 'Release' 'project/ios/' 'ios-quality.yml'
 }
 
+# Sonar. The commands of the keychain and the settings that the CI ignores are read from the code.
+docs_describe_sonar() {
+  local command commands name names
+  section_says 'Sonar' connect-sonar.sh 'never blocks' SonarQube\ Cloud 'pull request' 'copier update --defaults --data sonar='
+  section_says 'What each platform shows' 'each commit on `main`' 'each pull request to `main`' detekt 'Not analysed' \
+    duplication complexity '`refs/harness/coverage/`'
+  section_says 'Prepare Sonar once' 'user token' administrator 'reach' certificate 'the key of your organization' \
+    'Sonar way comprehensive' '50,000 lines' 'the whole organization' 'one year' '--check'
+  commands="$("$REPO/connect-sonar.sh" --help | sed -n 's/^ *\(security add-generic-password .*\)/\1/p')"
+  [ "$(printf '%s\n' "$commands" | grep -c .)" = 4 ] || fail "cannot read the commands of connect-sonar.sh: $commands"
+  while IFS= read -r command; do section_says 'Prepare Sonar once' "$command"; done <<< "$commands"
+  section_says 'Connect a project' '--sonar' 'copier update --defaults --data sonar=server' 'sonar=cloud' \
+    'templates/ios-setup.sh .' 'connect-sonar.sh .' '9.12' 'first analysis' 'the last 30 days'
+  section_says 'Read the result of a run' 'quality gate' '10 minutes' 'Dependabot' 'scripts/store-coverage.sh'
+  section_says 'The coverage of an iOS project' 'scripts/store-coverage.sh' '90 days' 'git push --dry-run' '--no-verify' '0 %'
+  section_says 'Settings of a project' sonar-project.properties sonar.exclusions sonar.coverage.exclusions '`${…}`'
+  names="$(sed -n '/def moves_the_analysis:/,/;$/p' "$REPO/ci/sonar.sh" |
+    sed -n -e 's/.*sonar\\\\\.(//' -e '/host/,$p' | tr '|()' '\n' | tr -d ' \\' | grep -E '^[a-z][A-Za-z.]*$')"
+  printf '%s\n' "$names" | grep -qxF qualitygate && printf '%s\n' "$names" | grep -qxF host.url ||
+    fail "cannot read the settings that ci/sonar.sh ignores: $names"
+  for name in $names; do section_says 'Settings of a project' "\`sonar.$name"; done
+  section_says 'Settings of a project' '`http.*`' '`https.*`'
+  section_says 'Replace a token' ./connect-sonar.sh harness-sonar-cloud-token revoke
+  section_says 'Turn Sonar off' 'copier update --defaults --data sonar=none' 'gh secret delete SONAR_TOKEN'
+  section_says 'Raise the version of the Sonar scanner' ci/install-sonar-scanner.sh SONAR_SCANNER .sha256 tests/sonar-analysis.test.sh
+  section_says 'The pre-push hook' scripts/store-coverage.sh
+  section_says 'Update an iOS project' '`scripts/store-coverage.sh`'
+  section_says 'Tests' 'SONAR=server' 'SONAR=cloud'
+  ! grep -qF 'The workflow needs no secret and' "$REPO/README.md" || fail "README says that the workflow needs no secret"
+}
+
 run_case project_template_forbids_superpowers_dir
 run_case readme_forbids_superpowers_dir
 run_case global_rules_forbid_superpowers_dir
@@ -230,4 +261,5 @@ run_case global_rules_name_the_check_script_and_the_push_rule
 run_case project_template_names_the_check_script_and_the_push_rule
 run_case docs_describe_the_android_template
 run_case docs_describe_the_ios_template
+run_case docs_describe_sonar
 finish
