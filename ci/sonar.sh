@@ -18,6 +18,7 @@
 set -uo pipefail
 unset CDPATH
 
+HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" # where jq finds sonar-settings.jq
 CLOUD=https://sonarcloud.io
 
 RESULT="" # what this script wrote in $GITHUB_OUTPUT
@@ -111,12 +112,13 @@ find_android_reports() {
 # The scanner replaces ${name} in every value by a setting or a variable of the environment, such as the token, which a
 # description or the name of a branch would then publish. It has no escape: a space after "$" keeps the text as it is.
 write_settings() {
-  jq -nrj --rawfile project "$project/sonar-project.properties" --arg platform "$platform" \
+  jq -L "$HARNESS" -nrj --rawfile project "$project/sonar-project.properties" --arg platform "$platform" \
     --arg key "$SONAR_PROJECT_KEY" --arg organization "${SONAR_ORGANIZATION:-}" \
     --rawfile coverage "$WORK/coverage" --rawfile tests "$WORK/tests" --rawfile detekt "$WORK/detekt" \
     --rawfile libraries "$WORK/libraries" --rawfile excluded "$WORK/excluded" \
     --arg pull_request "${SONAR_PULL_REQUEST:-}" --arg branch "${SONAR_PULL_REQUEST_BRANCH:-}" \
     --arg base "${SONAR_PULL_REQUEST_BASE:-}" --arg revision "${SONAR_REVISION:-}" '
+    include "sonar-settings";
     def hexadecimal: [(. / 4096 | floor), (. / 256 | floor) % 16, (. / 16 | floor) % 16, . % 16]
       | map("0123456789abcdef"[.:. + 1]) | "\\u" + join("");
     # Writes a list of code points. A character beyond 65535 takes two \u.
@@ -127,22 +129,6 @@ write_settings() {
     def write_value: write(. >= 32 and . < 127) | sub("^ "; "\\u0020");
     def write_name: write([.] | implode | test("^[A-Za-z0-9._-]$"));
 
-    # Reads the escapes of a name or a value, as a list of code points.
-    def read: [scan("\\\\u[0-9A-Fa-f]{4}|\\\\[^u]|[^\\\\]+")
-      | if test("^\\\\u") then [reduce (.[2:] | ascii_downcase | explode[]) as $digit
-          (0; . * 16 + $digit - (if $digit > 57 then 87 else 48 end))]
-        elif test("^\\\\") then .[1:] as $letter | {t: "\t", n: "\n", r: "\r", f: "\f"}[$letter] // $letter | explode
-        else explode end] | add // [];
-    # A line that ends with an odd number of "\" goes on with the next one. A comment does not.
-    def logical_lines:
-      reduce (gsub("\r\n?"; "\n") | split("\n")[] | sub("^[ \t\f]+"; "")) as $line ({lines: [], start: null};
-        if .start == null and ($line | test("^([#!]|$)")) then .
-        elif $line | match("\\\\*$").length % 2 == 1 then .start = (.start // "") + $line[:-1]
-        else .lines += [(.start // "") + $line] | .start = null end)
-      | .lines[], (.start // empty);
-    def settings: [logical_lines
-      | capture("^(?<name>([^\\\\ \t\f=:]|\\\\.)*)[ \t\f]*[=:]?[ \t\f]*(?<value>.*)$")
-      | {name: (.name | read | write_name), value: (.value | read | write_value)}];
     # The address, the identity and the subject of the analysis, and how the scanner connects, which
     # includes sonar.scanner.skip. Sonar ignores the white space around a name. With sonar.modules, the scanner would
     # read other files of settings, as they are: a module named "sonar" can set all of these.
@@ -160,7 +146,8 @@ write_settings() {
     def setting($name; value): value | select(. != "") | {name: $name, value: .};
     def text: explode | write_value;
 
-    ($project | settings | map(select(.name | moves_the_analysis | not))) as $own
+    ($project | settings | map({name: (.name | write_name), value: (.value | write_value)})
+      | map(select(.name | moves_the_analysis | not))) as $own
     | ([$own[] | select(.name == "sonar.coverage.exclusions") | .value | sub("[ ,]+$"; "")] | last // "") as $exclusions
     | ($own[] | select(.name != "sonar.coverage.exclusions")),
       setting("sonar.coverage.exclusions"; [$exclusions, ($excluded | patterns)] | map(select(. != "")) | join(",")),
