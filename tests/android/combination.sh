@@ -6,6 +6,9 @@
 # The combinations are those of tests/android/generate.sh. It needs Copier, a JDK 21 and the Android
 # SDK, and takes a few minutes.
 #
+# With SONAR=server, the project has chosen Sonar. The script then runs "scripts/check.sh coverage" too, as the CI of
+# the project does, and checks the reports that Sonar would receive.
+#
 # At the end, it stops the Gradle daemons, also those of other projects with the same Gradle version and
 # Gradle user home. Never run two scripts of this directory at once with the same Gradle user home.
 . "$(dirname "$0")/../lib.sh"
@@ -15,6 +18,8 @@ isolate_git
 COMBINATION="${1:-}"
 PROJECT="$TMP_ROOT/my project"
 LOG="$TMP_ROOT/full.log"
+COVERAGE_LOG="$TMP_ROOT/coverage.log"
+APK="$PROJECT/app/build/outputs/apk/release/app-release-unsigned.apk"
 REPORTS="$PROJECT/app/build/test-results/testDebugUnitTest"
 
 expect_passed() { # expect_passed <test class> <test>: the JUnit report says that the test ran and passed
@@ -27,7 +32,7 @@ expect_passed() { # expect_passed <test class> <test>: the JUnit report says tha
 
 REQ_android_template_1_6_full_check_passes() {
   [ "$FULL_STATUS" = 0 ] || fail_with_log "check.sh full: status $FULL_STATUS" "$LOG"
-  [ -f "$PROJECT/app/build/outputs/apk/release/app-release-unsigned.apk" ] || fail "no release APK"
+  [ -f "$APK" ] || fail "no release APK"
 }
 
 REQ_android_template_2_1_shows_a_light_or_dark_screen() {
@@ -88,7 +93,48 @@ REQ_android_template_3_8_runs_detekt_and_r8() {
   [ -f "$PROJECT/app/build/outputs/mapping/release/mapping.txt" ] || fail "R8 did not run"
 }
 
-echo "== $COMBINATION${2:+, minimum SDK $2}"
+# partly_covered_files: prints the source files of the report with covered and uncovered lines, such as
+# "com/example/myapp/ui/theme/Theme.kt". The report names the generated ones too.
+partly_covered_files() {
+  tr '>' '\n' < "$PROJECT/app/build/reports/coverage/test/debug/report.xml" | awk -F '"' '
+    /^<package / { package = $2 }
+    /^<sourcefile / { file = package "/" $2; covered = uncovered = 0 }
+    /^<line / { # ci="0" says that no instruction of the line ran
+      if (/ ci="0"/) uncovered++; else covered++
+      if (covered && uncovered && !seen[file]++) print file
+    }'
+}
+
+REQ_sonar_8_2_reports_covered_and_uncovered_lines() {
+  local file files
+  [ "$COVERAGE_STATUS" = 0 ] || fail_with_log "check.sh coverage: status $COVERAGE_STATUS" "$COVERAGE_LOG"
+  files="$(partly_covered_files)" || fail "the report of the coverage cannot be read"
+  while IFS= read -r file; do
+    [ -z "$file" ] || [ ! -f "$PROJECT/app/src/main/kotlin/$file" ] || return 0
+  done <<< "$files"
+  fail "no file of the application has covered and uncovered lines. Those of the report that have both: ${files:-none}"
+}
+
+# Sonar says nothing when a library is missing, and finds fewer issues.
+REQ_sonar_4_4_gives_the_libraries_of_the_application() {
+  local list library count=0
+  while IFS= read -r list; do
+    while IFS= read -r library; do
+      [ -f "$library" ] || fail "$list: not a file: $library"
+      count=$((count + 1))
+    done < "$list"
+  done < <(find "$PROJECT" -path '*/build/sonar/libraries.txt')
+  [ "$count" -gt 0 ] || fail "no library is listed"
+}
+
+REQ_sonar_4_7_leaves_the_release_build_without_coverage() {
+  unzip -p "$APK" '*.dex' > "$TMP_ROOT/dex" || fail "the APK cannot be read"
+  # The manifest names this class, so R8 keeps its name: the code of the application is really there.
+  grep -qaF 'Lcom/example/myapp/MainActivity;' "$TMP_ROOT/dex" || fail "the code of the application is not in the APK"
+  ! grep -qai jacoco "$TMP_ROOT/dex" || fail "the release build measures the coverage"
+}
+
+echo "== $COMBINATION${2:+, minimum SDK $2}${SONAR:+, Sonar on $SONAR}"
 "$REPO/tests/android/generate.sh" "$COMBINATION" "$PROJECT" ${2:+"$2"} || exit 1
 stop_gradle_at_exit "$PROJECT"
 
@@ -96,6 +142,11 @@ stop_gradle_at_exit "$PROJECT"
 # this variable.
 FULL_STATUS=0
 GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.caching=false" "$PROJECT/scripts/check.sh" full > "$LOG" 2>&1 || FULL_STATUS=$?
+if [ -n "${SONAR:-}" ]; then
+  COVERAGE_STATUS=0
+  GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.caching=false" "$PROJECT/scripts/check.sh" coverage > "$COVERAGE_LOG" 2>&1 ||
+    COVERAGE_STATUS=$?
+fi
 
 run_case REQ_android_template_1_6_full_check_passes
 run_case REQ_android_template_2_1_shows_a_light_or_dark_screen
@@ -109,4 +160,9 @@ if included hilt && included room; then run_case REQ_android_template_2_6_inject
 run_case REQ_android_template_2_7_runs_every_test_on_the_jvm
 run_case REQ_android_template_3_7_leaves_the_checkout_unchanged
 run_case REQ_android_template_3_8_runs_detekt_and_r8
+if [ -n "${SONAR:-}" ]; then
+  run_case REQ_sonar_8_2_reports_covered_and_uncovered_lines
+  run_case REQ_sonar_4_4_gives_the_libraries_of_the_application
+  run_case REQ_sonar_4_7_leaves_the_release_build_without_coverage
+fi
 finish

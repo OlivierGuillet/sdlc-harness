@@ -8,6 +8,10 @@
 # change therefore runs the jobs that save one: "Dependencies" and the shared workflow, which has its own.
 # For iOS, where nothing is kept in a cache, it runs the shared workflow too.
 #
+# One combination of each platform is built with Sonar, to check the reports that it would receive. So are the
+# projects of the two shared workflows, which get an address where nothing answers: they must pass, and say that the
+# analysis failed. Nothing here contacts a real Sonar.
+#
 # Every job that runs Gradle first puts in place the init script that takes Robolectric from Google's mirror of
 # Maven Central: its largest file is the one that Maven Central refused for longer than the tries last.
 name: CI
@@ -176,6 +180,7 @@ jobs:
             min_sdk: 31
           - combination: navigation-hilt
           - combination: navigation-room
+            sonar: server
           - combination: hilt-room
     steps:
       - name: Check out the repository
@@ -209,6 +214,7 @@ jobs:
         env:
           COMBINATION: ${{ matrix.combination }}
           MIN_SDK: ${{ matrix.min_sdk }}
+          SONAR: ${{ matrix.sonar }}
         run: tests/android/combination.sh "$COMBINATION" "$MIN_SDK"
 
   archive:
@@ -229,7 +235,7 @@ jobs:
       # An archive keeps the .git directory and the executable files, which an artifact would lose.
       - name: Generate the project
         run: |
-          tests/android/generate.sh navigation-hilt-room "$RUNNER_TEMP/project"
+          SONAR=server tests/android/generate.sh navigation-hilt-room "$RUNNER_TEMP/project"
           tar -cf "$RUNNER_TEMP/project.tar" -C "$RUNNER_TEMP/project" .
 
       - name: Upload the project
@@ -247,6 +253,9 @@ jobs:
     uses: ./.github/workflows/android-ci.yml
     with:
       artifact: generated-project
+      # No process listens on this port.
+      sonar-address: http://127.0.0.1:1
+      sonar-project-key: example_my-app
 
   defects:
     name: Defects
@@ -321,7 +330,9 @@ jobs:
         run: |
           status=0
           for combination in base navigation swiftdata navigation-swiftdata; do
-            tests/ios/combination.sh "$combination" || status=1
+            sonar=""
+            [ "$combination" != navigation-swiftdata ] || sonar=cloud
+            SONAR="$sonar" tests/ios/combination.sh "$combination" || status=1
           done
           exit "$status"
 
@@ -382,7 +393,7 @@ jobs:
 
       - name: Generate the project
         run: |
-          tests/ios/generate.sh navigation-swiftdata "$RUNNER_TEMP/project"
+          SONAR=cloud tests/ios/generate.sh navigation-swiftdata "$RUNNER_TEMP/project"
           tar -cf "$RUNNER_TEMP/project.tar" -C "$RUNNER_TEMP/project" .
 
       - name: Upload the project
@@ -400,6 +411,9 @@ jobs:
     uses: ./.github/workflows/ios-quality.yml
     with:
       artifact: generated-ios-project
+      # No process listens on this port.
+      sonar-address: http://127.0.0.1:1
+      sonar-project-key: example_my-app
 
   # The only check to require on main. A skipped matrix job, or a skipped call of the shared workflow, does
   # not have the name it has when it runs: a check required under that name would never come.
@@ -429,3 +443,10 @@ jobs:
                 | (map(select(.ios)) | accepted($changed.ios))
                   and (map(select(.ios | not)) | accepted($changed.android)))
           ' <<< "$NEEDS" > /dev/null || { echo "At least one job failed, or was skipped or cancelled."; exit 1; }
+          # A shared workflow passes whatever becomes of the analysis. "skipped", or nothing, says that there was none.
+          unexpected="$(jq -r '
+            to_entries[] | select(.key | endswith("shared-workflow"))
+            | select(.value.result != "skipped" and .value.outputs.sonar != "failed")
+            | "\(.key): the analysis of Sonar should have failed, and its result is \"\(.value.outputs.sonar // "")\"."
+          ' <<< "$NEEDS")"
+          [ -z "$unexpected" ] || { echo "$unexpected"; exit 1; }

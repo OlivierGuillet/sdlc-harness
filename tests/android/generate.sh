@@ -6,6 +6,8 @@
 #
 # A combination is "base", without any feature, or features joined by "-" in the order
 # navigation-hilt-room. The directory must be empty or not exist yet. Nothing is built.
+#
+# SONAR=server chooses Sonar. By default, the project has none.
 . "$(dirname "$0")/../lib.sh"
 
 combination="${1:-}"; directory="${2:-}"; min_sdk="${3:-}"
@@ -20,4 +22,5 @@ fi
 
 answers=($(feature_answers "$combination" navigation hilt room))
 [ -z "$min_sdk" ] || answers+=("min_sdk=$min_sdk")
+[ -z "${SONAR:-}" ] || answers+=("sonar=$SONAR")
 generate_committed android "$directory" "${answers[@]}"

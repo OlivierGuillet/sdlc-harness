@@ -6,6 +6,8 @@
 # The combinations are those of tests/ios/generate.sh. It needs Copier, jq, Xcode 27.2 or later with an iOS
 # version for the simulator, and the network, from which the check script downloads SwiftLint. It leaves the
 # simulator "Harness tests" running, as the check script does.
+#
+# With SONAR=cloud, the project has chosen Sonar: the script also checks the coverage that the check script measures.
 . "$(dirname "$0")/../lib.sh"
 need_copier
 isolate_git
@@ -16,6 +18,7 @@ PROJECT="$TMP_ROOT/my project"
 LOG="$TMP_ROOT/full.log"
 RESULTS="$TMP_ROOT/results"
 RESULTS_ERRORS="$TMP_ROOT/results-errors.log"
+COVERAGE="$PROJECT/.build/coverage.json"
 APPLICATION="$PROJECT/.build/DerivedData/Build/Products/Release-iphoneos/My App.app"
 
 expected_tests() { # prints the name of each test that a project with these features has
@@ -86,7 +89,32 @@ REQ_ios_template_3_9_leaves_the_checkout_unchanged() {
   [ -z "$changes" ] || fail "$changes"
 }
 
-echo "== $COMBINATION, minimum iOS $MIN_IOS"
+expect_coverage() { [ -s "$COVERAGE" ] || fail_with_log "the coverage was not measured" "$LOG"; }
+
+REQ_sonar_8_2_reports_covered_and_uncovered_lines() {
+  expect_coverage
+  # The lines of a file are such as "12:1,13:0".
+  jq -e '[.files | to_entries[] | select(.key | startswith("App/")) | .value.lines | [scan(":([01])")[0]] | unique]
+    | any(. == ["0", "1"])' "$COVERAGE" > /dev/null ||
+    fail "no file of the application has covered and uncovered lines: $(jq -c '.files | map_values(.lines)' "$COVERAGE")"
+}
+
+REQ_sonar_4_3_places_every_test() {
+  expect_coverage; expect_results
+  local unplaced placed ran
+  unplaced="$(jq .unplaced "$COVERAGE")"; placed="$(jq '.tests | length' "$COVERAGE")"
+  ran="$(wc -l < "$RESULTS" | tr -d ' ')"
+  [ "$unplaced" = 0 ] || fail "the file of $unplaced tests was not found"
+  [ "$placed" = "$ran" ] || fail "$placed tests have a file, and $ran ran"
+}
+
+REQ_sonar_4_7_leaves_the_release_build_without_coverage() {
+  otool -l "$APPLICATION/My App" > "$TMP_ROOT/sections" || fail "the release application cannot be read"
+  grep -q 'sectname __text$' "$TMP_ROOT/sections" || fail "the release application has no code"
+  ! grep -q __llvm_prf "$TMP_ROOT/sections" || fail "the release build measures the coverage"
+}
+
+echo "== $COMBINATION, minimum iOS $MIN_IOS${SONAR:+, Sonar on $SONAR}"
 show_progress
 "$REPO/tests/ios/generate.sh" "$COMBINATION" "$PROJECT" ${2:+"$2"} || exit 1
 
@@ -106,4 +134,9 @@ fi
 if included swiftdata; then run_case REQ_ios_template_2_6_stores_the_sample_entity; fi
 run_case REQ_ios_template_2_9_runs_only_the_tests_of_its_features
 run_case REQ_ios_template_3_9_leaves_the_checkout_unchanged
+if [ -n "${SONAR:-}" ]; then
+  run_case REQ_sonar_8_2_reports_covered_and_uncovered_lines
+  run_case REQ_sonar_4_3_places_every_test
+  run_case REQ_sonar_4_7_leaves_the_release_build_without_coverage
+fi
 finish

@@ -813,7 +813,7 @@ REQ_android_template_9_2_builds_the_eight_combinations() {
   expect_yaml "$OWN" '[.jobs.archive.steps[].run // "" | scan("generate[.]sh ([^ ]+)")[0]]' '["navigation-hilt-room"]'
 
   expect_yaml "$OWN" "$step | map(.env)" \
-    '[{"COMBINATION":"${{ matrix.combination }}","MIN_SDK":"${{ matrix.min_sdk }}"}]'
+    '[{"COMBINATION":"${{ matrix.combination }}","MIN_SDK":"${{ matrix.min_sdk }}","SONAR":"${{ matrix.sonar }}"}]'
   export CALLS="$workspace/calls"
   fake_script "$workspace/tests/android/combination.sh" 0
   COMBINATION=hilt MIN_SDK=26 run_steps "$step" "$workspace" || fail "the step failed"
@@ -832,8 +832,8 @@ REQ_android_template_9_2_prepares_the_tools_of_the_builds() {
 }
 
 REQ_android_template_9_3_runs_the_shared_workflow_of_the_pull_request() {
-  expect_builds '[android[] | select(has("uses")) | [.uses, .with, .needs]]' \
-    '[["./.github/workflows/android-ci.yml",{"artifact":"generated-project"},["changes","dependencies","archive"]]]'
+  expect_builds '[android[] | select(has("uses")) | [.uses, .with.artifact, .needs]]' \
+    '[["./.github/workflows/android-ci.yml","generated-project",["changes","dependencies","archive"]]]'
   expect_builds "[android[] | .steps[]? | select(.uses // \"\" | startswith(\"actions/upload-artifact@\"))
     | .with | [.name, .path, .[\"if-no-files-found\"]]]" '[["generated-project","${{ runner.temp }}/project.tar","error"]]'
   expect_builds '[android[] | .steps[]?.run // "" | select(contains("defects.sh"))]' '["tests/android/defects.sh"]'
@@ -1025,17 +1025,21 @@ REQ_android_template_9_2_a_cache_never_fails_a_job() {
 }
 
 # result_of <tests> <changes> <android> <the five jobs of Android>... [<ios> <the four jobs of iOS>...]: runs the job
-# "result" on these results. Without the last five, a pull request that changes nothing for iOS.
+# "result" on these results. Without the last five, a pull request that changes nothing for iOS. A shared workflow that
+# ran says what became of the analysis: $ANDROID_SONAR and $IOS_SONAR, "failed" by default.
 result_of() {
   local needs
   [ "$#" -gt 8 ] || set -- "$@" false skipped skipped skipped skipped
-  needs="$(jq -nc '$ARGS.positional as $r | {tests: {result: $r[0], outputs: {}},
+  needs="$(jq -nc --arg android "${ANDROID_SONAR-failed}" --arg ios "${IOS_SONAR-failed}" '$ARGS.positional as $r
+    # GitHub gives no output of a job that was skipped.
+    | def shared($result; $sonar): {$result, outputs: (if $result == "skipped" then {} else {$sonar} end)};
+    {tests: {result: $r[0], outputs: {}},
     changes: {result: $r[1], outputs: ({android: $r[2], ios: $r[8]} | with_entries(select(.value != "")))},
     dependencies: {result: $r[3], outputs: {}}, combinations: {result: $r[4], outputs: {}},
-    archive: {result: $r[5], outputs: {}}, "shared-workflow": {result: $r[6], outputs: {}},
+    archive: {result: $r[5], outputs: {}}, "shared-workflow": shared($r[6]; $android),
     defects: {result: $r[7], outputs: {}}, "ios-combinations": {result: $r[9], outputs: {}},
     "ios-defects": {result: $r[10], outputs: {}}, "ios-archive": {result: $r[11], outputs: {}},
-    "ios-shared-workflow": {result: $r[12], outputs: {}}}' --args "$@")"
+    "ios-shared-workflow": shared($r[12]; $ios)}' --args "$@")"
   NEEDS="$needs" WORKFLOW="$OWN" run_steps .jobs.result.steps "$TMP_ROOT" > "$TMP_ROOT/result" 2>&1
 }
 
@@ -1259,8 +1263,8 @@ REQ_ios_template_9_1_downloads_nothing_when_the_versions_are_unknown() {
 }
 
 REQ_ios_template_9_2_runs_the_shared_workflow_of_the_pull_request() {
-  expect_builds '[ios[] | select(has("uses")) | [.uses, .with, .needs]]' \
-    '[["./.github/workflows/ios-quality.yml",{"artifact":"generated-ios-project"},["changes","ios-archive"]]]'
+  expect_builds '[ios[] | select(has("uses")) | [.uses, .with.artifact, .needs]]' \
+    '[["./.github/workflows/ios-quality.yml","generated-ios-project",["changes","ios-archive"]]]'
   # Two artifacts of one run cannot have the same name.
   expect_builds "[ios[] | .steps[]? | select(.uses // \"\" | startswith(\"actions/upload-artifact@\"))
     | .with | [.name, .path, .[\"if-no-files-found\"]]]" '[["generated-ios-project","${{ runner.temp }}/project.tar","error"]]'
@@ -1293,11 +1297,13 @@ REQ_ios_template_9_4_builds_only_the_platform_that_changes() {
   isolate_git
   local file repository value; repository="$(new_project)"; git_repo "$repository"
   for file in project/ios/README.md.jinja "project/ios/a b/é.swift" ci/ios-security.sh .github/workflows/ios-quality.yml \
-    templates/ios-setup.sh templates/ios.settings.json tests/ios/defects.sh; do
+    templates/ios-setup.sh templates/ios.settings.json tests/ios/defects.sh \
+    ci/stored-coverage.sh; do
     expect_changed ios "$repository" "$file"
   done
   for file in ci/security-lib.sh ci/install-security-tools.sh ci/mobsfscan-accepted.txt .github/workflows/ci.yml \
-    templates/lib.sh templates/install-claude-md.sh tests/changed.sh; do
+    templates/lib.sh templates/install-claude-md.sh tests/changed.sh ci/sonar.sh ci/sonar-settings.jq \
+    ci/install-sonar-scanner.sh; do
     expect_changed both "$repository" "$file"
   done
   for file in templates/web-setup.sh templates/web.settings.json tests/changed.sh.bak tests/ios-setup.test.sh \
@@ -1354,6 +1360,57 @@ REQ_ios_template_9_4_gives_a_single_result_for_both_platforms() {
   # "changes" gave no answer for iOS.
   # shellcheck disable=SC2086
   if result_of $android_built "" $no $no $no $no; then fail "accepted without the answer for iOS"; fi
+}
+
+# Sonar in the CI of this repository.
+
+REQ_sonar_8_2_builds_projects_with_sonar() {
+  local WORKFLOW="$OWN" workspace; workspace="$(new_project)"
+  expect_yaml "$OWN" '.jobs.combinations.strategy.matrix.include | map(select(.sonar) | [.combination, .sonar])' \
+    '[["navigation-room","server"]]'
+  # The step of Android gives $SONAR to the script: see REQ_android_template_9_2_builds_the_eight_combinations.
+  export CALLS="$workspace/calls"
+  mkdir -p "$workspace/tests/ios"
+  printf '#!/usr/bin/env bash\necho "$1|${SONAR:-}" >> "$CALLS"\n' > "$workspace/tests/ios/combination.sh"
+  chmod +x "$workspace/tests/ios/combination.sh"
+  run_steps '.jobs["ios-combinations"].steps | map(select(.run // "" | contains("combination.sh")))' "$workspace" ||
+    fail "the step failed"
+  [ "$(cat "$CALLS")" = "base|
+navigation|
+swiftdata|
+navigation-swiftdata|cloud" ] || fail "calls: $(cat "$CALLS")"
+}
+
+REQ_sonar_8_3_checks_a_sonar_that_does_not_answer() {
+  local ok=success no=skipped value android_built ios_built
+  expect_yaml "$OWN" '[.jobs[] | select(has("uses")) | .with | [.["sonar-address"], .["sonar-project-key"]]]' \
+    '[["http://127.0.0.1:1","example_my-app"],["http://127.0.0.1:1","example_my-app"]]'
+
+  android_built="$ok $ok true $ok $ok $ok $ok $ok"; ios_built="$ok $ok false $no $no $no $no $no true $ok $ok $ok $ok"
+  # "sent" is impossible. The two others tell that the analysis was not tried.
+  # shellcheck disable=SC2086
+  for value in "" skipped sent; do
+    if ANDROID_SONAR="$value" result_of $android_built; then fail "Android: accepted with \"$value\""; fi
+    grep -q "^shared-workflow: .*Sonar.*\"$value\"" "$TMP_ROOT/result" || fail "Android, \"$value\": $(cat "$TMP_ROOT/result")"
+    if IOS_SONAR="$value" result_of $ios_built; then fail "iOS: accepted with \"$value\""; fi
+    grep -q "^ios-shared-workflow: .*Sonar.*\"$value\"" "$TMP_ROOT/result" || fail "iOS, \"$value\": $(cat "$TMP_ROOT/result")"
+    # A platform that does not change has no analysis.
+    IOS_SONAR="$value" result_of $android_built || fail "refused for the analysis of iOS, which was skipped"
+    ANDROID_SONAR="$value" result_of $ios_built || fail "refused for the analysis of Android, which was skipped"
+  done
+}
+
+REQ_sonar_8_3_archives_projects_with_sonar() { # needs Copier
+  local platform job answer project
+  for platform in android ios; do
+    case "$platform" in android) job=archive answer=server ;; ios) job=ios-archive answer=cloud ;; esac
+    export RUNNER_TEMP="$TMP_ROOT/runner temp of sonar $platform"; mkdir -p "$RUNNER_TEMP"
+    WORKFLOW="$OWN" run_steps ".jobs[\"$job\"].steps | map(select(.name == \"Generate the project\"))" "$REPO" ||
+      fail "$platform: the archive could not be made"
+    project="$RUNNER_TEMP/project"
+    grep -qxF "sonar: $answer" "$project/.copier-answers.yml" || fail "$platform: no Sonar in the answers"
+    git -C "$project" cat-file -e HEAD:sonar-project.properties || fail "$platform: Sonar is not chosen"
+  done
 }
 
 run_case REQ_android_template_5_2_runs_the_full_check_on_linux
@@ -1431,6 +1488,8 @@ run_case REQ_ios_template_9_3_plants_the_defects
 run_case REQ_ios_template_9_4_builds_only_the_platform_that_changes
 run_case REQ_ios_template_9_4_builds_when_the_changes_are_unknown
 run_case REQ_ios_template_9_4_gives_a_single_result_for_both_platforms
+run_case REQ_sonar_8_2_builds_projects_with_sonar
+run_case REQ_sonar_8_3_checks_a_sonar_that_does_not_answer
 need_copier
 run_case REQ_android_template_5_12_uses_linux_runners_only
 run_case REQ_ios_template_5_13_uses_linux_runners_only
@@ -1438,4 +1497,5 @@ run_case REQ_sonar_7_4_declares_what_the_projects_give
 run_case REQ_android_template_9_1_cancels_the_previous_run_of_the_pull_request
 run_case REQ_android_template_9_3_archives_a_project_with_the_three_features
 run_case REQ_ios_template_9_2_archives_a_project_with_the_two_features
+run_case REQ_sonar_8_3_archives_projects_with_sonar
 finish
