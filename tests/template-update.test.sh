@@ -36,7 +36,7 @@ scripts/check.sh"
 use_ios() {
   PLATFORM=ios
   SONAR=cloud
-  CHANGED_WITHOUT_SONAR=""
+  CHANGED_WITHOUT_SONAR="scripts/check.sh"
   TOOLING_FILES="$ANSWERS
 .github/dependabot.yml
 .github/workflows/ci.yml

@@ -24,6 +24,7 @@ new_ios_project() {
   export BUILD_EXIT=0 BUILD_OUTPUT="" RELEASE_EXIT=0 TEST_EXIT=0 TEST_OUTPUT="" TEST_MODE=""
   export BOOT_EXIT=0 DEPLOYMENT_TARGETS="18.0 18.0" UNINSTALL_EXIT=0 UNINSTALL_MODE=""
   export APPLICATIONS="" # what a build for the tests makes, "<name>|<bundle identifier>" on each line
+  export XCCOV_MODE="" # "fails" or "text", which prints something else than JSON
   export USER_TEMP="$P/../user temp/" # it holds the lock, never the one of the real checks
   unset CHECK_TEST_TIMEOUT CHECK_PUSHED_COMMITS
   mkdir -p "$FAKES" "$USER_TEMP"; : > "$CALLS"
@@ -56,7 +57,7 @@ FAKE
   printf '#!/usr/bin/env bash\n. "$FAKES/swift-format.inc"\n' > "$FAKES/swift"
   cat > "$FAKES/xcrun" <<'FAKE'
 #!/usr/bin/env bash
-case "${1:-}" in simctl | xcresulttool) tool="$1"; shift; . "$FAKES/$tool.inc" ;; *) . "$FAKES/swift-format.inc" ;; esac
+case "${1:-}" in simctl | xcresulttool | xccov) tool="$1"; shift; . "$FAKES/$tool.inc" ;; *) . "$FAKES/swift-format.inc" ;; esac
 FAKE
   # plutil is a tool of macOS. The Info.plist of a fake application holds only its identifier.
   cat > "$FAKES/plutil" <<'FAKE'
@@ -85,9 +86,32 @@ case "$1" in
 esac
 FAKE
   cat > "$FAKES/xcresulttool.inc" <<'FAKE'
-[ "$*" = "get test-results summary --path .build/tests.xcresult" ] && [ -d .build/tests.xcresult ] &&
-  cat "$FAKES/summary.json"
+[ -d .build/tests.xcresult ] || exit 1
+case "$*" in
+  "get test-results summary --path .build/tests.xcresult") cat "$FAKES/summary.json" ;;
+  "get test-results tests --path .build/tests.xcresult") . "$FAKES/log.inc"; refuse_lock xcresulttool; cat "$FAKES/results.json" ;;
+  *) exit 1 ;;
+esac
 FAKE
+  # The real one writes accents as a letter and a mark, and the paths of macOS without /private. Linux takes these
+  # two forms for two files.
+  cat > "$FAKES/xccov.inc" <<'FAKE'
+. "$FAKES/log.inc"
+log xccov "$@"; refuse_input; refuse_lock xccov
+[ "$*" = "view --archive --json .build/tests.xcresult" ] && [ -d .build/tests.xcresult ] || exit 1
+case "$XCCOV_MODE" in
+  fails) echo "Error: Failed to load coverage archive" >&2; echo "second line" >&2; exit 1 ;;
+  text) echo "no result"; exit ;;
+esac
+root="${XCCOV_ROOT:-$PWD}"
+jq --arg root "${root#/private}" 'with_entries(if .key[:1] == "/" then . else .key |= "\($root)/\(.)" end)' "$FAKES/coverage.json" |
+  if [ "$(/usr/bin/uname -s 2> /dev/null)" = Darwin ]; then
+    PATH="${PATH#"$FAKES:"}" ruby -e 'print STDIN.read.force_encoding("UTF-8").unicode_normalize(:nfd)' # it starts xcrun
+  else
+    cat
+  fi
+FAKE
+  echo '{}' > "$FAKES/coverage.json"; echo '{"testNodes": []}' > "$FAKES/results.json"
   set_runtimes "iOS 27.3"; set_devices "iOS 27.3|Harness tests|HARNESS"
   # TEST_MODE: "blocks" never ends; "deaf" does not either and ignores SIGTERM, nor does "readonly", which makes
   # .build read-only; "waits" ends when the file released exists; "leaves" leaves a process behind. All but
@@ -220,6 +244,43 @@ swift_files() { # swift_files <path> ...: creates these files in the project
   for file in "$@"; do
     mkdir -p "$P/$(dirname -- "$file")"; echo "let value = 1" > "$P/$file"
   done
+}
+
+# use_sonar: the project chose Sonar, and has an application file with an accent and a test file
+use_sonar() {
+  touch "$P/sonar-project.properties"
+  swift_files "App/É t.swift"
+  printf 'import Testing\n\nstruct ItemTests {\n    @Test("adds an item")\n    func adds() {}\n}\n' > "$P/ItemTests.swift"
+  echo '{"App/É t.swift": [{"line": 1, "isExecutable": false}, {"line": 8, "isExecutable": true, "executionCount": 3},
+    {"line": 9, "isExecutable": true, "executionCount": 0}]}' > "$FAKES/coverage.json"
+  set_results "Passed|ItemTests/adds()|adds an item|0.0412"
+}
+
+set_results() { # set_results "<result>|<identifier>|<name>|<seconds, or nothing>" ...: the tests that Xcode ran
+  local test
+  for test in "$@"; do printf '%s\n' "$test"; done | jq -R 'split("|") | {
+    nodeType: "Test Case", result: .[0], nodeIdentifier: .[1], name: .[2], children: [{nodeType: "Arguments", name: "1", result: "Passed"}]
+  } + if .[3] == "" then {} else {durationInSeconds: (.[3] | tonumber), duration: "0,01s"} end' |
+    jq -s '{devices: [{deviceName: "Mac of Jane", deviceId: "JANE"}], testNodes: [{nodeType: "Test Plan", name: "P", result: "Passed",
+      children: [{nodeType: "Unit test bundle", name: "B", result: "Passed", children: [{nodeType: "Test Suite", name: "S", children: .}]}]}]}' \
+      > "$FAKES/results.json"
+}
+
+blob() { git -C "$P" hash-object -- "$P/$1"; }
+
+assert_coverage() { # assert_coverage <jq filter> <expected compact JSON>: what the file of the coverage holds
+  local value; value="$(jq -Sc "$1" "$P/.build/coverage.json" 2>&1)" || fail "no coverage: $value $ERR"
+  [ "$value" = "$2" ] || fail "$1 is $value
+wanted: $2"
+}
+assert_no_coverage() {
+  local left; left="$(cd "$P" && ls -d .build/coverage* 2> /dev/null)"; [ -z "$left" ] || fail "left: $left"
+}
+assert_placed() { # assert_placed <unplaced> ["<file>|<name>" ...]: the tests that the coverage holds, in their files
+  local unplaced="$1" got; shift
+  got="$(jq -r '.tests[] | "\(.file)|\(.name)"' "$P/.build/coverage.json")" || fail "no coverage: $ERR"
+  [ "$got" = "$(printf '%s\n' "$@")" ] || fail "tests: $got"
+  assert_coverage .unplaced "$unplaced"
 }
 
 downloads() { grep '^curl|' "$CALLS"; }
@@ -857,6 +918,159 @@ REQ_ios_template_7_2_refuses_what_is_not_pushed() {
 
 # The export of the skills opens the Xcode application, and the tests that build generated projects do not
 # check the skills: tests/ios/generate.sh must not ask for it.
+REQ_sonar_5_1_measures_the_coverage_of_the_tests() {
+  new_ios_project; use_sonar; commit_all "$P" files
+  # New, ignored, generated, and outside the project under the same name.
+  swift_files App/New.swift .build/Generated.swift "../other/App/É t.swift"; echo Ignored.swift >> "$P/.gitignore"; swift_files Ignored.swift
+  jq --arg other "$P/../other/App/É t.swift" '. + {
+    "App/New.swift": [{line: 1, isExecutable: true, executionCount: 1, subranges: []}], "ItemTests.swift": [{line: 1, isExecutable: false}],
+    ".build/Generated.swift": ., "Ignored.swift": ., ($other): [{line: 5, isExecutable: true, executionCount: 1}],
+    "/gone.swift": [{line: 5, isExecutable: true, executionCount: 1}]}' "$FAKES/coverage.json" > "$FAKES/new.json"
+  mv "$FAKES/new.json" "$FAKES/coverage.json"
+  local command files
+  files="$(jq -nSc --arg a "$(blob "App/É t.swift")" --arg b "$(blob App/New.swift)" --arg c "$(blob ItemTests.swift)" '
+    {"App/É t.swift": {blob: $a, lines: "8:1,9:0"}, "App/New.swift": {blob: $b, lines: "1:1"}, "ItemTests.swift": {blob: $c, lines: ""}}')"
+  for command in fast full; do
+    rm -rf "$P/.build/coverage.json"; : > "$CALLS"; check "$command"
+    assert_success; [ -z "$ERR" ] || fail "$command: standard error: $ERR"
+    use_calls HARNESS
+    local options=(); [ "$command" = fast ] || options=("$RELEASE_BUILD") # the release build does not measure
+    assert_builds "${BUILD%|-quiet}|-enableCodeCoverage|YES|-quiet" "$BOOT" \
+      "${TEST/|-parallel/|-enableCodeCoverage|YES|-parallel}" ${options[@]+"${options[@]}"}
+    assert_coverage keys '["files","tests","unplaced","version"]'
+    assert_coverage .version 1
+    assert_coverage .files "$files"
+    assert_coverage .tests "$(jq -nSc --arg blob "$(blob ItemTests.swift)" \
+      '[{file: "ItemTests.swift", blob: $blob, name: "adds an item", result: "Passed", ms: 41}]')"
+    assert_coverage .unplaced 0
+    ! grep -q 'the lock is given to' "$CALLS" || fail "calls: $(cat "$CALLS")"
+    rm "$P/.build/coverage.json"; assert_no_coverage # no other file is left
+  done
+  [ -z "$(git -C "$P" status --porcelain -- .build)" ] || fail "git sees the coverage"
+}
+
+REQ_sonar_5_1_gives_each_result_and_duration() {
+  new_ios_project; use_sonar
+  set_results "Passed|ItemTests/adds()|a|0.00002" "Skipped|ItemTests/adds()|b|" "Expected Failure|ItemTests/adds()|c|1.9996" "Failed|ItemTests/adds()|d|2"
+  check fast
+  assert_success
+  assert_coverage '[.tests[] | [.name, .result, .ms]]' '[["a","Passed",0],["b","Skipped",0],["c","Expected Failure",2000],["d","Failed",2000]]'
+}
+
+REQ_sonar_1_3_measures_nothing_without_sonar() {
+  new_ios_project; use_sonar; rm "$P/sonar-project.properties"
+  check full
+  assert_success; [ -z "$OUT$ERR" ] || fail "output: $OUT $ERR"
+  use_calls HARNESS; assert_builds "$BUILD" "$BOOT" "$TEST" "$RELEASE_BUILD"
+  ! grep -q '^xccov' "$CALLS" || fail "calls: $(cat "$CALLS")"
+  assert_no_coverage
+}
+
+REQ_sonar_5_2_a_failed_measure_only_warns() {
+  new_ios_project; use_sonar
+  local mode reason
+  while IFS='|' read -r mode reason; do
+    export XCCOV_MODE="$mode"; check fast
+    assert_success; assert_no_coverage
+    [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] || fail "$mode: not one line: $ERR"
+    assert_error "the coverage was not measured"; assert_error "$reason"; assert_error "scripts/check.sh fast"
+  done <<< "fails|Failed to load coverage archive
+text|Invalid"
+  # The results of the tests, then a coverage without any file of the project.
+  export XCCOV_MODE=""; echo "no result" > "$FAKES/results.json"; check fast
+  assert_success; assert_no_coverage; assert_error "the coverage was not measured"
+  use_sonar; echo '{"/elsewhere/a.swift": []}' > "$FAKES/coverage.json"; check fast
+  assert_success; assert_no_coverage; assert_error "none of the Swift files"
+}
+
+REQ_sonar_5_3_holds_no_path_of_the_mac_and_no_code() {
+  new_ios_project; use_sonar; ln -s "$P" "$P/../the link"
+  local physical="$P" text link
+  for link in "$P" "$P/../the link"; do
+    # Xcode may name the files by the link or by the directory.
+    for XCCOV_ROOT in "$physical" "$physical/../the link"; do
+      export XCCOV_ROOT; rm -f "$physical/.build/coverage.json"
+      P="$link"; check fast; P="$physical"
+      assert_success
+      assert_coverage '.files | map_values(.lines)' '{"App/É t.swift":"8:1,9:0"}'
+      assert_coverage '[.. | strings, (objects | keys[]) | select(startswith("/"))]' '[]'
+      for text in "$TMP_ROOT" "the link" "à la mer" "$HOME" "$(id -un)" "$(uname -n)" Jane "let value" "@Test"; do
+        ! grep -qF -e "$text" "$P/.build/coverage.json" || fail "the coverage holds $text"
+      done
+    done
+  done
+}
+
+REQ_sonar_5_5_gives_the_content_that_was_tested() {
+  new_ios_project; use_sonar
+  local tested; tested="$(blob "App/É t.swift")"
+  export TEST_MODE=waits; start_check fast; wait_until test -e "$FAKES/started"
+  echo "let value = 2" > "$P/App/É t.swift"; touch "$FAKES/released"; end_check
+  assert_success
+  assert_coverage '.files[].blob' "\"$tested\""
+}
+
+REQ_sonar_4_3_places_each_test_in_its_file() {
+  new_ios_project; use_sonar; mkdir "$P/Tests é"
+  cat > "$P/Tests é/a.swift" <<'SWIFT'
+@Suite("A name") struct Plain { @Test func works() {} }
+@MainActor final class ClassSuite {
+    /// A struct or func of a comment is not one.
+    @Test("REQ-1", arguments: [1, 2])
+    func works(_ value: Int) {}
+    class func make() {}
+}
+actor ActorSuite: Sendable { @Test func works() async {} }
+enum Outer {
+    struct Inner {
+        struct First {}
+        @Test func works() {}
+    }
+    @Test func last() {}
+}
+struct Extended {}
+struct Generic<Value> { @Test func holds<T>(_ value: T) {} }
+struct `A / raw (suite)` { @Test func `is / raw (too)`() {} }
+SWIFT
+  cat > "$P/Tests é/b.swift" <<'SWIFT'
+extension Extended { @Test func works() {} }
+extension Outer.Inner { @Test func works2() {} }
+struct Other { struct Inner { @Test func works() {} } }
+@Test func free() {}
+@Test func `default`() {}
+SWIFT
+  set_results "Passed|Plain/works()|plain|1" "Passed|ClassSuite/works(_:)|class|1" "Passed|ClassSuite/make()|class method|1" \
+    "Passed|ActorSuite/works()|actor|1" "Passed|Outer/Inner/works()|nested|1" "Passed|Outer/last()|after a nested type|1" "Passed|Generic/holds(_:)|generic|1" \
+    'Passed|`A / raw (suite)`/`is / raw (too)`()|raw|1' "Passed|Extended/works()|extension|1" "Passed|Outer/Inner/works2()|nested extension|1" \
+    "Passed|Other/Inner/works()|other nested|1" "Passed|free()|free|1" 'Passed|`default`()|keyword|1' "Passed|default()|keyword 2|1"
+  check fast
+  assert_success
+  assert_placed 0 "Tests é/a.swift|plain" "Tests é/a.swift|class" "Tests é/a.swift|class method" "Tests é/a.swift|actor" \
+    "Tests é/a.swift|nested" "Tests é/a.swift|after a nested type" "Tests é/a.swift|generic" "Tests é/a.swift|raw" "Tests é/b.swift|extension" "Tests é/b.swift|nested extension" \
+    "Tests é/b.swift|other nested" "Tests é/b.swift|free" "Tests é/b.swift|keyword" "Tests é/b.swift|keyword 2"
+  assert_coverage '[.tests[].blob] | unique | length' 2
+
+  # A free function is not a method of the same name. Two files that hold the same suite, and a test that no file holds.
+  cp "$P/Tests é/b.swift" "$P/copy.swift"; printf '@Test("A name")\nfunc holds() {}\n' > "$P/free.swift"
+  set_results "Passed|holds()|free|1" "Passed|free()|twice|1" "Passed|Other/Inner/works()|twice|1" "Passed|Plain/works()|plain|1" \
+    "Passed|Plain/missing()|missing|1"
+  check fast
+  assert_success
+  assert_placed 3 "free.swift|free" "Tests é/a.swift|plain"
+}
+
+REQ_sonar_5_1_leaves_no_coverage_of_an_earlier_run() {
+  new_ios_project; use_sonar
+  local variable
+  for variable in TEST_EXIT BUILD_EXIT; do
+    check fast; assert_success; assert_coverage .version 1
+    mkdir "$P/.build/coverage.AbCdEf" # an interrupted measure
+    : > "$CALLS"; export "$variable=65"; check fast; export "$variable=0"
+    assert_failure; assert_no_coverage
+    ! grep -q '^xccov' "$CALLS" || fail "$variable: failed tests are measured"
+  done
+}
+
 generate_does_not_export_the_xcode_skills() {
   local stub="$TMP_ROOT/stub-xcrun" p
   mkdir -p "$stub"
@@ -927,6 +1141,14 @@ run_case REQ_ios_template_3_13_does_not_use_half_a_download
 run_case REQ_ios_template_3_13_refuses_an_unknown_system
 run_case REQ_ios_template_3_13_env_prints_what_the_other_commands_use
 run_case REQ_ios_template_7_2_refuses_what_is_not_pushed
+run_case REQ_sonar_5_1_measures_the_coverage_of_the_tests
+run_case REQ_sonar_5_1_gives_each_result_and_duration
+run_case REQ_sonar_1_3_measures_nothing_without_sonar
+run_case REQ_sonar_5_2_a_failed_measure_only_warns
+run_case REQ_sonar_5_3_holds_no_path_of_the_mac_and_no_code
+run_case REQ_sonar_5_5_gives_the_content_that_was_tested
+run_case REQ_sonar_4_3_places_each_test_in_its_file
+run_case REQ_sonar_5_1_leaves_no_coverage_of_an_earlier_run
 need_copier
 run_case REQ_ios_template_3_5_is_executable_in_a_generated_project
 run_case generate_does_not_export_the_xcode_skills
