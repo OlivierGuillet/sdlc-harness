@@ -215,6 +215,12 @@ REQ_sonar_3_2_a_failed_analysis_only_warns() {
   scanner_says 3 'nothing that is known'; analyse; assert_warning 'status 3'
   rm "$FAKE/bin/sonar-scanner"; PATH="$FAKE/bin:/usr/bin:/bin"; analyse; assert_warning 'not installed'
   PLATFORM=web; analyse; assert_result failed
+
+  # The output of the scanner cannot be written: a directory has its name.
+  setup android
+  printf '#!/usr/bin/env bash\ndirectory="$(PATH="${PATH#*:}" mktemp "$@")" && mkdir "$directory/output" && echo "$directory"\n' \
+    > "$FAKE/bin/mktemp"; chmod +x "$FAKE/bin/mktemp"
+  analyse; assert_warning 'output of the scanner cannot be written'
 }
 
 REQ_sonar_3_2_sends_nothing_without_a_report_of_android() {

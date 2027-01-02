@@ -630,7 +630,7 @@ gh variable delete SONAR_ORGANIZATION        # iOS
 For iOS, the stored coverages also remain, and nothing deletes them any more, even after 90 days. They hold the names of your files and of your tests. To delete them, in the project:
 
 ```bash
-git ls-remote origin 'refs/harness/coverage/*' | cut -f 2 | xargs -r git push origin --delete
+git ls-remote origin 'refs/harness/coverage/*' | cut -f 2 | grep '^refs/harness/coverage/' | xargs -r git push origin --delete
 ```
 
 - Delete the project in Sonar by hand, in its administration.

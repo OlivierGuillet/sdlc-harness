@@ -238,14 +238,18 @@ docs_delete_the_stored_coverages() {
   git -C "$project" remote add origin "$remote"
   mkdir "$project/.githooks"; cp "$REPO/templates/githooks/pre-push" "$project/.githooks/"
   git -C "$project" config core.hooksPath .githooks
-  for name in heads/main tags/v1 harness/coverage/20270101T000000Z-aa harness/coverage/20270102T000000Z-bb; do
+  # git ls-remote looks for its pattern at the end of the names: it also lists the branch and the tag named like ours.
+  for name in heads/main tags/v1 heads/refs/harness/coverage/x tags/refs/harness/coverage/x \
+    harness/coverage/20270101T000000Z-aa harness/coverage/20270102T000000Z-bb; do
     git -C "$remote" fetch -q "$project" "main:refs/$name"
   done
-  # Twice: the second time, there is none.
+  # Twice: the second time, there is none. Without "pipefail", as in a terminal: grep then finds nothing.
   for name in first second; do
-    (cd "$project" && eval "$command") > "$TMP_ROOT/log" 2>&1 < /dev/null || fail "$name time: $(cat "$TMP_ROOT/log")"
+    (set +o pipefail; cd "$project" && eval "$command") > "$TMP_ROOT/log" 2>&1 < /dev/null || fail "$name time: $(cat "$TMP_ROOT/log")"
     references="$(git -C "$remote" for-each-ref --format='%(refname)')"
     [ "$references" = "refs/heads/main
+refs/heads/refs/harness/coverage/x
+refs/tags/refs/harness/coverage/x
 refs/tags/v1" ] || fail "$name time: $references, $(cat "$TMP_ROOT/log")"
   done
   [ ! -s "$TMP_ROOT/log" ] || fail "without a coverage: $(cat "$TMP_ROOT/log")"

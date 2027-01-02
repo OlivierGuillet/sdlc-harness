@@ -178,6 +178,8 @@ write_settings() {
 # true when it was stopped at the time limit.
 run_scanner() {
   local limit="${SONAR_TIMEOUT:-600}"
+  # Here, because nothing would say it below, where the errors of bash are hidden.
+  : 2> /dev/null > "$WORK/output" || fail "the output of the scanner cannot be written."
   set -m # a process group of its own, which includes what the scanner starts
   # bash puts the child in this group twice, from both processes. When they do it at the same time, macOS can refuse the
   # one of the child, which prints "child setpgid: Operation not permitted" although the group is right.
