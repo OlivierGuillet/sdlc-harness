@@ -202,13 +202,16 @@ docs_describe_sonar() {
   section_says 'What each platform shows' 'each commit on `main`' 'each pull request to `main`' detekt 'Not analysed' \
     duplication complexity '`refs/harness/coverage/`'
   section_says 'Prepare Sonar once' 'user token' administrator 'reach' certificate 'the key of your organization' \
-    'Sonar way comprehensive' '50,000 lines' 'the whole organization' 'one year' '--check'
+    'Sonar way comprehensive' '50,000 lines' 'the whole organization' 'one year' '--check' \
+    'signed in with GitHub' '"Custom"' 'expiration'
   commands="$("$REPO/connect-sonar.sh" --help | sed -n 's/^ *\(security add-generic-password .*\)/\1/p')"
   [ "$(printf '%s\n' "$commands" | grep -c .)" = 4 ] || fail "cannot read the commands of connect-sonar.sh: $commands"
   while IFS= read -r command; do section_says 'Prepare Sonar once' "$command"; done <<< "$commands"
   section_says 'Connect a project' '--sonar' 'copier update --defaults --data sonar=server' 'sonar=cloud' \
-    'templates/ios-setup.sh .' 'connect-sonar.sh .' '9.12' 'first analysis' 'the last 30 days'
-  section_says 'Read the result of a run' 'quality gate' '10 minutes' 'Dependabot' 'scripts/store-coverage.sh'
+    'templates/ios-setup.sh .' 'connect-sonar.sh .' '9.12' 'first analysis' 'the last 30 days' \
+    'gh auth login' '`--local`' 'gh repo create' 'CLAUDE.md.bak-'
+  section_says 'Read the result of a run' 'quality gate' '10 minutes' 'Dependabot' 'scripts/store-coverage.sh' \
+    'The stored coverage could not be read'
   section_says 'The coverage of an iOS project' 'scripts/store-coverage.sh' '90 days' 'git push --dry-run' '--no-verify' '0 %'
   section_says 'Settings of a project' sonar-project.properties sonar.exclusions sonar.coverage.exclusions '`${…}`'
   names="$(sed -n '/def moves_the_analysis:/,/;$/p' "$REPO/ci/sonar.sh" |
@@ -217,13 +220,35 @@ docs_describe_sonar() {
     fail "cannot read the settings that ci/sonar.sh ignores: $names"
   for name in $names; do section_says 'Settings of a project' "\`sonar.$name"; done
   section_says 'Settings of a project' '`http.*`' '`https.*`'
-  section_says 'Replace a token' ./connect-sonar.sh harness-sonar-cloud-token revoke
+  section_says 'Replace a token' ./connect-sonar.sh harness-sonar-cloud-token revoke 'The administrator token of the server' 'expire'
   section_says 'Turn Sonar off' 'copier update --defaults --data sonar=none' 'gh secret delete SONAR_TOKEN'
   section_says 'Raise the version of the Sonar scanner' ci/install-sonar-scanner.sh SONAR_SCANNER .sha256 tests/sonar-analysis.test.sh
   section_says 'The pre-push hook' scripts/store-coverage.sh
   section_says 'Update an iOS project' '`scripts/store-coverage.sh`'
   section_says 'Tests' 'SONAR=server' 'SONAR=cloud'
   ! grep -qF 'The workflow needs no secret and' "$REPO/README.md" || fail "README says that the workflow needs no secret"
+}
+
+# The command of "Turn Sonar off" that deletes the stored coverages, run on a local repository.
+docs_delete_the_stored_coverages() {
+  local command remote="$TMP_ROOT/remote.git" project="$TMP_ROOT/clone" name references
+  isolate_git; export GIT_ALLOW_PROTOCOL=file
+  command="$(readme_section 'Turn Sonar off' | grep '^git ls-remote .*refs/harness/coverage')" || fail "README has no such command"
+  git init -q --bare -b main "$remote"; git_repo "$project"
+  git -C "$project" remote add origin "$remote"
+  mkdir "$project/.githooks"; cp "$REPO/templates/githooks/pre-push" "$project/.githooks/"
+  git -C "$project" config core.hooksPath .githooks
+  for name in heads/main tags/v1 harness/coverage/20270101T000000Z-aa harness/coverage/20270102T000000Z-bb; do
+    git -C "$remote" fetch -q "$project" "main:refs/$name"
+  done
+  # Twice: the second time, there is none.
+  for name in first second; do
+    (cd "$project" && eval "$command") > "$TMP_ROOT/log" 2>&1 < /dev/null || fail "$name time: $(cat "$TMP_ROOT/log")"
+    references="$(git -C "$remote" for-each-ref --format='%(refname)')"
+    [ "$references" = "refs/heads/main
+refs/tags/v1" ] || fail "$name time: $references, $(cat "$TMP_ROOT/log")"
+  done
+  [ ! -s "$TMP_ROOT/log" ] || fail "without a coverage: $(cat "$TMP_ROOT/log")"
 }
 
 run_case project_template_forbids_superpowers_dir
@@ -262,4 +287,5 @@ run_case project_template_names_the_check_script_and_the_push_rule
 run_case docs_describe_the_android_template
 run_case docs_describe_the_ios_template
 run_case docs_describe_sonar
+run_case docs_delete_the_stored_coverages
 finish

@@ -28,7 +28,8 @@ Usage: ./new-project.sh --platform <android|ios> --name <name> --id <identifier>
   --repo <name>           name of the GitHub repository, "name" or "owner/name". By default, the name
                           of the directory
   --sonar                 sends the analyses of the project to Sonar: your SonarQube server for Android,
-                          SonarQube Cloud for iOS. "connect-sonar.sh --help" says what to prepare once
+                          SonarQube Cloud for iOS. "connect-sonar.sh --help" says what to prepare once.
+                          Not with --local: the CI of the GitHub repository sends the analyses
   --local                 creates no GitHub repository
   --help                  prints this text
 

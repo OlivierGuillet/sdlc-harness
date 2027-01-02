@@ -627,6 +627,8 @@ REQ_sonar_6_1_connects_the_project_before_the_push() {
     grep -q '^gh|other|secret set SONAR_TOKEN --repo jane/other$' "$CALLS" || fail "calls: $(grep '^gh' "$CALLS")"
   done
   OUT="$("$REPO/new-project.sh" --help)"; assert_output "--sonar"
+  printf '%s\n' "$OUT" | sed -n '/^  --sonar /,/^  --local /p' | sed '$d' | grep -qF -e --local ||
+    fail "the help does not say that --sonar needs a GitHub repository: $OUT"
 }
 
 # The hook of an iOS project pushes the coverage to a repository that has no branch yet.

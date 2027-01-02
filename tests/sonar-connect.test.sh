@@ -522,8 +522,8 @@ REQ_sonar_6_2_revokes_the_previous_token_last() {
 }
 
 REQ_sonar_6_2_refuses_a_project_without_sonar() {
-  setup android; rm "$P/sonar-project.properties"; refuses "copier update --data sonar=server"; assert_requests ""
-  setup ios; rm "$P/sonar-project.properties"; refuses "copier update --data sonar=cloud"; assert_requests ""
+  setup android; rm "$P/sonar-project.properties"; refuses "copier update --defaults --data sonar=server"; assert_requests ""
+  setup ios; rm "$P/sonar-project.properties"; refuses "copier update --defaults --data sonar=cloud"; assert_requests ""
   rm "$P/.copier-answers.yml"; refuses "$P"
   refuses "$CASE/nothing" "$CASE/nothing"
 }

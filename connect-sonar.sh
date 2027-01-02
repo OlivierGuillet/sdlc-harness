@@ -210,7 +210,7 @@ read_project() {
     *) fail "$directory is not a project of new-project.sh: its .copier-answers.yml names no platform" ;;
   esac
   [ -f "$directory/sonar-project.properties" ] ||
-    fail "this project did not choose Sonar. Choose it with: cd $(quoted "$directory") && copier update --data sonar=$choice"
+    fail "this project did not choose Sonar. Choose it with: cd $(quoted "$directory") && copier update --defaults --data sonar=$choice"
   AGAIN="$(quoted "$HERE/connect-sonar.sh") $(quoted "$directory")"
 }
 

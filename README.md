@@ -458,7 +458,7 @@ Everything is stored in the keychain of your Mac. Each command below asks for th
 
 **For Android projects**, you need a SonarQube Community server that the machines of GitHub can reach on the internet, at an address in `https://` with a certificate that they trust. A server that only answers on your network or through a VPN does not work, nor does a certificate that you signed yourself.
 
-1. Sign in to the server as an administrator. In "My account" > "Security", generate a token of the type "User". It must be a user token of an administrator, because the scripts create projects with it. The CI never receives it.
+1. Sign in to the server as an administrator. In "My account" > "Security", generate a token of the type "User". It must be a user token of an administrator, because the scripts create projects with it. The CI never receives it. The form also asks for an expiration: choose a date rather than no expiration, because this token opens the whole server. Only the two scripts use it, so the analyses go on after this date, but you have to [replace it](#replace-a-token) before you connect another project.
 2. Store the address, for example `https://sonar.example.com`, then the token:
 
    ```bash
@@ -473,9 +473,9 @@ Everything is stored in the keychain of your Mac. Each command below asks for th
    ./connect-sonar.sh --check android
    ```
 
-**For iOS projects**, you need an account on [SonarQube Cloud](https://sonarcloud.io) and an organization on its Free plan, in which this account can create projects.
+**For iOS projects**, you need an account on [SonarQube Cloud](https://sonarcloud.io) and an organization on its Free plan, in which this account can create projects. The account must be signed in with GitHub: the tab that step 1 needs only exists then.
 
-1. In "My account" > "Access Tokens" > "Personal Tokens", generate a token. It lasts one year at most. Without an end date, it is deleted after 60 days without use.
+1. In "My account" > "Access Tokens" > "Personal Tokens", generate a token. For its expiration, choose "Custom", then a date one year from now, the longest that Cloud accepts. A token without an end date is deleted after 60 days without use.
 2. Store the key of your organization, which can differ from its name, then the token:
 
    ```bash
@@ -505,15 +505,26 @@ cd ~/sdlc-harness
 ./new-project.sh --platform ios --name "My App" --id com.example.myapp --sonar ~/projects/my-app
 ```
 
-**A project that exists**, made from the template. You need Copier 9.12 or later (`brew upgrade copier`). Sonar comes with v1.2.0 of the template, which the update below brings. Commit your work first, then, in the project:
+**A project that exists**, made from the template. It needs a repository on GitHub, and you need `gh`, signed in with `gh auth login`, and Copier 9.12 or later (`brew upgrade copier`). Sonar comes with v1.2.0 of the template, which the update below brings. Commit your work first.
+
+If you created the project with `--local`, it has no repository on GitHub yet. Create it from the branch `main` of the project, with the name that you want instead of `my-app`. The push first runs the check of the project, which takes several minutes. If git cannot sign in to GitHub, run `gh auth setup-git`:
+
+```bash
+gh repo create my-app --private --source . --remote origin
+git push -u origin main
+```
+
+Then, in the project:
 
 ```bash
 git -C ~/sdlc-harness pull
 git switch -c choose-sonar
 copier update --defaults --data sonar=server      # for iOS: sonar=cloud
-~/sdlc-harness/templates/ios-setup.sh .           # for iOS only: the pre-push hook that stores the coverage
+~/sdlc-harness/templates/ios-setup.sh .           # for iOS only: the harness, whose pre-push hook stores the coverage
 ~/sdlc-harness/connect-sonar.sh .
 ```
+
+`ios-setup.sh` updates all the files of the harness in the project, not only the hook: it also completes `.claude/settings.json`, adds the skills of Xcode and replaces `CLAUDE.md`. If you changed `CLAUDE.md`, your version is kept beside it as `CLAUDE.md.bak-…`, which git ignores: put your changes back in the new one.
 
 Review the result and solve the conflicts if there are any, as for [any update](#update-a-project). Then commit, push the branch and merge its pull request. The first analysis of `main` comes after the merge. The update does not change the `README.md` of the project, so what you read here is not in it.
 
@@ -521,7 +532,7 @@ What `connect-sonar.sh` does, also when `new-project.sh` runs it:
 
 - It creates the project in Sonar, as private, under the key `<owner>_<repository>`. Do not create it by hand.
 - It gives `main` as the main branch and the last 30 days as the new code. On the server, it also gives the Kotlin profile "Sonar way comprehensive". A server that does not have this profile, such as version 26.1, keeps its own, and the script says so: choose the profile in Sonar after an update of the server.
-- It applies these settings until the first analysis of `main`. After that, they are yours: change them in Sonar, no script will touch them.
+- It applies these settings until the first analysis of `main`. After that, they are yours: change them in Sonar, no script will touch them. On SonarQube Cloud, the 30 days are only set when the script creates the project: if the project was already there, choose them in its administration.
 - It writes in the GitHub repository the secret `SONAR_TOKEN` and the variable `SONAR_PROJECT_KEY`, with the secret `SONAR_HOST_URL` for Android or the variable `SONAR_ORGANIZATION` for iOS. For Android, the token is a new one that can only analyse this project.
 - It never shows the token and the address of the server. You can run it again at any time, for example after an error.
 
@@ -534,6 +545,7 @@ The summary of the run on GitHub, under "Sonar", says what happened:
 | The analysis was sent, with a link | iOS: open the link |
 | The analysis was sent to your SonarQube server | Android: open your server. The summary does not show its address |
 | A number of application files have no usable stored coverage | iOS: run `scripts/store-coverage.sh` on your Mac, as said [below](#the-coverage-of-an-ios-project) |
+| The stored coverage could not be read, so this analysis has none | iOS: read in the run why the step "Prepare the analysis" failed, then run the workflow again. Your Mac has nothing to do: what it stored is still there |
 | The analysis was skipped, because the connection to Sonar is missing | nothing for a pull request of Dependabot, to which GitHub gives no secret. Otherwise, run `connect-sonar.sh` on the project |
 | The analysis failed: Sonar refused the token of this project | [replace the token](#replace-a-token) |
 | The analysis failed, with another reason | read the reason: a server that does not answer, or an analysis stopped after 10 minutes, for example. Then run the workflow again |
@@ -594,7 +606,7 @@ It also gives the paths of the reports itself: of the coverage, the tests, detek
 
 **The token of an Android project**: run `./connect-sonar.sh` on the project. It creates a new token, then revokes the previous one.
 
-**The administrator token of the server**: generate a new one and store it. The projects do not use it, so there is nothing else to do.
+**The administrator token of the server**, when it expires, or when `connect-sonar.sh` or `new-project.sh` says that your server refuses it: generate a new one and store it, for `harness-sonar-server-token`: see [Prepare Sonar once](#prepare-sonar-once). Then revoke the old one on the server, in "My account" > "Security". The projects do not use it, so there is nothing else to do.
 
 **The address of the server** has changed: store the new one, then run `./connect-sonar.sh` on each Android project.
 
@@ -613,6 +625,12 @@ gh secret delete SONAR_TOKEN
 gh variable delete SONAR_PROJECT_KEY
 gh secret delete SONAR_HOST_URL              # Android
 gh variable delete SONAR_ORGANIZATION        # iOS
+```
+
+For iOS, the stored coverages also remain, and nothing deletes them any more, even after 90 days. They hold the names of your files and of your tests. To delete them, in the project:
+
+```bash
+git ls-remote origin 'refs/harness/coverage/*' | cut -f 2 | xargs -r git push origin --delete
 ```
 
 - Delete the project in Sonar by hand, in its administration.
